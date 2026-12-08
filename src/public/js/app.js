@@ -574,7 +574,10 @@ function renderChrome() {
       dbPill.textContent = 'Mode bac à sable temporaire';
       dbPill.classList.add('is-ephemeral');
     } else {
-      dbPill.textContent = '● Serveur connecté (PostgreSQL)';
+      // Libellé issu de la réponse réelle de /health (champ « database »)
+      const dbLabels = { postgres: 'PostgreSQL', 'pglite-local': 'PGlite (local)' };
+      const dbLabel = dbLabels[state.health?.database];
+      dbPill.textContent = dbLabel ? `● Serveur connecté · ${dbLabel}` : '● Serveur connecté';
       dbPill.classList.remove('is-ephemeral');
     }
   }
@@ -2586,7 +2589,10 @@ async function openQuickReceipt(saleId) {
         ? `<div style="display:flex;justify-content:space-between;"><span>Frais de livraison</span><span>${esc(fmtMoney(r.totals.deliveryFee, cur))}</span></div>`
         : ''
       }
-          <div style="display:flex;justify-content:space-between;"><span>Remise</span><span>-${esc(fmtMoney(r.totals.discountAmount, cur))}</span></div>
+          ${Number(r.totals.discountAmount || 0) > 0
+        ? `<div style="display:flex;justify-content:space-between;"><span>Remise</span><span>-${esc(fmtMoney(r.totals.discountAmount, cur))}</span></div>`
+        : ''
+      }
           <div style="display:flex;justify-content:space-between;"><span>TVA (${esc(r.company.taxRate)}%)</span><span>${esc(fmtMoney(r.totals.taxAmount, cur))}</span></div>
           <div style="display:flex;justify-content:space-between;font-weight:700;font-size:14px;margin-top:6px;"><span>TOTAL</span><span>${esc(fmtMoney(r.totals.totalAmount, cur))}</span></div>
           <hr/>
