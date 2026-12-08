@@ -37,11 +37,11 @@ purchasesRouter.use((req, res, next) => {
 // -------------------------------------------------------------
 purchasesRouter.get('/suppliers', async (req, res, next) => {
   try {
-    const { search, limit = '50', offset = '0' } = req.query;
+    const { search, includeInactive, limit = '50', offset = '0' } = req.query;
 
     const suppliers = await withTenantContext(req.auth!, async (client) => {
       let query = `
-        SELECT s.id, s.name, s.email, s.phone, s.address, s.created_at,
+        SELECT s.id, s.name, s.email, s.phone, s.address, COALESCE(s.is_active, TRUE) AS is_active, s.created_at,
                COUNT(p.id)::INT as total_orders_count,
                COALESCE(SUM(p.total_amount), 0) as total_spend
         FROM public.suppliers s
@@ -49,6 +49,10 @@ purchasesRouter.get('/suppliers', async (req, res, next) => {
         WHERE 1=1
       `;
       const params: any[] = [];
+
+      if (includeInactive !== 'true') {
+        query += ` AND COALESCE(s.is_active, TRUE) = TRUE`;
+      }
 
       if (search) {
         params.push(`%${search}%`);
@@ -145,12 +149,13 @@ purchasesRouter.post('/suppliers', async (req, res, next) => {
 
 purchasesRouter.put('/suppliers/:id', async (req, res, next) => {
   try {
-    const supplierId = req.params.id;
+    const supplierId = z.string().uuid().parse(req.params.id);
     const schema = z.object({
       name: z.string().min(1).max(255).optional(),
       email: z.string().email().optional().or(z.literal('')),
       phone: z.string().max(50).optional().or(z.literal('')),
       address: z.string().optional().or(z.literal('')),
+      isActive: z.boolean().optional(),
     });
     const data = schema.parse(req.body);
 
@@ -160,7 +165,8 @@ purchasesRouter.put('/suppliers/:id', async (req, res, next) => {
          SET name = COALESCE($1, name),
              email = COALESCE($2, email),
              phone = COALESCE($3, phone),
-             address = COALESCE($4, address)
+             address = COALESCE($4, address),
+             is_active = COALESCE($6, is_active)
          WHERE id = $5
          RETURNING *`,
         [
@@ -169,6 +175,7 @@ purchasesRouter.put('/suppliers/:id', async (req, res, next) => {
           data.phone,
           data.address,
           supplierId,
+          data.isActive ?? null,
         ]
       );
       return result.rows[0];
@@ -180,6 +187,49 @@ purchasesRouter.put('/suppliers/:id', async (req, res, next) => {
     }
 
     res.json({ success: true, data: updated });
+  } catch (error) {
+    next(error);
+  }
+});
+
+purchasesRouter.delete('/suppliers/:id', async (req, res, next) => {
+  try {
+    const supplierId = z.string().uuid().parse(req.params.id);
+
+    const outcome = await withTenantContext(req.auth!, async (client) => {
+      const existing = await client.query(`SELECT id FROM public.suppliers WHERE id = $1`, [supplierId]);
+      if (existing.rows.length === 0) {
+        return { found: false as const };
+      }
+
+      const usageRes = await client.query(
+        `SELECT COUNT(*)::INT AS cnt FROM public.purchases WHERE supplier_id = $1`,
+        [supplierId]
+      );
+      const count = Number(usageRes.rows[0]?.cnt || 0);
+
+      if (count > 0) {
+        await client.query(`UPDATE public.suppliers SET is_active = FALSE WHERE id = $1`, [supplierId]);
+        return { found: true as const, mode: 'deactivated' as const, linkedPurchases: count };
+      }
+
+      await client.query(`DELETE FROM public.suppliers WHERE id = $1`, [supplierId]);
+      return { found: true as const, mode: 'deleted' as const, linkedPurchases: 0 };
+    });
+
+    if (!outcome.found) {
+      res.status(404).json({ success: false, error: 'Fournisseur introuvable' });
+      return;
+    }
+
+    res.json({
+      success: true,
+      message:
+        outcome.mode === 'deactivated'
+          ? 'Fournisseur archivé (historique des achats conservé).'
+          : 'Fournisseur supprimé avec succès.',
+      data: { id: supplierId, ...outcome },
+    });
   } catch (error) {
     next(error);
   }
@@ -295,10 +345,10 @@ purchasesRouter.post('/', async (req, res, next) => {
 
     const purchase = await withTenantContext(req.auth!, async (client) => {
       const result = await client.query(
-        `INSERT INTO public.purchases (company_id, supplier_id, reference, notes, status, total_amount)
-         VALUES ($1, $2, $3, $4, 'ordered', 0)
+        `INSERT INTO public.purchases (company_id, user_id, supplier_id, reference, notes, status, total_amount)
+         VALUES ($1, $2, $3, $4, $5, 'ordered', 0)
          RETURNING *`,
-        [req.auth!.companyId, data.supplierId || null, data.reference, data.notes || null]
+        [req.auth!.companyId, req.auth!.userId, data.supplierId || null, data.reference, data.notes || null]
       );
       return result.rows[0];
     });

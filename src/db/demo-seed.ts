@@ -13,14 +13,32 @@ export const DEMO_COMPANY_NAME = 'Le Palais Gourmand (Démo)';
 export const DEMO_CAT_BOISSONS = '00000000-0000-4000-8000-000000000011';
 export const DEMO_CAT_PATISSERIE = '00000000-0000-4000-8000-000000000012';
 export const DEMO_CAT_ING = '00000000-0000-4000-8000-000000000013';
+export const DEMO_CAT_PLATS = '00000000-0000-4000-8000-000000000014';
+export const DEMO_CAT_DESSERTS = '00000000-0000-4000-8000-000000000015';
 
 export const DEMO_PROD_GRAIN = '00000000-0000-4000-8000-000000000021';
 export const DEMO_PROD_FARINE = '00000000-0000-4000-8000-000000000022';
 export const DEMO_PROD_SUCRE = '00000000-0000-4000-8000-000000000023';
 export const DEMO_PROD_ESPRESSO = '00000000-0000-4000-8000-000000000024';
 export const DEMO_PROD_CROISSANT = '00000000-0000-4000-8000-000000000025';
+export const DEMO_PROD_BEURRE = '00000000-0000-4000-8000-000000000026';
+export const DEMO_PROD_RIZ = '00000000-0000-4000-8000-000000000027';
+export const DEMO_PROD_BISSAP_SEC = '00000000-0000-4000-8000-000000000028';
+export const DEMO_PROD_THIEB = '00000000-0000-4000-8000-000000000029';
+export const DEMO_PROD_YASSA = '00000000-0000-4000-8000-00000000002a';
+export const DEMO_PROD_MAFE = '00000000-0000-4000-8000-00000000002b';
+export const DEMO_PROD_CAPITAINE = '00000000-0000-4000-8000-00000000002c';
+export const DEMO_PROD_PAIN_CHOC = '00000000-0000-4000-8000-00000000002d';
+export const DEMO_PROD_BRIOCHE = '00000000-0000-4000-8000-00000000002e';
+export const DEMO_PROD_TARTE_MANGUE = '00000000-0000-4000-8000-00000000002f';
+export const DEMO_PROD_ECLAIR = '00000000-0000-4000-8000-000000000061';
+export const DEMO_PROD_CAFE_TOUBA = '00000000-0000-4000-8000-000000000062';
+export const DEMO_PROD_BISSAP = '00000000-0000-4000-8000-000000000063';
+export const DEMO_PROD_GINGEMBRE = '00000000-0000-4000-8000-000000000064';
 
 export const DEMO_RECIPE_ESPRESSO = '00000000-0000-4000-8000-000000000031';
+export const DEMO_RECIPE_TOUBA = '00000000-0000-4000-8000-000000000032';
+export const DEMO_RECIPE_BISSAP = '00000000-0000-4000-8000-000000000033';
 export const DEMO_SUPPLIER_ID = '00000000-0000-4000-8000-000000000041';
 export const DEMO_PURCHASE_ID = '00000000-0000-4000-8000-000000000042';
 export const DEMO_CASH_SESSION_ID = '00000000-0000-4000-8000-000000000051';
@@ -210,26 +228,64 @@ export async function ensureDemoEnvironment(tokenHash?: string): Promise<void> {
         [effectiveTokenHash, DEMO_TENANT_ID]
       );
 
-      // 1. Catégories
+      // 1. Catégories démo réalistes (aucune catégorie vide exposée au POS/QR)
       await client.query(
         `INSERT INTO public.categories (id, company_id, name, description)
          VALUES
-           ($1, $4, 'Boissons', 'Cafés, thés et rafraîchissements'),
-           ($2, $4, 'Pâtisseries', 'Viennoiseries et gâteaux maison'),
-           ($3, $4, 'Matières Premières', 'Ingrédients de torréfaction et laboratoire')
+           ($1, $6, 'Boissons & Jus', 'Cafés, infusions et jus naturels sénégalais'),
+           ($2, $6, 'Pâtisseries & Viennoiseries', 'Viennoiseries pur beurre et fournées du matin'),
+           ($3, $6, 'Matières Premières', 'Ingrédients de torréfaction, laboratoire et cuisine'),
+           ($4, $6, 'Plats Traditionnels', 'Spécialités chaudes du Sénégal et de la Guinée'),
+           ($5, $6, 'Desserts Maison', 'Tartelettes, éclairs et douceurs sucrées')
          ON CONFLICT DO NOTHING`,
-        [DEMO_CAT_BOISSONS, DEMO_CAT_PATISSERIE, DEMO_CAT_ING, DEMO_TENANT_ID]
+        [DEMO_CAT_BOISSONS, DEMO_CAT_PATISSERIE, DEMO_CAT_ING, DEMO_CAT_PLATS, DEMO_CAT_DESSERTS, DEMO_TENANT_ID]
       );
 
-      // 2. Produits (ingrédients + produits finis)
+      // Nettoyer d'éventuels anciens résidus de test uniquement sur le compte démo
       await client.query(
-        `INSERT INTO public.products (id, company_id, category_id, name, product_type, unit, selling_price, cost_price, inventory_tracking, min_stock_alert)
+        `DELETE FROM public.categories c
+         WHERE c.company_id = $1
+           AND UPPER(BTRIM(c.name)) = 'MANGUE'
+           AND NOT EXISTS (SELECT 1 FROM public.products p WHERE p.category_id = c.id AND p.is_active = TRUE)`,
+        [DEMO_TENANT_ID]
+      );
+      await client.query(
+        `DELETE FROM public.dining_tables
+         WHERE company_id = $1 AND code = 'T17' AND is_active = FALSE`,
+        [DEMO_TENANT_ID]
+      );
+      await client.query(
+        `DELETE FROM public.sales s
+         WHERE s.company_id = $1
+           AND s.status = 'pending'
+           AND s.total_amount = 0
+           AND NOT EXISTS (SELECT 1 FROM public.sale_items si WHERE si.sale_id = s.id)`,
+        [DEMO_TENANT_ID]
+      );
+
+      // 2. Produits riches et réalistes Sénégal / Guinée & Pâtisserie (ingrédients + plats + desserts + boissons)
+      await client.query(
+        `INSERT INTO public.products (id, company_id, category_id, name, product_type, unit, selling_price, cost_price, inventory_tracking, min_stock_alert, description)
          VALUES
-           ($1, $6, $7, 'Grains Café Arabica', 'raw_material', 'kg', 0, 8000, 'direct', 2),
-           ($2, $6, $7, 'Farine Pâtissière T55', 'raw_material', 'kg', 0, 600, 'direct', 5),
-           ($3, $6, $7, 'Sucre Fin', 'raw_material', 'kg', 0, 750, 'direct', 5),
-           ($4, $6, $8, 'Café Espresso', 'finished_good', 'tasse', 1500, 170, 'recipe_on_sale', 0),
-           ($5, $6, $9, 'Croissant Pur Beurre', 'finished_good', 'pièce', 900, 350, 'direct', 10)
+           ($1, $6, $7, 'Grains Café Arabica', 'raw_material', 'kg', 0, 8000, 'direct', 2, 'Café torréfié en grains pour espresso et café touba'),
+           ($2, $6, $7, 'Farine Pâtissière T55', 'raw_material', 'kg', 0, 600, 'direct', 5, 'Farine boulangère et pâtissière'),
+           ($3, $6, $7, 'Sucre Fin', 'raw_material', 'kg', 0, 750, 'direct', 5, 'Sucre cristallisé fin pour laboratoire'),
+           ($4, $6, $8, 'Café Espresso', 'finished_good', 'tasse', 1500, 170, 'recipe_on_sale', 0, 'Espresso serré extrait à 9 bars'),
+           ($5, $6, $9, 'Croissant Pur Beurre', 'finished_good', 'pièce', 900, 350, 'direct', 10, 'Feuilletage croustillant au beurre gastronomique'),
+           ($12, $6, $7, 'Beurre Gastronomique 82%', 'raw_material', 'kg', 0, 4500, 'direct', 4, 'Beurre de tourage et pâtisserie'),
+           ($13, $6, $7, 'Riz Parfumé Brisé', 'raw_material', 'kg', 0, 550, 'direct', 10, 'Riz brisé deux fois pour thiéboudienne'),
+           ($14, $6, $7, 'Fleurs de Bissap Séchées', 'raw_material', 'kg', 0, 2200, 'direct', 2, 'Calices d’hibiscus sélectionnés du Sénégal'),
+           ($15, $6, $10, 'Thiéboudienne Royal', 'finished_good', 'plat', 3500, 1450, 'none', 0, 'Riz au poisson thiof frais, légumes du marché et tamarin'),
+           ($16, $6, $10, 'Yassa Poulet Braisé', 'finished_good', 'plat', 3000, 1200, 'none', 0, 'Poulet mariné au citron vert, oignons confits et riz parfumé'),
+           ($17, $6, $10, 'Mafé Bœuf Maison', 'finished_good', 'plat', 3200, 1300, 'none', 0, 'Mijoté de bœuf tendre à la pâte d’arachide grillée'),
+           ($18, $6, $10, 'Brochettes de Capitaine', 'finished_good', 'plat', 4000, 1700, 'none', 0, 'Brochettes grillées sauce verte citronnée & alloco'),
+           ($19, $6, $9, 'Pain au Chocolat', 'finished_good', 'pièce', 1000, 390, 'none', 0, 'Double barre de chocolat noir 70 %'),
+           ($20, $6, $9, 'Brioche Dorée Maison', 'finished_good', 'pièce', 1200, 420, 'none', 0, 'Brioche moelleuse à la fleur d’oranger'),
+           ($21, $6, $11, 'Tartelette Mangue Passion', 'finished_good', 'pièce', 1800, 620, 'none', 0, 'Pâte sucrée amande, crémeux passion et mangue fraîche'),
+           ($22, $6, $11, 'Éclair au Chocolat', 'finished_good', 'pièce', 1500, 520, 'none', 0, 'Pâte à choux garnie crème pâtissière cacao'),
+           ($23, $6, $8, 'Café Touba Épicé', 'finished_good', 'tasse', 800, 180, 'recipe_on_sale', 0, 'Infusion traditionnelle au poivre de Selim (djar)'),
+           ($24, $6, $8, 'Jus de Bissap Frais', 'finished_good', 'bouteille', 1000, 260, 'recipe_on_sale', 0, 'Boisson fraîche hibiscus infusée à la menthe'),
+           ($25, $6, $8, 'Jus de Gingembre Citron', 'finished_good', 'bouteille', 1000, 290, 'none', 0, 'Gingembre pressé tonifiant avec touche de citron')
          ON CONFLICT DO NOTHING`,
         [
           DEMO_PROD_GRAIN,
@@ -241,22 +297,61 @@ export async function ensureDemoEnvironment(tokenHash?: string): Promise<void> {
           DEMO_CAT_ING,
           DEMO_CAT_BOISSONS,
           DEMO_CAT_PATISSERIE,
+          DEMO_CAT_PLATS,
+          DEMO_CAT_DESSERTS,
+          DEMO_PROD_BEURRE,
+          DEMO_PROD_RIZ,
+          DEMO_PROD_BISSAP_SEC,
+          DEMO_PROD_THIEB,
+          DEMO_PROD_YASSA,
+          DEMO_PROD_MAFE,
+          DEMO_PROD_CAPITAINE,
+          DEMO_PROD_PAIN_CHOC,
+          DEMO_PROD_BRIOCHE,
+          DEMO_PROD_TARTE_MANGUE,
+          DEMO_PROD_ECLAIR,
+          DEMO_PROD_CAFE_TOUBA,
+          DEMO_PROD_BISSAP,
+          DEMO_PROD_GINGEMBRE,
         ]
       );
 
-      // 3. Fiche recette Espresso (20g de Grains Café Arabica par tasse)
+      // 3. Fiches recettes démo (Espresso, Café Touba, Jus de Bissap)
       await client.query(
         `INSERT INTO public.recipes (id, company_id, finished_product_id, name, output_quantity, instructions, is_active)
-         VALUES ($1, $2, $3, 'Extraction Espresso 20g', 1, '1 tasse espresso standard (20g de café moulu)', TRUE)
+         VALUES
+           ($1, $2, $3, 'Extraction Espresso 20g', 1, '1 tasse espresso standard (20g de café moulu)', TRUE),
+           ($4, $2, $5, 'Infusion Café Touba (25g)', 1, '25g de café épicé par tasse', TRUE),
+           ($6, $2, $7, 'Bouteille Bissap 33cl', 1, '50g fleurs de bissap + 40g sucre fin par bouteille', TRUE)
          ON CONFLICT DO NOTHING`,
-        [DEMO_RECIPE_ESPRESSO, DEMO_TENANT_ID, DEMO_PROD_ESPRESSO]
+        [
+          DEMO_RECIPE_ESPRESSO,
+          DEMO_TENANT_ID,
+          DEMO_PROD_ESPRESSO,
+          DEMO_RECIPE_TOUBA,
+          DEMO_PROD_CAFE_TOUBA,
+          DEMO_RECIPE_BISSAP,
+          DEMO_PROD_BISSAP,
+        ]
       );
 
       await client.query(
         `INSERT INTO public.recipe_ingredients (company_id, recipe_id, ingredient_id, quantity_required)
-         VALUES ($1, $2, $3, 0.020)
+         VALUES
+           ($1, $2, $3, 0.020),
+           ($1, $4, $3, 0.025),
+           ($1, $5, $6, 0.050),
+           ($1, $5, $7, 0.040)
          ON CONFLICT DO NOTHING`,
-        [DEMO_TENANT_ID, DEMO_RECIPE_ESPRESSO, DEMO_PROD_GRAIN]
+        [
+          DEMO_TENANT_ID,
+          DEMO_RECIPE_ESPRESSO,
+          DEMO_PROD_GRAIN,
+          DEMO_RECIPE_TOUBA,
+          DEMO_RECIPE_BISSAP,
+          DEMO_PROD_BISSAP_SEC,
+          DEMO_PROD_SUCRE,
+        ]
       );
 
       // 4. Fournisseur & Achat initial avec réception PMP
@@ -347,6 +442,157 @@ export async function ensureDemoEnvironment(tokenHash?: string): Promise<void> {
       client.release();
     }
   });
+}
+
+/**
+ * Réinitialise exclusivement les données métier de l'établissement de démonstration
+ * (DEMO_TENANT_ID) sans jamais affecter les vrais comptes clients.
+ */
+export async function resetDemoEnvironment(tokenHash?: string): Promise<void> {
+  await runSerialized('demo', async () => {
+    const client = await adminPool.connect();
+    try {
+      await client.query('BEGIN');
+      // 1. Supprimer les éléments non immuables créés pendant la démo (strictement DEMO_TENANT_ID)
+      await client.query(`DELETE FROM public.qr_order_items WHERE company_id = $1`, [DEMO_TENANT_ID]);
+      await client.query(`DELETE FROM public.qr_orders WHERE company_id = $1`, [DEMO_TENANT_ID]);
+      await client.query(`DELETE FROM public.table_service_requests WHERE company_id = $1`, [DEMO_TENANT_ID]);
+      await client.query(
+        `DELETE FROM public.payments p
+         USING public.sales s
+         WHERE p.sale_id = s.id AND p.company_id = $1 AND s.status = 'pending'`,
+        [DEMO_TENANT_ID]
+      );
+      await client.query(
+        `DELETE FROM public.sale_items si
+         USING public.sales s
+         WHERE si.sale_id = s.id AND si.company_id = $1 AND s.status = 'pending'`,
+        [DEMO_TENANT_ID]
+      );
+      await client.query(
+        `DELETE FROM public.sales WHERE company_id = $1 AND status = 'pending'`,
+        [DEMO_TENANT_ID]
+      );
+      await client.query(
+        `DELETE FROM public.purchase_items pi
+         USING public.purchases p
+         WHERE pi.purchase_id = p.id AND pi.company_id = $1 AND p.status IN ('draft', 'ordered')`,
+        [DEMO_TENANT_ID]
+      );
+      await client.query(
+        `DELETE FROM public.purchases WHERE company_id = $1 AND status IN ('draft', 'ordered')`,
+        [DEMO_TENANT_ID]
+      );
+
+      // 2. Archiver les éventuels produits de test ajoutés hors catalogue démo officiel et réactiver les produits démo
+      const seedProductIds = [
+        DEMO_PROD_GRAIN,
+        DEMO_PROD_FARINE,
+        DEMO_PROD_SUCRE,
+        DEMO_PROD_ESPRESSO,
+        DEMO_PROD_CROISSANT,
+        DEMO_PROD_BEURRE,
+        DEMO_PROD_RIZ,
+        DEMO_PROD_BISSAP_SEC,
+        DEMO_PROD_THIEB,
+        DEMO_PROD_YASSA,
+        DEMO_PROD_MAFE,
+        DEMO_PROD_CAPITAINE,
+        DEMO_PROD_PAIN_CHOC,
+        DEMO_PROD_BRIOCHE,
+        DEMO_PROD_TARTE_MANGUE,
+        DEMO_PROD_ECLAIR,
+        DEMO_PROD_CAFE_TOUBA,
+        DEMO_PROD_BISSAP,
+        DEMO_PROD_GINGEMBRE,
+      ];
+      await client.query(
+        `UPDATE public.products
+         SET is_active = FALSE, updated_at = NOW()
+         WHERE company_id = $1 AND NOT (id = ANY($2::UUID[]))`,
+        [DEMO_TENANT_ID, seedProductIds]
+      );
+      await client.query(
+        `UPDATE public.products
+         SET is_active = TRUE, updated_at = NOW()
+         WHERE company_id = $1 AND id = ANY($2::UUID[])`,
+        [DEMO_TENANT_ID, seedProductIds]
+      );
+      await client.query(
+        `DELETE FROM public.categories c
+         WHERE c.company_id = $1
+           AND NOT EXISTS (SELECT 1 FROM public.products p WHERE p.category_id = c.id)`,
+        [DEMO_TENANT_ID]
+      );
+      await client.query(
+        `UPDATE public.dining_tables
+         SET current_status = 'free', updated_at = NOW()
+         WHERE company_id = $1 AND is_active = TRUE`,
+        [DEMO_TENANT_ID]
+      );
+
+      // 3. Restaurer les noms et tarifs officiels des produits phares démo en cas d'édition par un visiteur
+      await client.query(
+        `UPDATE public.products
+         SET name = 'Croissant Pur Beurre', selling_price = 900, cost_price = 320, is_active = TRUE
+         WHERE id = $1 AND company_id = $2`,
+        [DEMO_PROD_CROISSANT, DEMO_TENANT_ID]
+      );
+      await client.query(
+        `UPDATE public.products
+         SET name = 'Café Espresso', selling_price = 1500, is_active = TRUE
+         WHERE id = $1 AND company_id = $2`,
+        [DEMO_PROD_ESPRESSO, DEMO_TENANT_ID]
+      );
+      await client.query(
+        `UPDATE public.products
+         SET name = 'Thiéboudienne Royal', selling_price = 3500, is_active = TRUE
+         WHERE id = $1 AND company_id = $2`,
+        [DEMO_PROD_THIEB, DEMO_TENANT_ID]
+      );
+
+      // 4. Garantir qu'une session de caisse est ouverte si un autre visiteur simultané l'a clôturée
+      const openCashCheck = await client.query(
+        `SELECT id FROM public.cash_sessions WHERE company_id = $1 AND status = 'open' LIMIT 1`,
+        [DEMO_TENANT_ID]
+      );
+      if (openCashCheck.rows.length === 0) {
+        await client.query(
+          `INSERT INTO public.cash_sessions (id, company_id, opened_by, opening_amount, status)
+           VALUES ($1, $2, $3, 50000, 'open')`,
+          [crypto.randomUUID(), DEMO_TENANT_ID, DEMO_USER_ID]
+        );
+      }
+
+      // 5. Réapprovisionner le stock démo de Croissants (cible 30) si des ventes de démonstration l'ont entamé
+      const crStockRes = await client.query(
+        `SELECT COALESCE(current_quantity, 0) AS qty FROM public.stock_levels WHERE company_id = $1 AND product_id = $2`,
+        [DEMO_TENANT_ID, DEMO_PROD_CROISSANT]
+      );
+      const currentCrQty = Number(crStockRes.rows[0]?.qty || 0);
+      if (currentCrQty < 30 && tokenHash) {
+        const delta = Math.round((30 - currentCrQty) * 1000) / 1000;
+        await client.query(`SELECT public.set_session_context($1::UUID, $2::UUID, $3::TEXT)`, [
+          DEMO_USER_ID,
+          DEMO_TENANT_ID,
+          tokenHash,
+        ]);
+        await client.query(
+          `SELECT public.record_stock_adjustment($1::UUID, 'production_in', $2::NUMERIC, 'Réassort automatique démo')`,
+          [DEMO_PROD_CROISSANT, delta]
+        );
+      }
+
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    demoEnvironmentSeeded = false;
+  });
+  await ensureDemoEnvironment(tokenHash);
 }
 
 /**

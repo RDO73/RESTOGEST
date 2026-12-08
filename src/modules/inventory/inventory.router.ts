@@ -148,10 +148,13 @@ inventoryRouter.get('/movements', async (req, res, next) => {
         SELECT sm.id, sm.product_id, p.name as product_name, p.unit,
                sm.movement_type, sm.quantity_delta, sm.source_type,
                sm.source_id, sm.source_line_id, sm.notes, sm.created_at,
-               u.full_name as author_name
+               u.full_name as author_name,
+               COALESCE(sa.invoice_number, pu.reference) as source_reference
         FROM public.stock_movements sm
         JOIN public.products p ON p.id = sm.product_id
         LEFT JOIN public.users u ON u.id = sm.user_id
+        LEFT JOIN public.sales sa ON sm.source_type = 'sale' AND sa.id = sm.source_id
+        LEFT JOIN public.purchases pu ON sm.source_type = 'purchase' AND pu.id = sm.source_id
         WHERE 1=1
       `;
       const params: any[] = [];

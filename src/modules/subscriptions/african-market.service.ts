@@ -143,12 +143,15 @@ export async function getCountryPaymentContext(client: IDbClient, countryCode: s
     [code]
   );
 
-  // Strict country filtering: reception accounts for this country ONLY (never expose +221788979342 outside SN!)
+  // Strict country filtering: reception accounts for this country ONLY (never expose +221788979342 outside SN, never expose placeholder IBAN!)
   const receptionRes = await client.query(
     `SELECT id, country_code, provider_code, method_code, account_label,
             merchant_number_or_iban, currency_code, usage_scope, verification_status, instructions
      FROM public.saas_reception_accounts
-     WHERE country_code = $1 AND is_active = TRUE
+     WHERE country_code = $1
+       AND is_active = TRUE
+       AND merchant_number_or_iban NOT ILIKE '%0010 2030%'
+       AND merchant_number_or_iban NOT ILIKE 'SN08 0010%'
      ORDER BY created_at ASC`,
     [code]
   );

@@ -9,6 +9,8 @@
   <meta name="description"
     content="MyRestoGest : logiciel de gestion pour restaurants, cafés, pâtisseries et boulangeries au Sénégal (FCFA) et en Guinée (GNF). Caisse tactile, menu QR sur table, commandes WhatsApp, stocks anti-coulage et clôture Z Wave &amp; Orange Money." />
   <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#f97316" />
+  <link rel="manifest" href="/manifest.json" />
   <link rel="canonical" href="https://myrestogest.com/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="MyRestoGest" />
@@ -49,8 +51,8 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=20261121" />
-  <link rel="stylesheet" href="/landing.css?v=20261121" />
+  <link rel="stylesheet" href="/styles.css?v=20261208" />
+  <link rel="stylesheet" href="/landing.css?v=20261208" />
 </head>
 
 <body>
@@ -905,10 +907,17 @@
                 <input id="reg-currency" type="hidden" value="XOF" />
               </div>
             </div>
-            <div class="field">
-              <label for="reg-email">E-mail professionnel</label>
-              <input id="reg-email" type="email" required placeholder="contact@palaisgourmand.sn"
-                autocomplete="email" />
+            <div class="field-row">
+              <div class="field">
+                <label for="reg-email">E-mail professionnel</label>
+                <input id="reg-email" type="email" required placeholder="contact@palaisgourmand.sn"
+                  autocomplete="email" />
+              </div>
+              <div class="field">
+                <label for="reg-whatsapp">Numéro WhatsApp gérant (international)</label>
+                <input id="reg-whatsapp" type="tel" placeholder="+221 77 123 45 67"
+                  autocomplete="tel" />
+              </div>
             </div>
             <div class="field">
               <label for="reg-password">Mot de passe (8 caractères min.)</label>
@@ -1096,6 +1105,11 @@
           </div>
         </div>
         <div class="topbar-actions">
+          <button id="btn-pin-switch" type="button" class="btn btn-outline btn-refresh"
+            title="Changement rapide serveur / caissier par code PIN à 4 chiffres">
+            <span>🔑</span>
+            <span class="hide-xs">Code PIN</span>
+          </button>
           <button id="btn-toggle-qr-sound" type="button" class="btn btn-outline btn-refresh"
             title="Activer/Désactiver l'alerte sonore des commandes QR">
             <span id="qr-sound-icon">🔔</span>
@@ -1193,8 +1207,8 @@
     </div>
   </div>
 
-  <script type="module" src="/js/app.js?v=20261121"></script>
-  <script type="module" src="/js/landing.js?v=20261121"></script>
+  <script type="module" src="/js/app.js?v=20261208"></script>
+  <script type="module" src="/js/landing.js?v=20261208"></script>
 </body>
 
 </html>

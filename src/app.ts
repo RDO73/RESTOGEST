@@ -24,6 +24,7 @@ const __dirname = path.dirname(__filename);
 export const app = express();
 
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 
 // En-têtes de sécurité HTTP (CSP, HSTS, X-Frame-Options, X-Content-Type-Options, Referrer-Policy)
 app.use((req, res, next) => {
@@ -54,7 +55,10 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '256kb' }));
+// Import catalogue CSV/XLSX : fichier de 4 Mo max encodé en base64 (~5,4 Mo de JSON).
+// Ce parseur dédié est déclaré avant le parseur global (1 Mo) qui ignore alors le corps déjà lu.
+app.use('/api/catalog/import', express.json({ limit: '6mb' }));
+app.use(express.json({ limit: '1mb' }));
 
 const publicCandidates = [
   path.resolve(__dirname, './public'),
@@ -203,20 +207,30 @@ app.get('/api', (_req, res) => {
   res.json(apiInfoPayload());
 });
 
-app.get('/health', async (_req, res, next) => {
+app.get('/health', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
-    if (config.databaseType === 'postgres') {
-      await ensureDatabaseReady();
-      await adminPool.query('SELECT 1');
-    }
+    await ensureDatabaseReady();
+    await adminPool.query('SELECT 1');
     res.json({
       status: 'ok',
-      service: 'RESTOGEST API V1',
+      server: 'ok',
       database: databaseMode,
+      databaseStatus: 'ok',
+      service: 'RESTOGEST API V1',
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
-    next(error);
+    console.error('[HEALTH CHECK DEGRADED]', error instanceof Error ? error.message : 'Database ping failed');
+    res.status(503).json({
+      status: 'degraded',
+      server: 'ok',
+      database: databaseMode,
+      databaseStatus: 'unavailable',
+      service: 'RESTOGEST API V1',
+      message: 'Le serveur répond, mais la base de données rencontre une indisponibilité temporaire.',
+      timestamp: new Date().toISOString(),
+    });
   }
 });
 

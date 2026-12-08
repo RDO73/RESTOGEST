@@ -154,10 +154,159 @@ async function ensureDefaultPlansAndMerchant(client: IDbClient): Promise<void> {
          '+221 78 897 93 42', '+221 78 897 93 42',
          'Sénégal & Guinée', 'XOF', 'manual_wave_sn',
          '+221788979342', NULL, NULL,
-         'UBA / Orabank Afrique de l’Ouest', 'Hadiry Dramé — MyRestoGest', 'SN08 0010 2030 4050 6070 8090'
+         NULL, NULL, NULL
        )`
     );
   }
+}
+
+function sanitizeMerchantRow(row: any): any {
+  if (!row) return null;
+  const iban = String(row.bank_iban || '');
+  const isFakeIban = /0010\s*2030\s*4050|SN08\s*0010/i.test(iban);
+  if (!isFakeIban) return row;
+  return {
+    ...row,
+    bank_iban: null,
+    bank_name: null,
+    bank_account_name: null,
+  };
+}
+
+async function resolveEffectivePlanPrice(
+  client: any,
+  params: {
+    companyId: string;
+    plan: any;
+    billingPeriod: 'monthly' | 'quarterly' | 'semiannual' | 'yearly';
+    countryCode?: string | null;
+  }
+) {
+  const compRes = await client.query(
+    `SELECT country_code, currency FROM public.companies WHERE id = $1`,
+    [params.companyId]
+  );
+  const settingsRes = await client.query(
+    `SELECT currency, country FROM public.company_settings WHERE company_id = $1`,
+    [params.companyId]
+  );
+  const effectiveCountry = (
+    params.countryCode ||
+    settingsRes.rows[0]?.country ||
+    compRes.rows[0]?.country_code ||
+    'SN'
+  )
+    .trim()
+    .toUpperCase();
+
+  const pricingMatrix = await resolveCountryPricingMatrix(client, effectiveCountry, [params.plan]);
+  const periodPrice = pricingMatrix[params.plan.code]?.[params.billingPeriod];
+  let currency = 'XOF';
+  let baseSubscriptionPrice = Number(params.plan.monthly_price);
+  let setupFee = Number(params.plan.setup_fee || 0);
+
+  if (periodPrice?.hasOfficialLocalPrice && periodPrice.officialLocalPrice !== null) {
+    currency = periodPrice.currencyCode;
+    baseSubscriptionPrice = periodPrice.officialLocalPrice;
+    setupFee = periodPrice.setupFee;
+  } else {
+    const legacyCurrency = settingsRes.rows[0]?.currency || compRes.rows[0]?.currency || 'XOF';
+    const legacy = getPlanPriceForPeriod(params.plan, params.billingPeriod, legacyCurrency);
+    currency = legacyCurrency;
+    baseSubscriptionPrice = legacy.baseSubscriptionPrice;
+    setupFee = legacy.setupFee;
+  }
+
+  const subRes = await client.query(
+    `SELECT * FROM public.company_subscriptions WHERE company_id = $1`,
+    [params.companyId]
+  );
+  const currentSub = subRes.rows[0] || null;
+  const effectiveSetupFee =
+    currentSub && currentSub.status === 'active' && currentSub.plan_code === params.plan.code ? 0 : setupFee;
+
+  return {
+    effectiveCountry,
+    currency,
+    baseSubscriptionPrice,
+    effectiveSetupFee,
+    currentSub,
+  };
+}
+
+const PROMO_CATALOG: Record<string, { discountRate: number; label: string }> = {
+  BIENVENUE10: { discountRate: 0.1, label: 'Offre de bienvenue (-10 % sur le forfait)' },
+};
+
+/** Correspondance d'une transaction avec le code promo $2 (inclut l'historique BIENVENUE10 antérieur à la colonne promo_code). */
+const PROMO_MATCH_SQL = `(
+  UPPER(COALESCE(promo_code, '')) = $2
+  OR ($2 = 'BIENVENUE10' AND promo_code IS NULL AND discount_amount > 0)
+)`;
+
+async function evaluatePromoCodeForCompany(
+  client: any,
+  params: {
+    companyId: string;
+    promoCode?: string | null;
+    baseSubscriptionPrice: number;
+    setupFee: number;
+  }
+) {
+  const normalized = String(params.promoCode || '').trim().toUpperCase();
+  const totalBeforeDiscount = Math.max(0, params.baseSubscriptionPrice + params.setupFee);
+
+  if (!normalized) {
+    return {
+      valid: true,
+      promoCode: null as string | null,
+      discountPercent: 0,
+      discountAmount: 0,
+      totalBeforeDiscount,
+      totalAfterDiscount: totalBeforeDiscount,
+      label: null as string | null,
+    };
+  }
+
+  const rule = PROMO_CATALOG[normalized];
+  if (!rule) {
+    return {
+      errorStatus: 400,
+      errorCode: 'INVALID_PROMO_CODE',
+      errorMessage: `Le code promotionnel « ${normalized} » est invalide ou expiré.`,
+    };
+  }
+
+  // Seule une transaction CONFIRMÉE consomme le code promo : un paiement resté en attente
+  // ou abandonné ne bloque pas une nouvelle tentative (l'ancienne tentative en attente est
+  // alors marquée « abandoned » à la création de la nouvelle transaction).
+  const usedRes = await client.query(
+    `SELECT id, status FROM public.saas_subscription_transactions
+     WHERE company_id = $1
+       AND status = 'confirmed'
+       AND ${PROMO_MATCH_SQL}
+     LIMIT 1`,
+    [params.companyId, normalized]
+  );
+  if (usedRes.rows.length > 0) {
+    return {
+      errorStatus: 409,
+      errorCode: 'PROMO_ALREADY_USED',
+      errorMessage: `Le code promotionnel « ${normalized} » a déjà été utilisé par votre établissement.`,
+    };
+  }
+
+  const discountAmount = Math.round(params.baseSubscriptionPrice * rule.discountRate);
+  const totalAfterDiscount = Math.max(0, totalBeforeDiscount - discountAmount);
+  return {
+    valid: true,
+    promoCode: normalized,
+    discountPercent: Math.round(rule.discountRate * 100),
+    discountAmount,
+    totalBeforeDiscount,
+    totalAfterDiscount,
+    label: rule.label,
+  };
 }
 
 function getPeriodDays(billingPeriod: string): number {
@@ -235,6 +384,26 @@ async function confirmSaasTransactionAndActivateSubscription(
     };
   }
 
+  // Un code promo ne peut être consommé qu'une seule fois : refuser la confirmation manuelle
+  // d'une seconde transaction remisée avec le même code (ex. ancienne tentative abandonnée).
+  const txPromo = String(txRow.promo_code || '').trim().toUpperCase();
+  if (txPromo && !opts.isWebhook) {
+    const promoUsed = await client.query(
+      `SELECT transaction_ref FROM public.saas_subscription_transactions
+       WHERE company_id = $1 AND id <> $3 AND status = 'confirmed' AND ${PROMO_MATCH_SQL}
+       LIMIT 1`,
+      [txRow.company_id, txPromo, txRow.id]
+    );
+    if (promoUsed.rows.length > 0) {
+      const err: any = new Error(
+        `Le code promotionnel « ${txPromo} » a déjà été consommé par la transaction confirmée ${promoUsed.rows[0].transaction_ref}. Cette transaction remisée ne peut pas être confirmée.`
+      );
+      err.statusCode = 409;
+      err.code = 'PROMO_ALREADY_USED';
+      throw err;
+    }
+  }
+
   const periodDays = getPeriodDays(txRow.billing_period);
 
   // If subscription is currently active and in the future, extend from current_period_end, else from NOW()
@@ -243,15 +412,21 @@ async function confirmSaasTransactionAndActivateSubscription(
     [txRow.company_id]
   );
 
-  let periodStart = new Date();
+  const now = new Date();
+  let periodStart = now;
+  let extensionBase = now;
   if (
     existingSubRes.rows.length > 0 &&
     existingSubRes.rows[0].status === 'active' &&
-    new Date(existingSubRes.rows[0].current_period_end) > periodStart
+    existingSubRes.rows[0].plan_code === txRow.plan_code &&
+    new Date(existingSubRes.rows[0].current_period_end) > now
   ) {
-    periodStart = new Date(existingSubRes.rows[0].current_period_end);
+    extensionBase = new Date(existingSubRes.rows[0].current_period_end);
+    periodStart = existingSubRes.rows[0].current_period_start
+      ? new Date(existingSubRes.rows[0].current_period_start)
+      : now;
   }
-  const periodEnd = new Date(periodStart.getTime() + periodDays * 24 * 3600 * 1000);
+  const periodEnd = new Date(extensionBase.getTime() + periodDays * 24 * 3600 * 1000);
 
   const planRes = await client.query(
     `SELECT id, name FROM public.subscription_plans WHERE code = $1`,
@@ -454,7 +629,7 @@ subscriptionsRouter.get('/plans/public', async (req, res, next) => {
           pricingMatrix,
           paymentMethods: paymentCtx.paymentMethods,
           receptionAccounts: paymentCtx.receptionAccounts,
-          merchant: merchRes.rows[0] || null,
+          merchant: sanitizeMerchantRow(merchRes.rows[0]),
           supportedPaymentMethods: paymentCtx.paymentMethods.map((m: any) => ({
             code: m.method_code,
             label: m.method_label,
@@ -582,6 +757,66 @@ subscriptionsRouter.post('/webhooks/:provider', async (req, res, next) => {
 subscriptionsRouter.use(requireAuth);
 
 // -------------------------------------------------------------
+// 2B. VALIDATION SERVEUR D'UN CODE PROMOTIONNEL AVANT PAIEMENT
+// -------------------------------------------------------------
+subscriptionsRouter.post('/validate-promo', async (req, res, next) => {
+  try {
+    const schema = z.object({
+      planCode: z.enum(['ESSENTIEL', 'PRO', 'ENTREPRISE']),
+      billingPeriod: z.enum(['monthly', 'quarterly', 'semiannual', 'yearly']).default('monthly'),
+      countryCode: z.string().min(2).max(10).optional().nullable(),
+      promoCode: z.string().trim().min(2, { message: 'Veuillez saisir un code promotionnel valide.' }).max(40),
+    });
+    const parsed = schema.parse(req.body);
+
+    const out = await withAdminTransaction(async (client) => {
+      await ensureDefaultPlansAndMerchant(client);
+      const planRes = await client.query(
+        `SELECT * FROM public.subscription_plans WHERE code = $1 AND is_active = TRUE`,
+        [parsed.planCode]
+      );
+      if (planRes.rows.length === 0) {
+        return { errorStatus: 404, errorCode: 'PLAN_NOT_FOUND', errorMessage: 'Formule d’abonnement introuvable.' };
+      }
+      const plan = planRes.rows[0];
+      const pricing = await resolveEffectivePlanPrice(client, {
+        companyId: req.auth!.companyId,
+        plan,
+        billingPeriod: parsed.billingPeriod,
+        countryCode: parsed.countryCode,
+      });
+      const promo = await evaluatePromoCodeForCompany(client, {
+        companyId: req.auth!.companyId,
+        promoCode: parsed.promoCode,
+        baseSubscriptionPrice: pricing.baseSubscriptionPrice,
+        setupFee: pricing.effectiveSetupFee,
+      });
+      if ('errorStatus' in promo && promo.errorStatus) {
+        return promo;
+      }
+      return {
+        ...promo,
+        currency: pricing.currency,
+        countryCode: pricing.effectiveCountry,
+        planCode: plan.code,
+        billingPeriod: parsed.billingPeriod,
+        baseSubscriptionPrice: pricing.baseSubscriptionPrice,
+        setupFee: pricing.effectiveSetupFee,
+      };
+    });
+
+    if ('errorStatus' in out && out.errorStatus) {
+      res.status(out.errorStatus).json({ error: { code: out.errorCode, message: out.errorMessage } });
+      return;
+    }
+
+    res.json({ success: true, data: out });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// -------------------------------------------------------------
 // 3. MON ABONNEMENT, HISTORIQUE TRANSACTIONS & FACTURES SAAS
 // -------------------------------------------------------------
 subscriptionsRouter.get('/current', async (req, res, next) => {
@@ -617,6 +852,37 @@ subscriptionsRouter.get('/current', async (req, res, next) => {
       );
 
       const resolvedSub = await resolveCompanySubscriptionState(client, req.auth!.companyId);
+
+      const usageRes = await client.query(
+        `SELECT
+           (SELECT COUNT(*)::INT
+            FROM public.company_users cu
+            JOIN public.users u ON u.id = cu.user_id
+            WHERE cu.company_id = $1 AND cu.is_active = TRUE AND u.is_active = TRUE) AS active_users,
+           (SELECT COUNT(*)::INT
+            FROM public.dining_tables dt
+            WHERE dt.company_id = $1 AND dt.is_active = TRUE) AS active_tables,
+           (SELECT COUNT(*)::INT
+            FROM public.products p
+            WHERE p.company_id = $1 AND p.is_active = TRUE) AS active_products,
+           (SELECT COUNT(DISTINCT cu2.company_id)::INT
+            FROM public.company_users cu2
+            JOIN public.companies c2 ON c2.id = cu2.company_id
+            LEFT JOIN public.roles r2 ON r2.id = cu2.role_id AND r2.company_id = cu2.company_id
+            WHERE cu2.user_id = $2
+              AND cu2.is_active = TRUE
+              AND c2.is_active = TRUE
+              AND COALESCE((r2.permissions->>'all')::boolean, FALSE) = TRUE) AS active_locations`,
+        [req.auth!.companyId, req.auth!.userId]
+      );
+      const usageRow = usageRes.rows[0] || {};
+      const usage = {
+        activeUsers: Number(usageRow.active_users || 1),
+        activeTables: Number(usageRow.active_tables || 0),
+        activeProducts: Number(usageRow.active_products || 0),
+        activeLocations: Math.max(1, Number(usageRow.active_locations || 1)),
+        quotas: resolvedSub.quotas,
+      };
 
       const settingsRes = await client.query(
         `SELECT currency, country, whatsapp_phone, updated_at
@@ -670,6 +936,7 @@ subscriptionsRouter.get('/current', async (req, res, next) => {
 
       return {
         subscription: resolvedSub.subscription,
+        usage,
         countries: countriesRes.rows,
         selectedCountry: paymentCtx.country,
         plans: plansRes.rows.map((p: any) => ({
@@ -682,7 +949,7 @@ subscriptionsRouter.get('/current', async (req, res, next) => {
         settings,
         transactions: transactionsRes.rows,
         invoices: invoicesRes.rows,
-        merchantPaymentInfo: merchRes.rows[0] || null,
+        merchantPaymentInfo: sanitizeMerchantRow(merchRes.rows[0]),
       };
     });
 
@@ -799,7 +1066,7 @@ subscriptionsRouter.put('/company-settings', requirePermission('settings:manage'
 
       const compRes = hasOperationalFields
         ? await client.query(
-            `UPDATE public.companies
+          `UPDATE public.companies
              SET name = COALESCE($2, name),
                  currency = $3,
                  country_code = $6,
@@ -808,24 +1075,24 @@ subscriptionsRouter.put('/company-settings', requirePermission('settings:manage'
                  updated_at = NOW()
              WHERE id = $1
              RETURNING *`,
-            [
-              companyId,
-              parsed.name || null,
-              parsed.currency,
-              parsed.defaultTaxRate !== undefined ? parsed.defaultTaxRate : null,
-              parsed.allowNegativeStock !== undefined ? parsed.allowNegativeStock : null,
-              resolvedCountry,
-            ]
-          )
+          [
+            companyId,
+            parsed.name || null,
+            parsed.currency,
+            parsed.defaultTaxRate !== undefined ? parsed.defaultTaxRate : null,
+            parsed.allowNegativeStock !== undefined ? parsed.allowNegativeStock : null,
+            resolvedCountry,
+          ]
+        )
         : await client.query(
-            `UPDATE public.companies
+          `UPDATE public.companies
              SET currency = $2,
                  country_code = $3,
                  updated_at = NOW()
              WHERE id = $1
              RETURNING *`,
-            [companyId, parsed.currency, resolvedCountry]
-          );
+          [companyId, parsed.currency, resolvedCountry]
+        );
 
       await client.query(
         `INSERT INTO public.company_settings (company_id, currency, country, whatsapp_phone, updated_at)
@@ -941,39 +1208,30 @@ subscriptionsRouter.post('/transactions', async (req, res, next) => {
       }
 
       // Résolution du tarif officiel local (ou tarif de référence XOF si aucun tarif local n'est défini)
-      const pricingMatrix = await resolveCountryPricingMatrix(client, effectiveCountry, [plan]);
-      const periodPrice = pricingMatrix[plan.code]?.[parsed.billingPeriod];
-      let currency = 'XOF';
-      let baseSubscriptionPrice = Number(plan.monthly_price);
-      let setupFee = Number(plan.setup_fee || 0);
+      const pricing = await resolveEffectivePlanPrice(client, {
+        companyId: req.auth!.companyId,
+        plan,
+        billingPeriod: parsed.billingPeriod,
+        countryCode: parsed.countryCode,
+      });
+      const currency = pricing.currency;
+      const baseSubscriptionPrice = pricing.baseSubscriptionPrice;
+      const effectiveSetupFee = pricing.effectiveSetupFee;
+      const currentSub = pricing.currentSub;
 
-      if (periodPrice?.hasOfficialLocalPrice && periodPrice.officialLocalPrice !== null) {
-        currency = periodPrice.currencyCode;
-        baseSubscriptionPrice = periodPrice.officialLocalPrice;
-        setupFee = periodPrice.setupFee;
-      } else {
-        const legacyCurrency = settingsRes.rows[0]?.currency || compRes.rows[0]?.currency || 'XOF';
-        const legacy = getPlanPriceForPeriod(plan, parsed.billingPeriod, legacyCurrency);
-        currency = legacyCurrency;
-        baseSubscriptionPrice = legacy.baseSubscriptionPrice;
-        setupFee = legacy.setupFee;
+      const promoEval = await evaluatePromoCodeForCompany(client, {
+        companyId: req.auth!.companyId,
+        promoCode: parsed.promoCode,
+        baseSubscriptionPrice,
+        setupFee: effectiveSetupFee,
+      });
+      if ('errorStatus' in promoEval || !('valid' in promoEval)) {
+        return promoEval;
       }
-
-      const subRes = await client.query(
-        `SELECT * FROM public.company_subscriptions WHERE company_id = $1`,
-        [req.auth!.companyId]
-      );
-      const currentSub = subRes.rows[0] || null;
-
-      const effectiveSetupFee =
-        currentSub && currentSub.status === 'active' && currentSub.plan_code === parsed.planCode ? 0 : setupFee;
-
-      const discountAmount =
-        parsed.promoCode && parsed.promoCode.trim().toUpperCase() === 'BIENVENUE10'
-          ? Math.round(baseSubscriptionPrice * 0.1)
-          : 0;
+      const appliedPromoCode = promoEval.promoCode;
+      const discountAmount = promoEval.discountAmount;
       const taxAmount = 0;
-      const grossAmount = Math.max(0, baseSubscriptionPrice + effectiveSetupFee - discountAmount + taxAmount);
+      const grossAmount = promoEval.totalAfterDiscount;
 
       const providerCode =
         parsed.providerCode ||
@@ -1028,14 +1286,14 @@ subscriptionsRouter.post('/transactions', async (req, res, next) => {
            currency, subscription_price_snapshot, setup_fee_snapshot, discount_amount,
            tax_amount, gross_amount, provider_fee_amount, net_expected_amount,
            payment_provider, payment_method, payer_phone, payer_name,
-           manual_reference, manual_proof_note, status, created_by_user_id
+           manual_reference, manual_proof_note, promo_code, status, created_by_user_id
          )
          VALUES (
            $1, $2, $3, $4, $5, $6,
            $7, $8, $9, $10,
            $11, $12, $13, $14,
            $15, $16, $17, $18,
-           $19, $20, 'pending', $21
+           $19, $20, $21, 'pending', $22
          )
          RETURNING *`,
         [
@@ -1059,10 +1317,27 @@ subscriptionsRouter.post('/transactions', async (req, res, next) => {
           parsed.payerName?.trim() || null,
           parsed.manualReference?.trim() || null,
           parsed.manualProofNote?.trim() || null,
+          appliedPromoCode,
           req.auth!.userId,
         ]
       );
       const txRow = insTxRes.rows[0];
+
+      // Reprise propre : une tentative précédente encore en attente avec le même code promo
+      // est marquée « abandoned » (elle ne peut plus réserver le code).
+      if (appliedPromoCode) {
+        await client.query(
+          `UPDATE public.saas_subscription_transactions
+           SET status = 'abandoned',
+               failure_reason = COALESCE(failure_reason, 'Remplacée par la transaction ' || $3::TEXT),
+               updated_at = NOW()
+           WHERE company_id = $1
+             AND id <> $4
+             AND status IN ('initiated', 'pending')
+             AND ${PROMO_MATCH_SQL}`,
+          [req.auth!.companyId, appliedPromoCode, txRow.transaction_ref, txRow.id]
+        );
+      }
 
       if (!currentSub || currentSub.status !== 'active') {
         await client.query(

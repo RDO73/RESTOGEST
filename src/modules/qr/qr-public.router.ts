@@ -152,10 +152,11 @@ qrPublicRouter.get('/menu/:qrToken', async (req, res, next) => {
         [companyId]
       );
 
-      // STRICT FILTER: Only active finished_good & service products.
+      // STRICT FILTER: Only active finished_good & service products with positive price.
       // Never expose raw_material, semi_finished, cost_price, or exact stock quantities.
       const productsRes = await client.query(
         `SELECT p.id, p.category_id, p.name, p.unit, p.selling_price,
+                p.image_url, p.description,
                 p.inventory_tracking AS stock_deduction_mode,
                 sl.current_quantity AS stock_quantity,
                 p.min_stock_alert AS stock_alert_threshold,
@@ -166,6 +167,7 @@ qrPublicRouter.get('/menu/:qrToken', async (req, res, next) => {
          WHERE p.company_id = $1
            AND p.is_active = TRUE
            AND p.product_type IN ('finished_good', 'service')
+           AND p.selling_price > 0
          ORDER BY c.name ASC NULLS LAST, p.name ASC`,
         [companyId]
       );
@@ -261,6 +263,13 @@ qrPublicRouter.get('/menu/:qrToken', async (req, res, next) => {
         })
         .filter(Boolean);
 
+      const visibleCategoryIds = new Set(
+        publicProducts.map((p: any) => p.categoryId).filter(Boolean)
+      );
+      const publicCategories = categoriesRes.rows.filter((c: any) =>
+        visibleCategoryIds.has(c.id)
+      );
+
       return {
         establishment: {
           displayName: settings.display_name || table.company_name,
@@ -292,7 +301,7 @@ qrPublicRouter.get('/menu/:qrToken', async (req, res, next) => {
           tableType: table.table_type,
           currentStatus: table.current_status,
         },
-        categories: categoriesRes.rows,
+        categories: publicCategories,
         products: publicProducts,
       };
     });
