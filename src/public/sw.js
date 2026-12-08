@@ -1,20 +1,23 @@
 // Service Worker MyRestoGest : mise en cache de l'interface statique uniquement.
 // Les requêtes /api/* et /health passent systématiquement par le réseau (aucune vente hors-ligne simulée).
-const CACHE_NAME = 'myrestogest-shell-v2';
+// ASSET_VERSION doit rester identique au paramètre ?v= utilisé dans index.html : les URLs
+// mises en cache correspondent ainsi exactement à celles demandées par la page.
+const ASSET_VERSION = '20261208';
+const CACHE_NAME = `myrestogest-shell-${ASSET_VERSION}`;
 const SHELL_ASSETS = [
   '/',
-  '/styles.css',
-  '/landing.css',
+  `/styles.css?v=${ASSET_VERSION}`,
+  `/landing.css?v=${ASSET_VERSION}`,
   '/manifest.json',
   '/favicon.svg',
   '/icon-192.png',
   '/icon-512.png',
   '/js/api.js',
   '/js/illustrations.js',
-  '/js/app.js',
+  `/js/app.js?v=${ASSET_VERSION}`,
   '/js/qr-and-saas-ui.js',
   '/js/staff-ui.js',
-  '/js/landing.js',
+  `/js/landing.js?v=${ASSET_VERSION}`,
 ];
 
 self.addEventListener('install', (event) => {
@@ -60,7 +63,7 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() =>
-        caches.match(req).then((cached) => {
+        caches.match(req).then((cached) => cached || caches.match(req, { ignoreSearch: true })).then((cached) => {
           if (cached) return cached;
           if (req.mode === 'navigate') return caches.match('/');
           return Response.error();

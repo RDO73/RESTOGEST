@@ -55,6 +55,9 @@ app.use((req, res, next) => {
   next();
 });
 
+// Import catalogue CSV/XLSX : fichier de 4 Mo max encodé en base64 (~5,4 Mo de JSON).
+// Ce parseur dédié est déclaré avant le parseur global (1 Mo) qui ignore alors le corps déjà lu.
+app.use('/api/catalog/import', express.json({ limit: '6mb' }));
 app.use(express.json({ limit: '1mb' }));
 
 const publicCandidates = [

@@ -538,14 +538,16 @@ describe('Suite critique P0 — POS Express, Monnaie, Livraison, IBAN, Promo, Ca
     expect(Number(tx.body.data.transaction.discount_amount)).toBe(ok.body.data.discountAmount);
     expect(Number(tx.body.data.transaction.gross_amount)).toBe(ok.body.data.totalAfterDiscount);
 
-    // 4. Deuxième utilisation du même code bloquée
-    const reuse = await api('/api/subscriptions/validate-promo', {
+    // 4. Phase 8 : une transaction seulement EN ATTENTE (non confirmée) ne consomme pas le code :
+    //    l'établissement peut reprendre son paiement avec BIENVENUE10. Le blocage après
+    //    confirmation Super-Admin est couvert par tests/phase8-hardening.integration.test.ts.
+    const retry = await api('/api/subscriptions/validate-promo', {
       method: 'POST',
       token,
       body: { planCode: 'PRO', billingPeriod: 'monthly', promoCode: 'BIENVENUE10' },
     });
-    expect(reuse.status).toBe(409);
-    expect(reuse.body.error.code).toBe('PROMO_ALREADY_USED');
+    expect(retry.status).toBe(200);
+    expect(retry.body.data.promoCode).toBe('BIENVENUE10');
   });
 
   it('P0.7 : Séparation stricte produits vendables POS / Menu QR sans matières premières ni catégories vides', async () => {

@@ -173,11 +173,23 @@ const ROUTE_PERMISSIONS = {
   'saas-admin': ['__super_admin_only__'],
 };
 
+// Rétrocompatibilité (miroir de IMPLIED_PERMISSIONS côté serveur) : catalog:delete reste distinct.
+const IMPLIED_PERMISSIONS = {
+  'cash:read': ['expenses:read'],
+  'cash:write': ['expenses:read', 'expenses:write'],
+  'catalog:read': ['recipes:read'],
+  'catalog:write': ['recipes:read', 'recipes:write'],
+};
+
 function can(required) {
   const perms = state.role?.permissions || {};
   if (perms.all === true) return true;
+  const effective = { ...perms };
+  Object.entries(IMPLIED_PERMISSIONS).forEach(([src, implied]) => {
+    if (perms[src] === true) implied.forEach((k) => { effective[k] = true; });
+  });
   const list = Array.isArray(required) ? required : [required];
-  return list.some((p) => perms[p] === true);
+  return list.some((p) => effective[p] === true);
 }
 
 function canAccessRoute(route) {
@@ -3171,9 +3183,19 @@ function bindPos() {
 
       let res;
       if (!state.activeSale) {
+        // Clé d'idempotence conservée avec le panier jusqu'au succès : un nouvel envoi après
+        // un délai réseau dépassé renvoie la vente déjà encaissée au lieu d'en créer une seconde.
+        if (!state.draftCart.expressIdempotencyKey) {
+          state.draftCart.expressIdempotencyKey =
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+              ? crypto.randomUUID()
+              : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+        }
         res = await apiFetch('/api/sales/express', {
           method: 'POST',
+          timeoutMs: 45000,
           body: {
+            idempotencyKey: state.draftCart.expressIdempotencyKey,
             notes: serializeSaleMeta(latestMeta),
             discountAmount: latestDiscount,
             deliveryFee: effectiveFee,
@@ -3211,14 +3233,23 @@ function bindPos() {
       state.posTenderedOverride = null;
 
       showToast(
-        changeGiven > 0
-          ? `Vente ${receipt.receiptHeader.invoiceNumber} finalisée ! Monnaie à rendre : ${fmtMoney(changeGiven, cur)}`
-          : `Vente ${receipt.receiptHeader.invoiceNumber} finalisée avec succès !`,
+        res.idempotentReplay
+          ? `Vente ${receipt.receiptHeader.invoiceNumber} déjà enregistrée lors de l’envoi précédent : aucun doublon créé.`
+          : changeGiven > 0
+            ? `Vente ${receipt.receiptHeader.invoiceNumber} finalisée ! Monnaie à rendre : ${fmtMoney(changeGiven, cur)}`
+            : `Vente ${receipt.receiptHeader.invoiceNumber} finalisée avec succès !`,
         'success'
       );
       await refreshAllData();
     } catch (err) {
-      showToast(err.message, 'error');
+      if (err?.isNetworkError) {
+        showToast(
+          'Réponse du serveur non reçue : la vente a peut-être été enregistrée. Cliquez de nouveau sur « Encaisser » quand la connexion revient : aucun doublon ne sera créé.',
+          'warning'
+        );
+      } else {
+        showToast(err.message, 'error');
+      }
     } finally {
       state.isPosSubmitting = false;
       renderRoute();
@@ -3721,6 +3752,8 @@ function fmtImportedProductTypeLabel(pt) {
   return 'Produit fini';
 }
 
+const CATALOG_IMPORT_MAX_BYTES = 4 * 1024 * 1024;
+
 function readFileAsBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -3793,6 +3826,12 @@ function openCsvImportModal() {
     updateConfirmButtonState();
 
     if (!file) return;
+    if (file.size > CATALOG_IMPORT_MAX_BYTES) {
+      if (previewEl) {
+        previewEl.innerHTML = `<div class="inline-notice is-warning">Fichier trop volumineux (${esc((file.size / (1024 * 1024)).toFixed(1).replace('.', ','))} Mo) : la taille maximale autorisée pour l’import catalogue est de 4 Mo.</div>`;
+      }
+      return;
+    }
     if (previewEl) previewEl.innerHTML = '<span>Analyse et vérification du fichier en cours...</span>';
 
     try {
@@ -3800,6 +3839,7 @@ function openCsvImportModal() {
       const res = await apiFetch('/api/catalog/import/preview', {
         method: 'POST',
         body: { fileName: file.name, contentBase64 },
+        timeoutMs: 60000,
       });
       currentFilePayload = { fileName: file.name, contentBase64 };
       currentPreview = res.data;
@@ -3844,6 +3884,7 @@ function openCsvImportModal() {
           ...currentFilePayload,
           allowSkipInvalidLines: allowSkip,
         },
+        timeoutMs: 90000,
       });
       closeModal();
       await refreshAllData({ force: true });

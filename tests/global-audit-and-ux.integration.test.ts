@@ -413,7 +413,9 @@ describe('Mission Globale — XLSX/CSV, Dashboard complet, Essai 14j, QR ISO/jsQ
     });
     expect(delProd.status).toBe(403);
 
-    // 3. NE PEUT PAS créer une fiche recette (recipes:write absent -> 403)
+    // 3. Phase 8 (rétrocompatibilité) : catalog:write inclut recipes:write -> la route recettes
+    //    n'est plus refusée pour droits (403). Le refus sans catalog:write est couvert par
+    //    tests/phase8-hardening.integration.test.ts.
     const createRec = await api('/api/catalog/recipes', {
       method: 'POST',
       token: empToken,
@@ -424,7 +426,7 @@ describe('Mission Globale — XLSX/CSV, Dashboard complet, Essai 14j, QR ISO/jsQ
         ingredients: [],
       },
     });
-    expect(createRec.status).toBe(403);
+    expect(createRec.status).not.toBe(403);
 
     // 4. Peut consulter les dépenses (expenses:read = true), mais NE PEUT PAS décaisser une dépense (expenses:write absent -> 403)
     expect((await api('/api/cash/expenses', { token: empToken })).status).toBe(200);

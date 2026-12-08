@@ -670,7 +670,8 @@ catalogRouter.get('/import-template.csv', async (req, res, next) => {
 
 const spreadsheetUploadSchema = z.object({
   fileName: z.string().min(1, 'Nom de fichier requis').max(220),
-  contentBase64: z.string().max(5_500_000, 'Fichier trop volumineux (max 4 Mo)'),
+  // 4 Mio en base64 = 5 592 408 caractères (+ marge pour un éventuel préfixe data:)
+  contentBase64: z.string().max(5_600_000, 'Fichier trop volumineux (max 4 Mo)'),
 });
 
 function decodeBase64FilePayload(rawBase64: string): Buffer {
@@ -683,18 +684,20 @@ catalogRouter.post('/import/preview', async (req, res, next) => {
     const { fileName, contentBase64 } = spreadsheetUploadSchema.parse(req.body);
     const fileBuf = decodeBase64FilePayload(contentBase64);
 
-    const { existingNames, subState, activeCount } = await withTenantContext(req.auth!, async (client) => {
+    const { existingNames, activeCount } = await withTenantContext(req.auth!, async (client) => {
       const prodRes = await client.query(
         `SELECT name FROM public.products WHERE company_id = $1 AND is_active = TRUE`,
         [req.auth!.companyId]
       );
-      const sub = await resolveCompanySubscriptionState(adminPool, req.auth!.companyId);
       return {
         existingNames: prodRes.rows.map((r: any) => String(r.name || '')),
-        subState: sub,
         activeCount: prodRes.rows.length,
       };
     });
+    // Lu hors de la transaction locataire : sous PGlite (connexion unique) un appel à adminPool
+    // pendant withTenantContext provoquait un interblocage, et sous PostgreSQL il mobilisait une
+    // seconde connexion inutilement.
+    const subState = await resolveCompanySubscriptionState(adminPool, req.auth!.companyId);
 
     let parsed;
     try {

@@ -48,6 +48,9 @@ html, body {
   width: 100%;
   max-width: 100vw;
   overflow-x: hidden;
+  /* clip : coupe le débordement horizontal sans faire de <body> un conteneur de défilement
+     (sinon la barre latérale « sticky » défile avec la page). Repli : hidden. */
+  overflow-x: clip;
   background: var(--bg-canvas);
   color: var(--text-main);
   font-family: var(--font-sans);
@@ -475,6 +478,9 @@ html, body {
   max-width: 100vw;
   min-height: 100vh;
   overflow-x: hidden;
+  /* clip (et non hidden) : ne crée pas de conteneur de défilement, la barre latérale
+     « position: sticky » reste donc fixée à l'écran pendant le défilement. Repli : hidden. */
+  overflow-x: clip;
 }
 
 .sidebar-backdrop {

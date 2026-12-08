@@ -527,7 +527,32 @@ const expressCheckoutBodySchema = z.object({
   tenderedAmount: z.number().positive().optional(),
   reference: z.string().max(120).optional().nullable(),
   payments: z.array(expressPaymentLineSchema).optional(),
+  // Clé générée par la caisse pour un panier : un nouvel envoi après un délai réseau
+  // dépassé ne crée jamais une seconde vente encaissée.
+  idempotencyKey: z
+    .string()
+    .regex(/^[A-Za-z0-9-]{8,80}$/, 'Clé d’idempotence invalide')
+    .optional()
+    .nullable(),
 });
+
+const SALE_META_PREFIX = 'RG_META:';
+
+/** Ajoute la clé d'idempotence aux métadonnées RG_META de la vente (aucune colonne supplémentaire). */
+function attachExpressKeyToNotes(notes: string | null | undefined, key: string): string {
+  const raw = notes || '';
+  if (raw.startsWith(SALE_META_PREFIX)) {
+    try {
+      const meta = JSON.parse(raw.slice(SALE_META_PREFIX.length));
+      if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
+        return `${SALE_META_PREFIX}${JSON.stringify({ ...meta, expressKey: key })}`;
+      }
+    } catch {
+      // notes non JSON : conservées comme note libre ci-dessous
+    }
+  }
+  return `${SALE_META_PREFIX}${JSON.stringify({ freeNote: raw, expressKey: key })}`;
+}
 
 async function applyMultiOrSinglePaymentsAndComplete(
   client: any,
@@ -661,7 +686,40 @@ salesRouter.post('/express', async (req, res, next) => {
       return;
     }
 
+    const idemKey = data.idempotencyKey || null;
+
     const result = await withTenantContext(req.auth!, async (client) => {
+      if (idemKey) {
+        // Sérialise les envois concurrents de la même clé, puis rejoue la vente déjà encaissée
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+          `sale-express:${req.auth!.companyId}:${idemKey}`,
+        ]);
+        const existingRes = await client.query(
+          `SELECT id, status, invoice_number
+           FROM public.sales
+           WHERE company_id = $1
+             AND created_at > NOW() - INTERVAL '2 days'
+             AND notes LIKE $2
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [req.auth!.companyId, `%"expressKey":"${idemKey}"%`]
+        );
+        if (existingRes.rows.length > 0) {
+          const existing = existingRes.rows[0];
+          if (existing.status === 'completed') {
+            return {
+              idempotentReplay: true,
+              receipt: await buildSaleReceiptPayload(client, req.auth!.companyId, existing.id),
+            };
+          }
+          throw createHttpError(
+            409,
+            `Ce panier a déjà été enregistré (vente ${existing.invoice_number}, statut ${existing.status}). Vérifiez l’historique des ventes avant de réencaisser.`,
+            'EXPRESS_ALREADY_PROCESSED'
+          );
+        }
+      }
+
       const sessionId = await resolveOpenCashSessionId(client, data.cashSessionId || null);
       const invoiceNumber = generateUniqueInvoiceNumber('FAC');
 
@@ -678,7 +736,7 @@ salesRouter.post('/express', async (req, res, next) => {
           data.customerId || null,
           sessionId,
           invoiceNumber,
-          data.notes || null,
+          idemKey ? attachExpressKeyToNotes(data.notes, idemKey) : data.notes || null,
           roundMoney(data.discountAmount ?? 0),
           roundMoney(data.deliveryFee ?? 0),
         ]
@@ -720,17 +778,21 @@ salesRouter.post('/express', async (req, res, next) => {
         );
       }
 
-      return applyMultiOrSinglePaymentsAndComplete(client, {
+      const completed = await applyMultiOrSinglePaymentsAndComplete(client, {
         companyId: req.auth!.companyId,
         saleId: sale.id,
         preferredCashSessionId: sessionId,
         paymentLines,
       });
+      return { ...completed, idempotentReplay: false };
     });
 
-    res.status(201).json({
+    res.status(result.idempotentReplay ? 200 : 201).json({
       success: true,
-      message: 'Vente encaissée et finalisée avec succès.',
+      message: result.idempotentReplay
+        ? 'Vente déjà encaissée : aucun doublon créé (reçu existant renvoyé).'
+        : 'Vente encaissée et finalisée avec succès.',
+      idempotentReplay: result.idempotentReplay,
       data: result.receipt,
     });
   } catch (error) {

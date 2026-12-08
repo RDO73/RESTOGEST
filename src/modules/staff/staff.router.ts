@@ -30,6 +30,57 @@ staffRouter.use(requireAuth);
 staffRouter.use(requireActiveSubscriptionWriteAccess);
 staffRouter.use(requirePermission('staff:manage'));
 
+/** Le demandeur est-il propriétaire (all: true) de l'établissement courant ? */
+function isActorOwner(req: any): boolean {
+  if (String(req.auth?.role || '').toUpperCase() === 'SUPER_ADMIN') return true;
+  return req.auth?.permissions?.all === true;
+}
+
+function ownerProtectedResponse(res: any, message: string): void {
+  res.status(403).json({
+    success: false,
+    error: { code: 'OWNER_PROTECTED', message },
+  });
+}
+
+/**
+ * Protection du propriétaire : un gestionnaire délégué (staff:manage sans all: true)
+ * ne peut ni modifier, ni suspendre, ni supprimer, ni changer le mot de passe / PIN
+ * d'un compte propriétaire.
+ */
+const OWNER_PROTECTED_TARGET_ROUTES = ['/:userId', '/:userId/status', '/:userId/pin'];
+staffRouter.all(OWNER_PROTECTED_TARGET_ROUTES, async (req, res, next) => {
+  try {
+    if (req.method === 'GET' || isActorOwner(req)) {
+      next();
+      return;
+    }
+    const parsedId = z.string().uuid().safeParse(req.params.userId);
+    if (!parsedId.success) {
+      next();
+      return;
+    }
+    const targetRes = await adminPool.query(
+      `SELECT r.permissions AS role_permissions
+       FROM public.company_users cu
+       LEFT JOIN public.roles r ON r.company_id = cu.company_id AND r.id = cu.role_id
+       WHERE cu.company_id = $1 AND cu.user_id = $2
+       LIMIT 1`,
+      [req.auth!.companyId, parsedId.data]
+    );
+    if (targetRes.rows.length > 0 && sanitizePermissions(targetRes.rows[0].role_permissions).all === true) {
+      ownerProtectedResponse(
+        res,
+        'Seul un propriétaire peut modifier, suspendre, supprimer ou changer le mot de passe / PIN d’un compte propriétaire.'
+      );
+      return;
+    }
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
+
 function buildUniqueRoleName(baseName: string, userIdShort: string, isCustom: boolean): string {
   const clean = baseName.trim().slice(0, 80) || 'Employé';
   if (!isCustom) return clean;
@@ -122,6 +173,11 @@ staffRouter.post('/', async (req, res, next) => {
     }
 
     const preset = data.rolePreset ? getRolePreset(data.rolePreset) : undefined;
+
+    if (!isActorOwner(req) && (preset?.code === 'owner' || (data.permissions as any)?.all === true)) {
+      ownerProtectedResponse(res, 'Seul un propriétaire peut attribuer un accès complet (propriétaire) à un membre de l’équipe.');
+      return;
+    }
 
     let resolvedPerms: PermissionsMap;
     let resolvedRoleLabel: string;
@@ -449,6 +505,13 @@ staffRouter.put('/:userId', async (req, res, next) => {
           nextPerms = sanitizePermissions(data.permissions);
         } else if (preset) {
           nextPerms = sanitizePermissions(preset.permissions);
+        }
+
+        // Un gestionnaire délégué ne peut jamais attribuer all: true (accès propriétaire)
+        if (nextPerms.all === true && !isActorOwner(req) && sanitizePermissions(current.role_permissions).all !== true) {
+          await client.query('ROLLBACK');
+          ownerProtectedResponse(res, 'Seul un propriétaire peut attribuer un accès complet (propriétaire) à un membre de l’équipe.');
+          return;
         }
 
         // Empêcher le propriétaire de se retirer ses propres droits d'administration

@@ -238,6 +238,12 @@ const PROMO_CATALOG: Record<string, { discountRate: number; label: string }> = {
   BIENVENUE10: { discountRate: 0.1, label: 'Offre de bienvenue (-10 % sur le forfait)' },
 };
 
+/** Correspondance d'une transaction avec le code promo $2 (inclut l'historique BIENVENUE10 antérieur à la colonne promo_code). */
+const PROMO_MATCH_SQL = `(
+  UPPER(COALESCE(promo_code, '')) = $2
+  OR ($2 = 'BIENVENUE10' AND promo_code IS NULL AND discount_amount > 0)
+)`;
+
 async function evaluatePromoCodeForCompany(
   client: any,
   params: {
@@ -271,14 +277,14 @@ async function evaluatePromoCodeForCompany(
     };
   }
 
+  // Seule une transaction CONFIRMÉE consomme le code promo : un paiement resté en attente
+  // ou abandonné ne bloque pas une nouvelle tentative (l'ancienne tentative en attente est
+  // alors marquée « abandoned » à la création de la nouvelle transaction).
   const usedRes = await client.query(
     `SELECT id, status FROM public.saas_subscription_transactions
      WHERE company_id = $1
-       AND status IN ('pending', 'confirmed')
-       AND (
-         UPPER(COALESCE(promo_code, '')) = $2
-         OR ($2 = 'BIENVENUE10' AND discount_amount > 0)
-       )
+       AND status = 'confirmed'
+       AND ${PROMO_MATCH_SQL}
      LIMIT 1`,
     [params.companyId, normalized]
   );
@@ -376,6 +382,26 @@ async function confirmSaasTransactionAndActivateSubscription(
       subscription: subRes.rows[0] || null,
       invoice: invRes.rows[0] || null,
     };
+  }
+
+  // Un code promo ne peut être consommé qu'une seule fois : refuser la confirmation manuelle
+  // d'une seconde transaction remisée avec le même code (ex. ancienne tentative abandonnée).
+  const txPromo = String(txRow.promo_code || '').trim().toUpperCase();
+  if (txPromo && !opts.isWebhook) {
+    const promoUsed = await client.query(
+      `SELECT transaction_ref FROM public.saas_subscription_transactions
+       WHERE company_id = $1 AND id <> $3 AND status = 'confirmed' AND ${PROMO_MATCH_SQL}
+       LIMIT 1`,
+      [txRow.company_id, txPromo, txRow.id]
+    );
+    if (promoUsed.rows.length > 0) {
+      const err: any = new Error(
+        `Le code promotionnel « ${txPromo} » a déjà été consommé par la transaction confirmée ${promoUsed.rows[0].transaction_ref}. Cette transaction remisée ne peut pas être confirmée.`
+      );
+      err.statusCode = 409;
+      err.code = 'PROMO_ALREADY_USED';
+      throw err;
+    }
   }
 
   const periodDays = getPeriodDays(txRow.billing_period);
@@ -1296,6 +1322,22 @@ subscriptionsRouter.post('/transactions', async (req, res, next) => {
         ]
       );
       const txRow = insTxRes.rows[0];
+
+      // Reprise propre : une tentative précédente encore en attente avec le même code promo
+      // est marquée « abandoned » (elle ne peut plus réserver le code).
+      if (appliedPromoCode) {
+        await client.query(
+          `UPDATE public.saas_subscription_transactions
+           SET status = 'abandoned',
+               failure_reason = COALESCE(failure_reason, 'Remplacée par la transaction ' || $3::TEXT),
+               updated_at = NOW()
+           WHERE company_id = $1
+             AND id <> $4
+             AND status IN ('initiated', 'pending')
+             AND ${PROMO_MATCH_SQL}`,
+          [req.auth!.companyId, appliedPromoCode, txRow.transaction_ref, txRow.id]
+        );
+      }
 
       if (!currentSub || currentSub.status !== 'active') {
         await client.query(

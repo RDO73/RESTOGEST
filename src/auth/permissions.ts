@@ -207,6 +207,31 @@ export function sanitizePermissions(input: Record<string, any> | null | undefine
   return clean;
 }
 
+/**
+ * Rétrocompatibilité des rôles enregistrés avant l'introduction des domaines
+ * « Recettes » et « Dépenses » : une permission historique inclut implicitement
+ * les nouvelles permissions qu'elle couvrait auparavant. Appliqué à la vérification
+ * (les rôles stockés en base ne sont pas modifiés). `catalog:delete` reste distinct.
+ */
+export const IMPLIED_PERMISSIONS: Partial<Record<PermissionKey, PermissionKey[]>> = {
+  'cash:read': ['expenses:read'],
+  'cash:write': ['expenses:read', 'expenses:write'],
+  'catalog:read': ['recipes:read'],
+  'catalog:write': ['recipes:read', 'recipes:write'],
+};
+
+export function expandImpliedPermissions(permissions: PermissionsMap | null | undefined): PermissionsMap {
+  if (!permissions || typeof permissions !== 'object') return {};
+  if (permissions.all === true) return { all: true };
+  const expanded: PermissionsMap = { ...permissions };
+  for (const [source, implied] of Object.entries(IMPLIED_PERMISSIONS)) {
+    if (permissions[source as PermissionKey] === true) {
+      for (const key of implied || []) expanded[key] = true;
+    }
+  }
+  return expanded;
+}
+
 export function hasPermission(
   permissions: PermissionsMap | null | undefined,
   required: PermissionKey | PermissionKey[],
@@ -215,8 +240,9 @@ export function hasPermission(
   if (String(role || '').toUpperCase() === 'SUPER_ADMIN') return true;
   if (!permissions || typeof permissions !== 'object') return false;
   if (permissions.all === true) return true;
+  const effective = expandImpliedPermissions(permissions);
   const list = Array.isArray(required) ? required : [required];
-  return list.some((perm) => permissions[perm] === true);
+  return list.some((perm) => effective[perm] === true);
 }
 
 export function inferRoleCode(roleName?: string | null, permissions?: PermissionsMap | null): string {
