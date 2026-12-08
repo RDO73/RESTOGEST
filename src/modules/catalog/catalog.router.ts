@@ -6,16 +6,40 @@ import { adminPool } from '../../db/pool.js';
 import {
   enforceSubscriptionQuota,
   requireActiveSubscriptionWriteAccess,
+  resolveCompanySubscriptionState,
   withCompanyQuotaLock,
 } from '../subscriptions/subscription-guard.service.js';
+import { validateProductImageUrl } from '../auth/pin-and-phone.js';
+import {
+  buildCatalogTemplateCsv,
+  buildCatalogTemplateXlsx,
+  parseCatalogSpreadsheet,
+} from './spreadsheet-import.js';
 
 export const catalogRouter = Router();
 
 catalogRouter.use(requireAuth);
 catalogRouter.use(requireActiveSubscriptionWriteAccess);
 catalogRouter.use((req, res, next) => {
-  const perm = req.method.toUpperCase() === 'GET' ? 'catalog:read' : 'catalog:write';
-  requirePermission(perm)(req, res, next);
+  const method = req.method.toUpperCase();
+  const pathStr = req.path || '';
+  if (pathStr.startsWith('/recipes')) {
+    if (method === 'GET') {
+      requirePermission('recipes:read', 'catalog:read')(req, res, next);
+    } else {
+      requirePermission('recipes:write')(req, res, next);
+    }
+    return;
+  }
+  if (method === 'GET') {
+    requirePermission('catalog:read', 'recipes:read')(req, res, next);
+    return;
+  }
+  if (method === 'DELETE') {
+    requirePermission('catalog:delete')(req, res, next);
+    return;
+  }
+  requirePermission('catalog:write')(req, res, next);
 });
 
 // -------------------------------------------------------------
@@ -25,9 +49,12 @@ catalogRouter.get('/categories', async (req, res, next) => {
   try {
     const categories = await withTenantContext(req.auth!, async (client) => {
       const result = await client.query(
-        `SELECT id, name, description, created_at
-         FROM public.categories
-         ORDER BY name ASC`
+        `SELECT c.id, c.name, c.description, c.color, c.created_at,
+                COUNT(p.id)::INT AS products_count
+         FROM public.categories c
+         LEFT JOIN public.products p ON p.category_id = c.id AND p.is_active = TRUE
+         GROUP BY c.id
+         ORDER BY c.name ASC`
       );
       return result.rows;
     });
@@ -40,22 +67,111 @@ catalogRouter.get('/categories', async (req, res, next) => {
 catalogRouter.post('/categories', async (req, res, next) => {
   try {
     const schema = z.object({
-      name: z.string().min(1).max(100),
-      description: z.string().optional(),
+      name: z.string().trim().min(1).max(100),
+      description: z.string().max(400).optional().nullable(),
+      color: z.string().max(20).optional().nullable(),
     });
     const data = schema.parse(req.body);
 
     const category = await withTenantContext(req.auth!, async (client) => {
       const result = await client.query(
-        `INSERT INTO public.categories (company_id, name, description)
-         VALUES ($1, $2, $3)
-         RETURNING id, name, description, created_at`,
-        [req.auth!.companyId, data.name, data.description || null]
+        `INSERT INTO public.categories (company_id, name, description, color)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, name, description, color, created_at`,
+        [req.auth!.companyId, data.name, data.description || null, data.color || null]
       );
       return result.rows[0];
     });
 
     res.status(201).json({ success: true, data: category });
+  } catch (error) {
+    next(error);
+  }
+});
+
+catalogRouter.put('/categories/:id', async (req, res, next) => {
+  try {
+    const categoryId = z.string().uuid().parse(req.params.id);
+    const schema = z.object({
+      name: z.string().trim().min(1).max(100).optional(),
+      description: z.string().max(400).optional().nullable(),
+      color: z.string().max(20).optional().nullable(),
+    });
+    const data = schema.parse(req.body);
+
+    const updated = await withTenantContext(req.auth!, async (client) => {
+      const curRes = await client.query(
+        `SELECT * FROM public.categories WHERE id = $1`,
+        [categoryId]
+      );
+      if (curRes.rows.length === 0) return null;
+      const cur = curRes.rows[0];
+      const result = await client.query(
+        `UPDATE public.categories
+         SET name = $2, description = $3, color = $4
+         WHERE id = $1
+         RETURNING id, name, description, color, created_at`,
+        [
+          categoryId,
+          data.name !== undefined ? data.name : cur.name,
+          data.description !== undefined ? data.description : cur.description,
+          data.color !== undefined ? data.color : cur.color,
+        ]
+      );
+      return result.rows[0];
+    });
+
+    if (!updated) {
+      res.status(404).json({ success: false, error: 'Catégorie introuvable' });
+      return;
+    }
+
+    res.json({ success: true, message: 'Catégorie mise à jour', data: updated });
+  } catch (error) {
+    next(error);
+  }
+});
+
+catalogRouter.delete('/categories/:id', async (req, res, next) => {
+  try {
+    const categoryId = z.string().uuid().parse(req.params.id);
+
+    const outcome = await withTenantContext(req.auth!, async (client) => {
+      const existing = await client.query(
+        `SELECT id, name FROM public.categories WHERE id = $1`,
+        [categoryId]
+      );
+      if (existing.rows.length === 0) {
+        return { found: false as const };
+      }
+      const linked = await client.query(
+        `SELECT COUNT(*)::INT AS cnt FROM public.products WHERE category_id = $1`,
+        [categoryId]
+      );
+      const count = Number(linked.rows[0]?.cnt || 0);
+      if (count > 0) {
+        return { found: true as const, blockedCount: count };
+      }
+      await client.query(`DELETE FROM public.categories WHERE id = $1`, [categoryId]);
+      return { found: true as const, blockedCount: 0 };
+    });
+
+    if (!outcome.found) {
+      res.status(404).json({ success: false, error: 'Catégorie introuvable' });
+      return;
+    }
+    if (outcome.blockedCount > 0) {
+      res.status(409).json({
+        success: false,
+        error: {
+          code: 'CATEGORY_IN_USE',
+          message: `Impossible de supprimer cette catégorie : ${outcome.blockedCount} produit(s) y sont rattaché(s). Déplacez ou archivez-les d’abord.`,
+        },
+      });
+      return;
+    }
+
+    res.json({ success: true, message: 'Catégorie supprimée avec succès.' });
   } catch (error) {
     next(error);
   }
@@ -67,16 +183,27 @@ catalogRouter.post('/categories', async (req, res, next) => {
 catalogRouter.get('/products', async (req, res, next) => {
   try {
     const includeInactive = req.query.includeInactive === 'true';
+    const sellableOnly = req.query.sellableOnly === 'true';
     const products = await withTenantContext(req.auth!, async (client) => {
+      const clauses: string[] = [];
+      if (!includeInactive || sellableOnly) {
+        clauses.push('p.is_active = TRUE');
+      }
+      if (sellableOnly) {
+        clauses.push(`p.product_type IN ('finished_good', 'service')`);
+        clauses.push('p.selling_price > 0');
+      }
+      const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
       const result = await client.query(
-        `SELECT p.id, p.category_id, c.name as category_name, p.name, p.sku,
-                p.product_type, p.unit, p.selling_price, p.cost_price,
+        `SELECT p.id, p.category_id, c.name as category_name, c.color as category_color,
+                p.name, p.sku, p.product_type, p.unit, p.selling_price, p.cost_price,
                 p.inventory_tracking, p.min_stock_alert, p.is_active,
+                p.image_url, p.description,
                 COALESCE(sl.current_quantity, 0) as current_stock
          FROM public.products p
          LEFT JOIN public.categories c ON c.id = p.category_id
          LEFT JOIN public.stock_levels sl ON sl.product_id = p.id
-         ${includeInactive ? '' : 'WHERE p.is_active = TRUE'}
+         ${whereSql}
          ORDER BY p.name ASC`
       );
       return result.rows;
@@ -90,17 +217,27 @@ catalogRouter.get('/products', async (req, res, next) => {
 catalogRouter.post('/products', async (req, res, next) => {
   try {
     const schema = z.object({
-      categoryId: z.string().uuid().optional(),
+      categoryId: z.string().uuid().optional().nullable(),
       name: z.string().min(1).max(255),
-      sku: z.string().max(100).optional(),
+      sku: z.string().max(100).optional().nullable(),
       productType: z.enum(['raw_material', 'semi_finished', 'finished_good', 'service']).default('finished_good'),
       unit: z.string().max(20).default('unit'),
       sellingPrice: z.number().min(0).default(0),
       costPrice: z.number().min(0).default(0),
       inventoryTracking: z.enum(['direct', 'recipe_on_sale', 'none']).default('direct'),
       minStockAlert: z.number().min(0).default(0),
+      description: z.string().max(600).optional().nullable(),
+      imageUrl: z.string().optional().nullable(),
     });
     const data = schema.parse(req.body);
+    const imgCheck = validateProductImageUrl(data.imageUrl);
+    if (!imgCheck.valid) {
+      res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_PRODUCT_IMAGE', message: imgCheck.errorMessage },
+      });
+      return;
+    }
 
     const product = await withCompanyQuotaLock(`products:${req.auth!.companyId}`, async () => {
       await enforceSubscriptionQuota(adminPool, req.auth!.companyId, 'products');
@@ -108,13 +245,14 @@ catalogRouter.post('/products', async (req, res, next) => {
         const result = await client.query(
           `INSERT INTO public.products (
             company_id, category_id, name, sku, product_type, unit,
-            selling_price, cost_price, inventory_tracking, min_stock_alert
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            selling_price, cost_price, inventory_tracking, min_stock_alert,
+            description, image_url
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
           RETURNING *`,
           [
             req.auth!.companyId,
             data.categoryId || null,
-            data.name,
+            data.name.trim(),
             data.sku || null,
             data.productType,
             data.unit,
@@ -122,6 +260,8 @@ catalogRouter.post('/products', async (req, res, next) => {
             data.costPrice,
             data.inventoryTracking,
             data.minStockAlert,
+            data.description?.trim() || null,
+            imgCheck.value,
           ]
         );
         return result.rows[0];
@@ -148,8 +288,22 @@ catalogRouter.put('/products/:id', async (req, res, next) => {
       inventoryTracking: z.enum(['direct', 'recipe_on_sale', 'none']).optional(),
       minStockAlert: z.number().min(0).optional(),
       isActive: z.boolean().optional(),
+      description: z.string().max(600).nullable().optional(),
+      imageUrl: z.string().nullable().optional(),
     });
     const data = schema.parse(req.body);
+    let nextImageUrl: string | null | undefined = undefined;
+    if (data.imageUrl !== undefined) {
+      const imgCheck = validateProductImageUrl(data.imageUrl);
+      if (!imgCheck.valid) {
+        res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_PRODUCT_IMAGE', message: imgCheck.errorMessage },
+        });
+        return;
+      }
+      nextImageUrl = imgCheck.value;
+    }
 
     const updated = await withCompanyQuotaLock(`products:${req.auth!.companyId}`, async () => {
       if (data.isActive === true) {
@@ -177,6 +331,8 @@ catalogRouter.put('/products/:id', async (req, res, next) => {
                inventory_tracking = $9,
                min_stock_alert = $10,
                is_active = $11,
+               description = $12,
+               image_url = $13,
                updated_at = NOW()
            WHERE id = $1
            RETURNING *`,
@@ -192,6 +348,8 @@ catalogRouter.put('/products/:id', async (req, res, next) => {
             data.inventoryTracking ?? cur.inventory_tracking,
             data.minStockAlert !== undefined ? data.minStockAlert : cur.min_stock_alert,
             data.isActive !== undefined ? data.isActive : cur.is_active,
+            data.description !== undefined ? (data.description?.trim() || null) : cur.description,
+            nextImageUrl !== undefined ? nextImageUrl : cur.image_url,
           ]
         );
         return result.rows[0];
@@ -353,6 +511,357 @@ catalogRouter.post('/recipes', async (req, res, next) => {
     });
 
     res.status(201).json({ success: true, data: recipe });
+  } catch (error) {
+    next(error);
+  }
+});
+
+catalogRouter.put('/recipes/:id', async (req, res, next) => {
+  try {
+    const recipeId = z.string().uuid().parse(req.params.id);
+    const schema = z.object({
+      finishedProductId: z.string().uuid().optional(),
+      name: z.string().trim().min(1).max(255).optional(),
+      outputQuantity: z.number().positive().optional(),
+      instructions: z.string().max(1000).nullable().optional(),
+      isActive: z.boolean().optional(),
+      ingredients: z
+        .array(
+          z.object({
+            ingredientId: z.string().uuid(),
+            quantityRequired: z.number().positive(),
+          })
+        )
+        .min(1)
+        .optional(),
+    });
+    const data = schema.parse(req.body);
+
+    const updated = await withTenantContext(req.auth!, async (client) => {
+      const curRes = await client.query(`SELECT * FROM public.recipes WHERE id = $1`, [recipeId]);
+      if (curRes.rows.length === 0) return null;
+      const cur = curRes.rows[0];
+
+      const recRes = await client.query(
+        `UPDATE public.recipes
+         SET finished_product_id = $2,
+             name = $3,
+             output_quantity = $4,
+             instructions = $5,
+             is_active = $6
+         WHERE id = $1
+         RETURNING *`,
+        [
+          recipeId,
+          data.finishedProductId ?? cur.finished_product_id,
+          data.name ?? cur.name,
+          data.outputQuantity ?? cur.output_quantity,
+          data.instructions !== undefined ? data.instructions : cur.instructions,
+          data.isActive !== undefined ? data.isActive : cur.is_active,
+        ]
+      );
+
+      if (data.ingredients) {
+        await client.query(`DELETE FROM public.recipe_ingredients WHERE recipe_id = $1`, [recipeId]);
+        for (const ing of data.ingredients) {
+          await client.query(
+            `INSERT INTO public.recipe_ingredients (company_id, recipe_id, ingredient_id, quantity_required)
+             VALUES ($1, $2, $3, $4)`,
+            [req.auth!.companyId, recipeId, ing.ingredientId, ing.quantityRequired]
+          );
+        }
+      }
+
+      return recRes.rows[0];
+    });
+
+    if (!updated) {
+      res.status(404).json({ success: false, error: 'Fiche recette introuvable' });
+      return;
+    }
+
+    res.json({ success: true, message: 'Fiche recette mise à jour', data: updated });
+  } catch (error) {
+    next(error);
+  }
+});
+
+catalogRouter.delete('/recipes/:id', async (req, res, next) => {
+  try {
+    const recipeId = z.string().uuid().parse(req.params.id);
+
+    const outcome = await withTenantContext(req.auth!, async (client) => {
+      const curRes = await client.query(
+        `SELECT id, finished_product_id, name, is_active FROM public.recipes WHERE id = $1`,
+        [recipeId]
+      );
+      if (curRes.rows.length === 0) {
+        return { found: false as const };
+      }
+      const rec = curRes.rows[0];
+      const salesRef = await client.query(
+        `SELECT
+           (SELECT COUNT(*)::INT FROM public.sale_items WHERE product_id = $1) AS sale_cnt,
+           (SELECT COUNT(*)::INT FROM public.qr_order_items WHERE product_id = $1) AS qr_cnt`,
+        [rec.finished_product_id]
+      );
+      const linkedCount = Number(salesRef.rows[0]?.sale_cnt || 0) + Number(salesRef.rows[0]?.qr_cnt || 0);
+
+      if (linkedCount > 0) {
+        await client.query(`UPDATE public.recipes SET is_active = FALSE WHERE id = $1`, [recipeId]);
+        return { found: true as const, mode: 'deactivated' as const };
+      }
+
+      await client.query(`DELETE FROM public.recipe_ingredients WHERE recipe_id = $1`, [recipeId]);
+      await client.query(`DELETE FROM public.recipes WHERE id = $1`, [recipeId]);
+      return { found: true as const, mode: 'deleted' as const };
+    });
+
+    if (!outcome.found) {
+      res.status(404).json({ success: false, error: 'Fiche recette introuvable' });
+      return;
+    }
+
+    res.json({
+      success: true,
+      message:
+        outcome.mode === 'deactivated'
+          ? 'Fiche recette désactivée (produit déjà lié à des ventes historiques conservées).'
+          : 'Fiche recette supprimée avec succès.',
+      data: { id: recipeId, mode: outcome.mode },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// -------------------------------------------------------------
+// IMPORT CATALOGUE CSV & EXCEL (.XLSX) : MODÈLES, APERÇU & IMPORT ATOMIQUE
+// -------------------------------------------------------------
+catalogRouter.get('/import-template.xlsx', async (req, res, next) => {
+  try {
+    const cur = await withTenantContext(req.auth!, async (client) => {
+      const r = await client.query(`SELECT currency FROM public.companies WHERE id = $1`, [req.auth!.companyId]);
+      return r.rows[0]?.currency || 'XOF';
+    });
+    const buf = buildCatalogTemplateXlsx(cur);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="modele-catalogue-myrestogest.xlsx"');
+    res.send(buf);
+  } catch (error) {
+    next(error);
+  }
+});
+
+catalogRouter.get('/import-template.csv', async (req, res, next) => {
+  try {
+    const cur = await withTenantContext(req.auth!, async (client) => {
+      const r = await client.query(`SELECT currency FROM public.companies WHERE id = $1`, [req.auth!.companyId]);
+      return r.rows[0]?.currency || 'XOF';
+    });
+    const csv = buildCatalogTemplateCsv(cur);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="modele-catalogue-myrestogest.csv"');
+    res.send(csv);
+  } catch (error) {
+    next(error);
+  }
+});
+
+const spreadsheetUploadSchema = z.object({
+  fileName: z.string().min(1, 'Nom de fichier requis').max(220),
+  contentBase64: z.string().max(5_500_000, 'Fichier trop volumineux (max 4 Mo)'),
+});
+
+function decodeBase64FilePayload(rawBase64: string): Buffer {
+  const cleaned = rawBase64.includes(',') ? rawBase64.slice(rawBase64.indexOf(',') + 1) : rawBase64;
+  return Buffer.from(cleaned.trim(), 'base64');
+}
+
+catalogRouter.post('/import/preview', async (req, res, next) => {
+  try {
+    const { fileName, contentBase64 } = spreadsheetUploadSchema.parse(req.body);
+    const fileBuf = decodeBase64FilePayload(contentBase64);
+
+    const { existingNames, subState, activeCount } = await withTenantContext(req.auth!, async (client) => {
+      const prodRes = await client.query(
+        `SELECT name FROM public.products WHERE company_id = $1 AND is_active = TRUE`,
+        [req.auth!.companyId]
+      );
+      const sub = await resolveCompanySubscriptionState(adminPool, req.auth!.companyId);
+      return {
+        existingNames: prodRes.rows.map((r: any) => String(r.name || '')),
+        subState: sub,
+        activeCount: prodRes.rows.length,
+      };
+    });
+
+    let parsed;
+    try {
+      parsed = parseCatalogSpreadsheet({
+        fileName,
+        buffer: fileBuf,
+        existingProductNames: existingNames,
+      });
+    } catch (parseErr: any) {
+      res.status(400).json({
+        success: false,
+        error: {
+          code: 'INVALID_IMPORT_FILE',
+          message: parseErr?.message || 'Fichier d’import invalide.',
+        },
+      });
+      return;
+    }
+
+    const newRows = parsed.rows.filter((r) => !r.isDuplicate);
+    const duplicateRows = parsed.rows.filter((r) => r.isDuplicate);
+    const remainingQuota = Math.max(0, subState.quotas.maxProducts - activeCount);
+    const exceedsQuota = newRows.length > remainingQuota;
+
+    res.json({
+      success: true,
+      data: {
+        format: parsed.format,
+        totalRows: parsed.rows.length,
+        validNewCount: newRows.length,
+        duplicateCount: duplicateRows.length,
+        errorCount: parsed.errors.length,
+        hasBlockingErrors: parsed.errors.length > 0 || exceedsQuota,
+        quota: {
+          planCode: subState.planCode,
+          planName: subState.planName,
+          currentProducts: activeCount,
+          maxProducts: subState.quotas.maxProducts,
+          remainingProducts: remainingQuota,
+          exceedsQuota,
+        },
+        errors: parsed.errors,
+        rows: parsed.rows,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+catalogRouter.post('/import/commit', async (req, res, next) => {
+  try {
+    const schema = spreadsheetUploadSchema.extend({
+      allowSkipInvalidLines: z.boolean().optional(),
+    });
+    const { fileName, contentBase64, allowSkipInvalidLines } = schema.parse(req.body);
+    const fileBuf = decodeBase64FilePayload(contentBase64);
+
+    const outcome = await withCompanyQuotaLock(`products:${req.auth!.companyId}`, async () => {
+      return withTenantContext(req.auth!, async (client) => {
+        const prodRes = await client.query(
+          `SELECT name FROM public.products WHERE company_id = $1 AND is_active = TRUE`,
+          [req.auth!.companyId]
+        );
+        let parsed;
+        try {
+          parsed = parseCatalogSpreadsheet({
+            fileName,
+            buffer: fileBuf,
+            existingProductNames: prodRes.rows.map((r: any) => String(r.name || '')),
+          });
+        } catch (parseErr: any) {
+          const err: any = new Error(parseErr?.message || 'Fichier d’import invalide.');
+          err.statusCode = 400;
+          err.code = 'INVALID_IMPORT_FILE';
+          throw err;
+        }
+
+        if (parsed.errors.length > 0 && !allowSkipInvalidLines) {
+          const err: any = new Error(
+            `Import annulé pour éviter un import partiel incohérent : ${parsed.errors.length} ligne(s) comportent des erreurs (ex. ${parsed.errors[0].message})`
+          );
+          err.statusCode = 400;
+          err.code = 'IMPORT_HAS_LINE_ERRORS';
+          throw err;
+        }
+
+        const toCreate = parsed.rows.filter((r) => !r.isDuplicate);
+        if (toCreate.length === 0) {
+          return {
+            createdCount: 0,
+            skippedDuplicates: parsed.rows.filter((r) => r.isDuplicate).length,
+            skippedErrors: parsed.errors.length,
+            createdCategories: 0,
+          };
+        }
+
+        // Vérification atomique du quota global avant toute insertion
+        await enforceSubscriptionQuota(client, req.auth!.companyId, 'products', {
+          ownerUserId: req.auth!.userId,
+          incrementBy: toCreate.length,
+        });
+
+        const catRes = await client.query(
+          `SELECT id, name FROM public.categories WHERE company_id = $1`,
+          [req.auth!.companyId]
+        );
+        const catMap = new Map<string, string>();
+        for (const c of catRes.rows) {
+          catMap.set(String(c.name || '').trim().toLowerCase(), c.id);
+        }
+
+        let createdCategories = 0;
+        for (const item of toCreate) {
+          let categoryId: string | null = null;
+          if (item.category) {
+            const key = item.category.trim().toLowerCase();
+            if (catMap.has(key)) {
+              categoryId = catMap.get(key)!;
+            } else {
+              const insCat = await client.query(
+                `INSERT INTO public.categories (company_id, name)
+                 VALUES ($1, $2)
+                 RETURNING id`,
+                [req.auth!.companyId, item.category.trim()]
+              );
+              categoryId = insCat.rows[0].id;
+              catMap.set(key, categoryId!);
+              createdCategories++;
+            }
+          }
+
+          await client.query(
+            `INSERT INTO public.products (
+               company_id, category_id, name, product_type, inventory_tracking,
+               unit, selling_price, cost_price, min_stock_alert, description, is_active
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE)`,
+            [
+              req.auth!.companyId,
+              categoryId,
+              item.name,
+              item.productType,
+              item.inventoryTracking,
+              item.unit,
+              item.sellingPrice,
+              item.costPrice,
+              item.minStockAlert,
+              item.description,
+            ]
+          );
+        }
+
+        return {
+          createdCount: toCreate.length,
+          skippedDuplicates: parsed.rows.filter((r) => r.isDuplicate).length,
+          skippedErrors: parsed.errors.length,
+          createdCategories,
+        };
+      });
+    });
+
+    res.status(201).json({
+      success: true,
+      message: `${outcome.createdCount} produit(s) importé(s) avec succès (${outcome.skippedDuplicates} doublon(s) ignoré(s)).`,
+      data: outcome,
+    });
   } catch (error) {
     next(error);
   }

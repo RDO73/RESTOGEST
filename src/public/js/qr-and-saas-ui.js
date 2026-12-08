@@ -1,10 +1,50 @@
 import { apiFetch, esc, fmtDate, fmtMoney, getToken, showToast } from './api.js';
+import { renderIllustratedEmptyState, renderKdsWorkflowStripHtml } from './illustrations.js';
+
+function fmtKdsQty(qty) {
+  const n = Number(qty || 0);
+  if (!Number.isFinite(n)) return '0';
+  return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(3)));
+}
+
+function renderKdsOrderItemsList(o, fontSize = '13px') {
+  const items = o.items || [];
+  const orderNoteHtml = o.customer_note
+    ? `<div style="margin:6px 0;padding:6px 8px;border-radius:6px;background:rgba(245,158,11,0.16);font-size:12px;color:#b45309;">⚠️ Note commande : ${esc(o.customer_note)}</div>`
+    : '';
+  const listHtml = `<ul style="margin:8px 0;padding-left:18px;font-size:${fontSize};">
+    ${items
+      .map((it) => {
+        const opts = (it.options || [])
+          .map((op) => op.optionLabel || op.label || '')
+          .filter(Boolean)
+          .join(', ');
+        return `<li><strong>${esc(fmtKdsQty(it.quantity))}× ${esc(it.product_name_snapshot)}</strong> ${opts ? `<span style="color:#d97706;">[${esc(opts)}]</span>` : ''} ${it.custom_message ? `<span>(🎂 ${esc(it.custom_message)})</span>` : ''} ${it.item_note ? `<em>(${esc(it.item_note)})</em>` : ''}</li>`;
+      })
+      .join('')}
+  </ul>`;
+  return orderNoteHtml + listHtml;
+}
+
+const QR_STATUS_LABELS_FR = {
+  received: 'Reçue',
+  accepted: 'Acceptée',
+  preparing: 'En préparation',
+  ready: 'Prête à servir',
+  served: 'Servie',
+  rejected: 'Refusée',
+  cancelled: 'Annulée',
+};
 
 async function fetchQrSvg(tableId) {
   const token = getToken();
   const headers =
     token && token !== 'cookie-session' ? { Authorization: `Bearer ${token}` } : {};
-  const res = await fetch(`/api/qr/tables/${encodeURIComponent(tableId)}/qrcode.svg`, {
+  const endpoint =
+    tableId === '__GENERAL_MENU__'
+      ? '/api/qr/general-menu/qrcode.svg'
+      : `/api/qr/tables/${encodeURIComponent(tableId)}/qrcode.svg`;
+  const res = await fetch(endpoint, {
     credentials: 'same-origin',
     headers,
   });
@@ -227,13 +267,16 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta }) {
               <div class="kpi-foot">Commandes QR actives</div>
             </div>
             <div class="card kpi-card">
-              <div class="kpi-label">Impression QR en Lot</div>
-              <div style="margin-top:8px;">
+              <div class="kpi-label">Supports QR Imprimables</div>
+              <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;">
+                <button type="button" id="btn-open-general-qr" class="btn btn-outline btn-sm btn-full">
+                  📱 QR Menu Général (Vitrine)
+                </button>
                 <button type="button" id="btn-print-all-qrs" class="btn btn-primary btn-sm btn-full">
-                  🖨️ Planche PDF / Tous les QR Codes
+                  🖨️ Planche PDF / Tous les QR
                 </button>
               </div>
-              <div class="kpi-foot">Support imprimable avec logo</div>
+              <div class="kpi-foot">Haute lisibilité smartphone ISO</div>
             </div>
           </div>
 
@@ -597,37 +640,77 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, refre
     }
   });
 
+  const openQrPosterModal = async (tableId, codeLabel, titleLabel) => {
+    try {
+      const svgText = await fetchQrSvg(tableId);
+      openModal(
+        titleLabel,
+        `<div style="text-align:center;">
+          <div style="max-width:340px;margin:0 auto 14px;">${svgText}</div>
+          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+            <button type="button" id="btn-print-single-qr" class="btn btn-primary">🖨️ Imprimer l'affiche</button>
+            <button type="button" id="btn-download-png-qr" class="btn btn-outline">🖼️ Télécharger (.PNG HD)</button>
+            <button type="button" id="btn-download-single-qr" class="btn btn-outline">📥 Télécharger (.SVG)</button>
+          </div>
+        </div>`
+      );
+      document.getElementById('btn-print-single-qr')?.addEventListener('click', () => {
+        printHtmlWindow(`QR Code ${codeLabel}`, `<div style="text-align:center;">${svgText}</div>`);
+      });
+      document.getElementById('btn-download-single-qr')?.addEventListener('click', () => {
+        const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `QR-${codeLabel}.svg`;
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+      document.getElementById('btn-download-png-qr')?.addEventListener('click', () => {
+        const svgBlob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+        const svgUrl = URL.createObjectURL(svgBlob);
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 1080;
+          canvas.height = 1500;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            canvas.toBlob((pngBlob) => {
+              if (!pngBlob) return;
+              const pngUrl = URL.createObjectURL(pngBlob);
+              const a = document.createElement('a');
+              a.href = pngUrl;
+              a.download = `QR-${codeLabel}-HD.png`;
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
+            }, 'image/png');
+          }
+          URL.revokeObjectURL(svgUrl);
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(svgUrl);
+          showToast('Utilisez le téléchargement .SVG sur cet appareil.', 'warning');
+        };
+        img.src = svgUrl;
+      });
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  document.getElementById('btn-open-general-qr')?.addEventListener('click', () => {
+    openQrPosterModal('__GENERAL_MENU__', 'MENU-GENERAL', `QR Code Menu Général • ${state.company?.name || 'Mon Établissement'}`);
+  });
+
   document.querySelectorAll('[data-dl-qr-svg]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const tableId = btn.dataset.dlQrSvg;
       const code = btn.dataset.tableCode;
-      try {
-        const svgText = await fetchQrSvg(tableId);
-        openModal(
-          `Support QR Code • Table ${code}`,
-          `<div style="text-align:center;">
-            <div style="max-width:340px;margin:0 auto 14px;">${svgText}</div>
-            <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
-              <button type="button" id="btn-print-single-qr" class="btn btn-primary">🖨️ Imprimer l'affiche</button>
-              <button type="button" id="btn-download-single-qr" class="btn btn-outline">📥 Télécharger (.SVG)</button>
-            </div>
-          </div>`
-        );
-        document.getElementById('btn-print-single-qr')?.addEventListener('click', () => {
-          printHtmlWindow(`QR Code ${code}`, `<div style="text-align:center;">${svgText}</div>`);
-        });
-        document.getElementById('btn-download-single-qr')?.addEventListener('click', () => {
-          const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `QR-${code}.svg`;
-          a.click();
-          URL.revokeObjectURL(url);
-        });
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
+      await openQrPosterModal(tableId, code, `Support QR Code • Table ${code}`);
     });
   });
 
@@ -891,6 +974,12 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
       </button>
     </div>
 
+    ${renderKdsWorkflowStripHtml({
+      receivedCount: receivedOrders.length,
+      preparingCount: preparingOrders.length,
+      readyCount: readyOrders.length,
+    })}
+
     ${serviceRequests.length > 0
       ? `
           <div class="card" style="border-color:rgba(249,115,22,0.55);background:rgba(249,115,22,0.08);margin-bottom:16px;">
@@ -943,7 +1032,11 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
             </div>
 
             ${filteredOrders.length === 0
-        ? `<p class="muted-text" style="padding:24px 0;text-align:center;">Aucune commande dans cette vue.</p>`
+        ? renderIllustratedEmptyState({
+            kind: 'orders_kds',
+            title: 'Aucune commande QR en attente dans cette vue',
+            subtitle: 'Dès qu’un client scanne le QR Code de sa table et valide son panier, la commande s’affiche ici avec alerte sonore.',
+          })
         : `<div class="floor-grid">
                     ${filteredOrders
           .map((o) => {
@@ -953,7 +1046,7 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
                 return `
                               <div style="padding:6px 0;border-bottom:1px dashed var(--border);font-size:13px;">
                                 <div style="display:flex;justify-content:space-between;">
-                                  <strong>${it.quantity}x ${esc(it.product_name_snapshot)}</strong>
+                                  <strong>${esc(fmtKdsQty(it.quantity))}× ${esc(it.product_name_snapshot)}</strong>
                                   <span class="mono">${esc(fmtMoney(it.subtotal, cur))}</span>
                                 </div>
                                 ${opts ? `<div style="font-size:11px;color:#fdba74;">${esc(opts)}</div>` : ''}
@@ -1052,9 +1145,7 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
                               <span>${esc(o.table_name_snapshot)} (${esc(o.table_code_snapshot)})</span>
                               <span class="mono">${minutesElapsed(o.created_at)}</span>
                             </div>
-                            <ul style="margin:8px 0;padding-left:18px;font-size:13px;">
-                              ${(o.items || []).map((it) => `<li><strong>${it.quantity}x ${esc(it.product_name_snapshot)}</strong> ${it.custom_message ? `(🎂 ${esc(it.custom_message)})` : ''}</li>`).join('')}
-                            </ul>
+                            ${renderKdsOrderItemsList(o, '13px')}
                             <div style="display:flex;gap:6px;">
                               <button type="button" class="btn btn-success btn-sm btn-full" data-qro-status="${esc(o.id)}" data-next-status="preparing">Accepter &amp; Préparer</button>
                             </div>
@@ -1077,14 +1168,7 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
                               <span>${esc(o.table_name_snapshot)} (${esc(o.table_code_snapshot)})</span>
                               <span class="mono">${minutesElapsed(o.created_at)}</span>
                             </div>
-                            <ul style="margin:8px 0;padding-left:18px;font-size:14px;">
-                              ${(o.items || [])
-                .map((it) => {
-                  const opts = (it.options || []).map((op) => op.optionLabel || op.label || '').filter(Boolean).join(', ');
-                  return `<li><strong>${it.quantity}x ${esc(it.product_name_snapshot)}</strong> ${opts ? `<span style="color:#fdba74;">[${esc(opts)}]</span>` : ''} ${it.item_note ? `<em>(${esc(it.item_note)})</em>` : ''}</li>`;
-                })
-                .join('')}
-                            </ul>
+                            ${renderKdsOrderItemsList(o, '14px')}
                             <div style="display:flex;gap:6px;">
                               <button type="button" class="btn btn-success btn-sm btn-full" data-qro-status="${esc(o.id)}" data-next-status="ready">🔔 Marquer Prête</button>
                               <button type="button" class="btn btn-outline btn-sm" data-qro-print-kitchen="${esc(o.id)}">🖨️</button>
@@ -1108,7 +1192,7 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
                               <span>${esc(o.table_name_snapshot)} (${esc(o.table_code_snapshot)})</span>
                               <span class="mono">${esc(o.order_number)}</span>
                             </div>
-                            <p class="muted-text" style="font-size:12px;margin:6px 0;">${(o.items || []).length} ligne(s) prête(s) au comptoir cuisine</p>
+                            ${renderKdsOrderItemsList(o, '13px')}
                             <button type="button" class="btn btn-primary btn-sm btn-full" data-qro-status="${esc(o.id)}" data-next-status="served">🍽️ Servie à table</button>
                           </div>
                         `
@@ -1267,7 +1351,7 @@ export function bindQrOrdersAndKdsModule(state, { cur, openModal, closeModal, re
           method: 'POST',
           body: { status: nextStatus },
         });
-        showToast(`Statut commande mis à jour : ${nextStatus}`, 'success');
+        showToast(`Statut commande mis à jour : ${QR_STATUS_LABELS_FR[nextStatus] || nextStatus}`, 'success');
         await refreshAllData();
       } catch (err) {
         showToast(err.message, 'error');
@@ -1472,6 +1556,7 @@ export function printSaasInvoiceModal(invoice, merchant) {
 
 export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
   const sub = state.subscriptionData?.subscription;
+  const usage = state.subscriptionData?.usage || null;
   const plans = state.subscriptionData?.plans || [];
   const settings = state.subscriptionData?.settings || {};
   const countries = state.subscriptionData?.countries || [];
@@ -1520,6 +1605,46 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
       </div>
     </div>
 
+    ${usage
+      ? `<div class="card" style="margin-bottom:18px;">
+          <div class="section-head" style="margin-bottom:10px;">
+            <div>
+              <h3 style="margin:0;">Utilisation actuelle &amp; Quotas de votre formule (${esc(sub?.plan_name || 'Pro Cloud Restaurant')})</h3>
+              <p class="muted-text" style="margin:3px 0 0;font-size:12px;">
+                ${sub?.status === 'trial'
+                  ? `Votre essai gratuit de 14 jours active les quotas de la formule Pro Cloud. À l’échéance (${esc(fmtDate(sub?.trial_ends_at || sub?.current_period_end))}), toutes vos données sont intégralement conservées en mode lecture seule jusqu’au choix d’un forfait.`
+                  : sub?.isReadOnly
+                    ? 'Votre période est arrivée à échéance : vos données sont intégralement préservées en consultation. Choisissez une formule ci-dessous pour réactiver les écritures.'
+                    : `Période active du ${esc(fmtDate(sub?.current_period_start || sub?.starts_at))} au ${esc(fmtDate(sub?.current_period_end || sub?.ends_at))}.`}
+              </p>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;">
+            ${[
+              { label: 'Utilisateurs actifs', val: usage.activeUsers, max: usage.quotas?.maxUsers || sub?.max_users || 10 },
+              { label: 'Tables & QR actifs', val: usage.activeTables, max: usage.quotas?.maxTables || sub?.max_tables || 50 },
+              { label: 'Produits au catalogue', val: usage.activeProducts, max: usage.quotas?.maxProducts || sub?.max_products || 500 },
+              { label: 'Établissements / Sites', val: usage.activeLocations, max: usage.quotas?.maxLocations || sub?.max_locations || 1 },
+            ]
+              .map((q) => {
+                const unlimited = Number(q.max) >= 999;
+                const pct = unlimited ? Math.min(100, Math.max(6, q.val * 3)) : Math.min(100, Math.round((q.val / Math.max(1, q.max)) * 100));
+                const over = !unlimited && q.val >= q.max;
+                return `<div style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-elevated);">
+                  <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px;">
+                    <span class="muted-text">${esc(q.label)}</span>
+                    <strong class="mono" style="color:${over ? '#dc2626' : 'var(--text-main)'};">${q.val} / ${unlimited ? 'Illimité' : q.max}</strong>
+                  </div>
+                  <div style="height:6px;background:#e2e8f0;border-radius:999px;overflow:hidden;">
+                    <div style="width:${pct}%;height:100%;background:${over ? '#dc2626' : '#ea580c'};border-radius:999px;"></div>
+                  </div>
+                </div>`;
+              })
+              .join('')}
+          </div>
+        </div>`
+      : ''}
+
     <div class="pricing-grid" style="margin-bottom:20px;">
       ${plans
       .map((plan) => {
@@ -1550,8 +1675,13 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
           }
               </div>
               <div class="muted-text" style="font-size:12px;margin-bottom:10px;">
-                Jusqu'à <strong>${Number(plan.max_users) >= 999 ? 'Illimité' : (plan.max_users || 10)}</strong> utilisateurs • <strong>${Number(plan.max_tables) >= 999 ? 'Illimité' : (plan.max_tables || 50)}</strong> tables QR • <strong>${plan.max_locations || 1}</strong> site(s)
+                Jusqu'à <strong>${Number(plan.max_users) >= 999 ? 'Illimité' : (plan.max_users || 10)}</strong> utilisateurs • <strong>${Number(plan.max_tables) >= 999 ? 'Illimité' : (plan.max_tables || 50)}</strong> tables QR • <strong>${Number(plan.max_products) >= 9999 ? 'Illimité' : (plan.max_products || 500)}</strong> produits • <strong>${plan.max_locations || 1}</strong> site(s)
               </div>
+              ${usage && (usage.activeTables > Number(plan.max_tables || 50) || usage.activeUsers > Number(plan.max_users || 10) || usage.activeProducts > Number(plan.max_products || 500) || usage.activeLocations > Number(plan.max_locations || 1))
+                ? `<div style="margin-bottom:10px;padding:7px 10px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);font-size:11.5px;color:#b45309;">
+                    ℹ️ Vos éléments actuels dépassent une limite de cette formule : aucune donnée ne sera supprimée, mais vous devrez désactiver l’excédent avant d’en créer de nouveaux.
+                  </div>`
+                : ''}
               <div>
                 <div class="pricing-price">${esc(fmtMoney(displayPrice, displayCurrency))}</div>
                 <span class="muted-text">${esc(cycleLabels[cycle] || cycle)}</span>
@@ -1653,15 +1783,19 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
 
         <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);font-size:12px;color:var(--text-secondary);">
           <strong>Moyens de réception disponibles pour ${esc(selectedCountry.name)} (${esc(activeCountryCode)}) :</strong><br/>
-          ${receptionAccounts.length === 0
-      ? '<span class="muted-text">Aucun compte de réception manuel configuré pour ce pays. Utilisez un agrégateur activé ou contactez le support.</span>'
-      : receptionAccounts
-        .map(
-          (ra) =>
-            `<div style="margin-top:6px;">• <strong>${esc(ra.account_label)}</strong> : <span class="mono">${esc(ra.merchant_number_or_iban)}</span> (${esc(ra.currency_code)})</div>`
-        )
-        .join('')
-    }
+          ${(() => {
+      const safeAccounts = receptionAccounts.filter(
+        (ra) => !/0010\s*2030|SN08\s*0010/i.test(String(ra.merchant_number_or_iban || ''))
+      );
+      return safeAccounts.length === 0
+        ? '<span class="muted-text">Les coordonnées de règlement bancaire ou mobile sont communiquées après confirmation de la demande.</span>'
+        : safeAccounts
+          .map(
+            (ra) =>
+              `<div style="margin-top:6px;">• <strong>${esc(ra.account_label)}</strong> : <span class="mono">${esc(ra.merchant_number_or_iban)}</span> (${esc(ra.currency_code)})</div>`
+          )
+          .join('');
+    })()}
           ${countryMethods.length > 0
       ? `<div style="margin-top:8px;">Méthodes actives : ${countryMethods.map((m) => `<span class="status-pill status-neutral" style="margin-right:4px;">${esc(m.method_label)}</span>`).join('')}</div>`
       : ''
@@ -1730,7 +1864,9 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
 
       const selectedCountry = state.subscriptionData?.selectedCountry || { code: 'SN', name: 'Sénégal', currency_code: cur };
       const countryMethods = state.subscriptionData?.countryPaymentMethods || [];
-      const receptionAccounts = state.subscriptionData?.countryReceptionAccounts || [];
+      const receptionAccounts = (state.subscriptionData?.countryReceptionAccounts || []).filter(
+        (ra) => !/0010\s*2030|SN08\s*0010/i.test(String(ra.merchant_number_or_iban || ''))
+      );
       const cycle = state.billingCycle || 'monthly';
       const pInfo = plan.pricingByPeriod?.[cycle] || null;
 
@@ -1740,6 +1876,8 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
         : pInfo?.referencePriceXof ?? computeClientPlanPrice(plan, cycle, 'XOF').basePrice;
       const setupFee = pInfo ? pInfo.setupFee : 0;
       const total = basePrice + setupFee;
+
+      let validatedPromo = null;
 
       const methodOptionsHtml =
         countryMethods.length > 0
@@ -1751,16 +1889,38 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
             .join('')
           : `<option value="bank_transfer" data-provider="bank_transfer" data-manual="1">🏦 Virement Bancaire / Preuve Manuelle</option>`;
 
+      const renderReceptionHtml = (methodCode, providerCode) => {
+        const matched = receptionAccounts.filter(
+          (ra) =>
+            ra.method_code === methodCode ||
+            (providerCode && ra.provider_code === providerCode)
+        );
+        const list = matched.length > 0 ? matched : (methodCode === 'bank_transfer' ? [] : receptionAccounts);
+        if (methodCode === 'bank_transfer' && matched.length === 0) {
+          return '<span>Les coordonnées bancaires officielles sont communiquées après confirmation de la demande ou via le support WhatsApp MyRestoGest.</span>';
+        }
+        if (list.length === 0) {
+          return '<span>Votre paiement sera vérifié par le serveur ou le Super-Administrateur avant activation.</span>';
+        }
+        return list
+          .map(
+            (ra) =>
+              `<div><strong>${esc(ra.account_label)}</strong> : <span class="mono">${esc(ra.merchant_number_or_iban)}</span><div class="muted-text" style="margin-top:2px;">${esc(ra.instructions || '')}</div></div>`
+          )
+          .join('<hr style="border:none;border-top:1px solid rgba(255,255,255,0.1);margin:6px 0;"/>');
+      };
+
       openModal(
         `Souscription SaaS • ${plan.name} (${selectedCountry.name})`,
         `<form id="form-saas-wizard" class="form-stack">
-          <div class="summary-lines">
+          <div class="summary-lines" id="wiz-summary-box">
             <div class="summary-line"><span>1. Pays &amp; Devise</span><strong>${esc(selectedCountry.name)} (${esc(effectiveCurrency)})</strong></div>
             <div class="summary-line"><span>2. Formule &amp; Périodicité</span><strong>${esc(plan.name)} • ${esc(cycle)}</strong></div>
             <div class="summary-line"><span>3. Prix du plan</span><span class="mono">${esc(fmtMoney(basePrice, effectiveCurrency))}</span></div>
             <div class="summary-line"><span>4. Frais d'installation</span><span class="mono">${esc(fmtMoney(setupFee, effectiveCurrency))}</span></div>
-            <div class="summary-line"><span>5. Taxes / Frais supplémentaires</span><span class="mono">0 ${esc(effectiveCurrency)}</span></div>
-            <div class="summary-line summary-total"><span>Total à payer</span><span class="mono">${esc(fmtMoney(total, effectiveCurrency))}</span></div>
+            <div class="summary-line" id="wiz-promo-discount-row" style="display:none;color:#10b981;"><span>5. Remise code promo (<span id="wiz-promo-code-badge"></span>)</span><span class="mono" id="wiz-promo-discount-val">-0</span></div>
+            <div class="summary-line"><span>Taxes / Frais supplémentaires</span><span class="mono">0 ${esc(effectiveCurrency)}</span></div>
+            <div class="summary-line summary-total"><span>Total à payer</span><span class="mono" id="wiz-total-val">${esc(fmtMoney(total, effectiveCurrency))}</span></div>
           </div>
 
           <div class="field">
@@ -1768,17 +1928,7 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
             <select id="wiz-pay-method">${methodOptionsHtml}</select>
           </div>
 
-          <div id="wiz-reception-box" style="padding:10px;border-radius:8px;background:rgba(249,115,22,0.1);border:1px solid rgba(249,115,22,0.35);font-size:12px;">
-            ${receptionAccounts.length > 0
-          ? receptionAccounts
-            .map(
-              (ra) =>
-                `<div><strong>${esc(ra.account_label)}</strong> : <span class="mono">${esc(ra.merchant_number_or_iban)}</span><div class="muted-text" style="margin-top:2px;">${esc(ra.instructions || '')}</div></div>`
-            )
-            .join('<hr style="border:none;border-top:1px solid rgba(255,255,255,0.1);margin:6px 0;"/>')
-          : '<span>Votre paiement sera vérifié par le serveur ou le Super-Administrateur avant activation.</span>'
-        }
-          </div>
+          <div id="wiz-reception-box" style="padding:10px;border-radius:8px;background:rgba(249,115,22,0.1);border:1px solid rgba(249,115,22,0.35);font-size:12px;"></div>
 
           <div class="field">
             <label>Téléphone payeur ou contact</label>
@@ -1787,12 +1937,16 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
 
           <div class="field" id="wiz-manual-ref-wrap">
             <label>Référence de transaction (Wave / Orange Money / Carte UBA / Virement)</label>
-            <input id="wiz-manual-ref" placeholder="Ex: TX-WAVE-88412, OM-224-9910 ou VIR-UBA-99281" />
+            <input id="wiz-manual-ref" placeholder="Ex: TX-WAVE-88412, OM-224-9910" />
           </div>
 
           <div class="field">
             <label>Code promotionnel (optionnel, ex: BIENVENUE10)</label>
-            <input id="wiz-promo" placeholder="BIENVENUE10 (-10%)" />
+            <div style="display:flex;gap:8px;align-items:center;">
+              <input id="wiz-promo" placeholder="BIENVENUE10 (-10%)" style="flex:1;" />
+              <button id="btn-wiz-apply-promo" type="button" class="btn btn-outline btn-sm">Appliquer</button>
+            </div>
+            <div id="wiz-promo-feedback" style="font-size:11px;margin-top:4px;min-height:14px;"></div>
           </div>
 
           <p class="muted-text" style="font-size:11px;">
@@ -1805,13 +1959,88 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
 
       const methodSel = document.getElementById('wiz-pay-method');
       const manualWrap = document.getElementById('wiz-manual-ref-wrap');
+      const receptionBox = document.getElementById('wiz-reception-box');
       const syncManualVisibility = () => {
         const opt = methodSel?.options[methodSel.selectedIndex];
         const isManual = opt?.dataset?.manual === '1' || ['bank_transfer', 'manual', 'wave', 'orange_money', 'card_visa_uba'].includes(methodSel?.value);
         if (manualWrap) manualWrap.style.display = isManual ? 'block' : 'none';
+        if (receptionBox) {
+          receptionBox.innerHTML = renderReceptionHtml(methodSel?.value || '', opt?.dataset?.provider || '');
+        }
       };
       methodSel?.addEventListener('change', syncManualVisibility);
       syncManualVisibility();
+
+      const promoInput = document.getElementById('wiz-promo');
+      const applyPromoBtn = document.getElementById('btn-wiz-apply-promo');
+      const promoFeedback = document.getElementById('wiz-promo-feedback');
+      const discountRow = document.getElementById('wiz-promo-discount-row');
+      const discountBadge = document.getElementById('wiz-promo-code-badge');
+      const discountValEl = document.getElementById('wiz-promo-discount-val');
+      const totalValEl = document.getElementById('wiz-total-val');
+
+      const resetPromoUi = () => {
+        validatedPromo = null;
+        if (discountRow) discountRow.style.display = 'none';
+        if (totalValEl) totalValEl.textContent = fmtMoney(total, effectiveCurrency);
+      };
+
+      promoInput?.addEventListener('input', () => {
+        if (validatedPromo && promoInput.value.trim().toUpperCase() !== validatedPromo.promoCode) {
+          resetPromoUi();
+          if (promoFeedback) {
+            promoFeedback.style.color = '#94a3b8';
+            promoFeedback.textContent = 'Cliquez sur « Appliquer » pour recalculer la remise.';
+          }
+        } else if (!promoInput.value.trim()) {
+          resetPromoUi();
+          if (promoFeedback) promoFeedback.textContent = '';
+        }
+      });
+
+      applyPromoBtn?.addEventListener('click', async () => {
+        const rawCode = promoInput?.value?.trim() || '';
+        if (!rawCode) {
+          resetPromoUi();
+          if (promoFeedback) {
+            promoFeedback.style.color = '#f59e0b';
+            promoFeedback.textContent = 'Saisissez un code promotionnel avant d’appliquer.';
+          }
+          return;
+        }
+        applyPromoBtn.disabled = true;
+        applyPromoBtn.textContent = 'Vérification...';
+        try {
+          const res = await apiFetch('/api/subscriptions/validate-promo', {
+            method: 'POST',
+            body: {
+              planCode: plan.code,
+              billingPeriod: cycle,
+              countryCode: selectedCountry.code,
+              promoCode: rawCode,
+            },
+          });
+          const pData = res.data;
+          validatedPromo = pData;
+          if (discountRow) discountRow.style.display = 'flex';
+          if (discountBadge) discountBadge.textContent = `${pData.promoCode} (-${pData.discountPercent}%)`;
+          if (discountValEl) discountValEl.textContent = `-${fmtMoney(pData.discountAmount, pData.currency || effectiveCurrency)}`;
+          if (totalValEl) totalValEl.textContent = fmtMoney(pData.totalAfterDiscount, pData.currency || effectiveCurrency);
+          if (promoFeedback) {
+            promoFeedback.style.color = '#10b981';
+            promoFeedback.textContent = `✓ Code ${pData.promoCode} appliqué : -${fmtMoney(pData.discountAmount, pData.currency || effectiveCurrency)} (${fmtMoney(pData.totalBeforeDiscount, pData.currency || effectiveCurrency)} → ${fmtMoney(pData.totalAfterDiscount, pData.currency || effectiveCurrency)}).`;
+          }
+        } catch (err) {
+          resetPromoUi();
+          if (promoFeedback) {
+            promoFeedback.style.color = '#ef4444';
+            promoFeedback.textContent = err.message || 'Code promotionnel invalide.';
+          }
+        } finally {
+          applyPromoBtn.disabled = false;
+          applyPromoBtn.textContent = 'Appliquer';
+        }
+      });
 
       document.getElementById('form-saas-wizard')?.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -1820,6 +2049,7 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
           const paymentMethod = methodSel.value;
           const providerCode = opt?.dataset?.provider || null;
           const isManual = opt?.dataset?.manual === '1' || ['bank_transfer', 'manual', 'wave', 'orange_money', 'card_visa_uba'].includes(paymentMethod);
+          const typedPromo = promoInput?.value.trim() || '';
 
           const res = await apiFetch('/api/subscriptions/transactions', {
             method: 'POST',
@@ -1832,7 +2062,7 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
               paymentMode: isManual ? 'manual_proof' : 'pending_webhook',
               payerPhone: document.getElementById('wiz-payer-phone').value.trim(),
               manualReference: document.getElementById('wiz-manual-ref')?.value.trim() || null,
-              promoCode: document.getElementById('wiz-promo')?.value.trim() || null,
+              promoCode: validatedPromo ? validatedPromo.promoCode : (typedPromo || null),
             },
           });
           closeModal();

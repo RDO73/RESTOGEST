@@ -1,76 +1,88 @@
-import crypto from 'node:crypto';
+import QRCode from 'qrcode';
+import type { Request } from 'express';
+
+const DEFAULT_PUBLIC_ORIGIN = 'https://myrestogest.com';
+
+function isLocalhostHost(host: string): boolean {
+  const cleanHost = String(host || '')
+    .trim()
+    .toLowerCase()
+    .replace(/:\d+$/, '');
+  return (
+    !cleanHost ||
+    cleanHost === 'localhost' ||
+    cleanHost === '127.0.0.1' ||
+    cleanHost === '0.0.0.0' ||
+    cleanHost === '[::1]' ||
+    cleanHost === '::1' ||
+    cleanHost.endsWith('.local')
+  );
+}
 
 /**
- * Génère une matrice visuelle QR déterministe haute lisibilité (avec les 3 motifs de détection
- * ISO/IEC 18004, les motifs d'alignement et de synchronisation, et les modules encodant l'URL)
- * ainsi qu'une affiche SVG professionnelle téléchargeable et imprimable.
+ * Résout l'URL publique officielle encodée dans les QR Codes destinés aux clients.
+ * Ne génère jamais d'URL localhost/127.0.0.1 dans les supports clients : bascule sur
+ * APP_PUBLIC_URL / PUBLIC_BASE_URL ou https://myrestogest.com lorsque le serveur tourne en local.
  */
-function buildQrMatrix(data: string, size = 29): boolean[][] {
-  const matrix: boolean[][] = Array.from({ length: size }, () => Array(size).fill(false));
-  const reserved: boolean[][] = Array.from({ length: size }, () => Array(size).fill(false));
-
-  const placeFinder = (rowOffset: number, colOffset: number) => {
-    for (let r = -1; r <= 7; r++) {
-      for (let c = -1; c <= 7; c++) {
-        const rr = rowOffset + r;
-        const cc = colOffset + c;
-        if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
-        reserved[rr][cc] = true;
-        const inOuter = r >= 0 && r <= 6 && c >= 0 && c <= 6 && (r === 0 || r === 6 || c === 0 || c === 6);
-        const inInner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-        matrix[rr][cc] = inOuter || inInner;
+export function resolveCustomerQrPublicBaseUrl(req?: Pick<Request, 'protocol' | 'get' | 'headers'>): string {
+  const configured = (process.env.QR_PUBLIC_BASE_URL || process.env.APP_PUBLIC_URL || process.env.PUBLIC_BASE_URL || '').trim();
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !isLocalhostHost(parsed.hostname)) {
+        return parsed.origin;
       }
-    }
-  };
-
-  placeFinder(0, 0);
-  placeFinder(0, size - 7);
-  placeFinder(size - 7, 0);
-
-  // Motifs de synchronisation (Timing patterns)
-  for (let i = 8; i < size - 8; i++) {
-    reserved[6][i] = true;
-    matrix[6][i] = i % 2 === 0;
-    reserved[i][6] = true;
-    matrix[i][6] = i % 2 === 0;
-  }
-
-  // Motif d'alignement (Alignment pattern en bas à droite)
-  const alignCenter = size - 7;
-  for (let r = -2; r <= 2; r++) {
-    for (let c = -2; c <= 2; c++) {
-      const rr = alignCenter + r;
-      const cc = alignCenter + c;
-      reserved[rr][cc] = true;
-      matrix[rr][cc] = Math.abs(r) === 2 || Math.abs(c) === 2 || (r === 0 && c === 0);
+    } catch {
+      // ignore malformed env var and fall through
     }
   }
 
-  // Encodage déterministe des octets de l'URL + condensat SHA-256 pour unicité visuelle garantie
-  const payloadBytes = Buffer.concat([
-    Buffer.from(data, 'utf8'),
-    crypto.createHash('sha256').update(data).digest(),
-    crypto.createHash('sha256').update(`RG_QR_${data}`).digest(),
-  ]);
-
-  let bitIndex = 0;
-  for (let col = size - 1; col > 0; col -= 2) {
-    if (col === 6) col--;
-    for (let rowStep = 0; rowStep < size; rowStep++) {
-      const row = ((col + 1) & 2) === 0 ? size - 1 - rowStep : rowStep;
-      for (let c = 0; c < 2; c++) {
-        const cc = col - c;
-        if (reserved[row][cc]) continue;
-        const byteIdx = Math.floor(bitIndex / 8) % payloadBytes.length;
-        const bitOffset = 7 - (bitIndex % 8);
-        const bit = ((payloadBytes[byteIdx] >> bitOffset) & 1) === 1;
-        const mask = (row + cc) % 2 === 0;
-        matrix[row][cc] = bit !== mask;
-        bitIndex++;
-      }
+  if (req) {
+    const rawHost = String(req.headers?.['x-forwarded-host'] || req.get?.('host') || '')
+      .split(',')[0]
+      .trim();
+    if (rawHost && !isLocalhostHost(rawHost)) {
+      const rawProto = String(req.headers?.['x-forwarded-proto'] || req.protocol || 'https')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      const proto = rawProto === 'http' ? 'http' : 'https';
+      return `${proto}://${rawHost}`;
     }
   }
 
+  return DEFAULT_PUBLIC_ORIGIN;
+}
+
+export function validateQrDestinationUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) {
+    throw new Error('URL de destination QR vide.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`URL de destination QR invalide : "${trimmed}".`);
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`Protocole URL QR non autorisé (${parsed.protocol}) : seuls HTTP et HTTPS sont permis.`);
+  }
+  return parsed.toString();
+}
+
+/**
+ * Génère la matrice booléenne réelle ISO/IEC 18004 (Reed-Solomon niveau M, motifs d'alignement,
+ * informations de format BCH 15 bits et masque optimal) via la bibliothèque standard `qrcode`.
+ */
+export function buildIsoQrMatrix(url: string, errorCorrectionLevel: 'L' | 'M' | 'Q' | 'H' = 'M'): boolean[][] {
+  const validUrl = validateQrDestinationUrl(url);
+  const qr = QRCode.create(validUrl, { errorCorrectionLevel });
+  const size = qr.modules.size;
+  const data = qr.modules.data;
+  const matrix: boolean[][] = Array.from({ length: size }, (_, r) =>
+    Array.from({ length: size }, (_, c) => Boolean(data[r * size + c]))
+  );
   return matrix;
 }
 
@@ -91,48 +103,83 @@ export interface QrPosterOptions {
   menuUrl: string;
   primaryColor?: string;
   footerText?: string;
+  badgeText?: string;
 }
 
+/**
+ * Génère une affiche SVG haute définition (360×500) contenant un véritable QR Code ISO/IEC 18004 :
+ * - Contraste maximal noir pur (#000000) sur fond blanc pur (#ffffff)
+ * - Modules carrés nets sans arrondi (aucune distorsion optique)
+ * - Zone de silence (quiet zone) garantie >= 5 modules tout autour de la matrice
+ * - Correction d'erreur Reed-Solomon niveau M (15 % de tolérance aux salissures / reflets de table)
+ */
 export function generateTableQrPosterSvg(opts: QrPosterOptions): string {
-  const color = opts.primaryColor || '#ea580c';
+  const validMenuUrl = validateQrDestinationUrl(opts.menuUrl);
+  const color = opts.primaryColor && /^#[0-9a-fA-F]{3,8}$/.test(opts.primaryColor.trim()) ? opts.primaryColor.trim() : '#ea580c';
   const footer = opts.footerText || 'Scannez pour consulter notre menu et commander';
-  const matrix = buildQrMatrix(opts.menuUrl, 29);
-  const moduleSize = 7;
-  const qrSize = 29 * moduleSize;
-  const qrX = Math.round((360 - qrSize) / 2);
-  const qrY = 148;
+  const badge = opts.badgeText || 'Menu Digital Sans Contact';
 
-  let rects = '';
-  for (let r = 0; r < matrix.length; r++) {
-    for (let c = 0; c < matrix[r].length; c++) {
+  // Niveau M : équilibre optimal entre densité de modules (URL ~80 car. -> Version 4 ou 5, 33-37 modules) et robustesse caméra
+  const matrix = buildIsoQrMatrix(validMenuUrl, 'M');
+  const matrixCount = matrix.length;
+  const quietModules = 5;
+  const totalModules = matrixCount + quietModules * 2;
+
+  // Taille entière exacte en pixels pour éviter tout flou de sous-pixel à l'affichage ou à l'impression
+  const targetBoxPx = 248;
+  const moduleSize = Math.max(4, Math.floor(targetBoxPx / totalModules));
+  const qrDrawSize = matrixCount * moduleSize;
+  const quietPx = quietModules * moduleSize;
+  const whiteFrameSize = qrDrawSize + quietPx * 2;
+
+  const posterW = 360;
+  const posterH = 500;
+  const frameX = Math.floor((posterW - whiteFrameSize) / 2);
+  const frameY = 128;
+  const qrX = frameX + quietPx;
+  const qrY = frameY + quietPx;
+
+  let pathData = '';
+  for (let r = 0; r < matrixCount; r++) {
+    const y = qrY + r * moduleSize;
+    for (let c = 0; c < matrixCount; c++) {
       if (matrix[r][c]) {
-        rects += `<rect x="${qrX + c * moduleSize}" y="${qrY + r * moduleSize}" width="${moduleSize}" height="${moduleSize}" rx="1.2" fill="#0f172a"/>`;
+        const x = qrX + c * moduleSize;
+        pathData += `M${x},${y}h${moduleSize}v${moduleSize}h-${moduleSize}z`;
       }
     }
   }
 
+  const subtitle = opts.tableCode
+    ? `${opts.tableName} (${opts.tableCode})${opts.zone ? ' • ' + opts.zone : ''}`
+    : `${opts.tableName}${opts.zone ? ' • ' + opts.zone : ''}`;
+
+  const footerY = frameY + whiteFrameSize + 30;
+  const urlDisplay = validMenuUrl.length > 54 ? `${validMenuUrl.slice(0, 51)}...` : validMenuUrl;
+
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 480" width="360" height="480">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${posterW} ${posterH}" width="${posterW}" height="${posterH}" shape-rendering="crispEdges">
   <defs>
     <linearGradient id="rgHeader" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#0f172a"/>
       <stop offset="100%" stop-color="#1e293b"/>
     </linearGradient>
   </defs>
-  <rect width="360" height="480" rx="24" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/>
-  <rect x="0" y="0" width="360" height="112" rx="24" fill="url(#rgHeader)"/>
-  <rect x="0" y="88" width="360" height="24" fill="url(#rgHeader)"/>
-  <circle cx="44" cy="56" r="22" fill="${escXml(color)}"/>
-  <text x="44" y="62" text-anchor="middle" fill="#ffffff" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="800">RG</text>
-  <text x="78" y="48" fill="#ffffff" font-family="Inter, Arial, sans-serif" font-size="17" font-weight="800">${escXml(opts.companyName)}</text>
-  <text x="78" y="72" fill="#fdba74" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="700">${escXml(opts.tableName)} (${escXml(opts.tableCode)})${opts.zone ? ' • ' + escXml(opts.zone) : ''}</text>
+  <rect width="${posterW}" height="${posterH}" rx="22" fill="#ffffff" stroke="#cbd5e1" stroke-width="2" shape-rendering="geometricPrecision"/>
+  <rect x="0" y="0" width="${posterW}" height="106" rx="22" fill="url(#rgHeader)" shape-rendering="geometricPrecision"/>
+  <rect x="0" y="84" width="${posterW}" height="22" fill="url(#rgHeader)"/>
+  <circle cx="42" cy="53" r="21" fill="${escXml(color)}" shape-rendering="geometricPrecision"/>
+  <text x="42" y="59" text-anchor="middle" fill="#ffffff" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="800" shape-rendering="geometricPrecision">RG</text>
+  <text x="74" y="46" fill="#ffffff" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="800" shape-rendering="geometricPrecision">${escXml(opts.companyName.slice(0, 28))}</text>
+  <text x="74" y="69" fill="#fdba74" font-family="Inter, Arial, sans-serif" font-size="12.5" font-weight="700" shape-rendering="geometricPrecision">${escXml(subtitle.slice(0, 38))}</text>
 
-  <rect x="${qrX - 16}" y="${qrY - 16}" width="${qrSize + 32}" height="${qrSize + 32}" rx="16" fill="#ffffff" stroke="${escXml(color)}" stroke-width="3"/>
-  ${rects}
+  <rect x="${frameX - 3}" y="${frameY - 3}" width="${whiteFrameSize + 6}" height="${whiteFrameSize + 6}" rx="12" fill="#ffffff" stroke="${escXml(color)}" stroke-width="3" shape-rendering="geometricPrecision"/>
+  <rect x="${frameX}" y="${frameY}" width="${whiteFrameSize}" height="${whiteFrameSize}" fill="#ffffff"/>
+  <path d="${pathData}" fill="#000000" shape-rendering="crispEdges"/>
 
-  <text x="180" y="395" text-anchor="middle" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">${escXml(footer)}</text>
-  <text x="180" y="420" text-anchor="middle" fill="#64748b" font-family="monospace" font-size="10">${escXml(opts.menuUrl.slice(0, 52))}</text>
-  <rect x="110" y="438" width="140" height="24" rx="12" fill="#fff7ed" stroke="#fed7aa"/>
-  <text x="180" y="454" text-anchor="middle" fill="${escXml(color)}" font-family="Inter, Arial, sans-serif" font-size="11" font-weight="700">Menu Digital Sans Contact</text>
+  <text x="180" y="${footerY}" text-anchor="middle" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="700" shape-rendering="geometricPrecision">${escXml(footer)}</text>
+  <text x="180" y="${footerY + 21}" text-anchor="middle" fill="#475569" font-family="monospace" font-size="9.5" shape-rendering="geometricPrecision">${escXml(urlDisplay)}</text>
+  <rect x="102" y="${footerY + 33}" width="156" height="24" rx="12" fill="#fff7ed" stroke="#fed7aa" shape-rendering="geometricPrecision"/>
+  <text x="180" y="${footerY + 49}" text-anchor="middle" fill="${escXml(color)}" font-family="Inter, Arial, sans-serif" font-size="11" font-weight="700" shape-rendering="geometricPrecision">${escXml(badge)}</text>
 </svg>`;
 }

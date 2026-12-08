@@ -1,16 +1,324 @@
 import { apiFetch, esc, fmtDate, fmtMoney, showToast } from './api.js';
+import { renderIllustratedEmptyState } from './illustrations.js';
 
-export function renderStaffModule(state) {
-  const staff = state.staffMembers || [];
-  const presets = state.staffPresets?.presets || [];
-  const permDefs = state.staffPresets?.permissions || [];
-  const activity = state.staffActivity || [];
-  const filterUserId = state.staffActivityUserFilter || '';
+// Catalogue intégré de secours (garantit que la matrice des 14 domaines s'affiche toujours, même avant réponse réseau)
+const FALLBACK_PERMISSIONS = [
+  { key: 'dashboard:read', label: 'Consulter le tableau de bord', group: '1. Tableau de bord' },
+  { key: 'reports:read', label: 'Consulter les rapports & statistiques', group: '2. Rapports & statistiques' },
+  { key: 'catalog:read', label: 'Consulter produits & catégories', group: '3. Produits & catégories' },
+  { key: 'catalog:write', label: 'Créer et modifier produits & catégories', group: '3. Produits & catégories' },
+  { key: 'catalog:delete', label: 'Supprimer ou archiver des produits / catégories', group: '3. Produits & catégories' },
+  { key: 'recipes:read', label: 'Consulter les fiches recettes', group: '4. Recettes' },
+  { key: 'recipes:write', label: 'Créer, modifier et supprimer des recettes', group: '4. Recettes' },
+  { key: 'inventory:read', label: 'Consulter stocks, alertes & mouvements', group: '5. Stocks' },
+  { key: 'inventory:write', label: 'Enregistrer entrées, pertes & ajustements stock', group: '5. Stocks' },
+  { key: 'purchases:read', label: 'Consulter fournisseurs & bons d’achat', group: '6. Fournisseurs & achats' },
+  { key: 'purchases:write', label: 'Créer, modifier & réceptionner achats / fournisseurs', group: '6. Fournisseurs & achats' },
+  { key: 'pos:read', label: 'Consulter la caisse POS & l’historique des ventes', group: '7. Ventes (POS)' },
+  { key: 'pos:write', label: 'Créer et modifier des paniers / tickets', group: '7. Ventes (POS)' },
+  { key: 'pos:pay', label: 'Encaisser, finaliser et annuler des ventes', group: '7. Ventes (POS)' },
+  { key: 'qr_orders:read', label: 'Consulter commandes QR & écran cuisine (KDS)', group: '8. Commandes & Cuisine' },
+  { key: 'qr_orders:write', label: 'Traiter commandes cuisine & appels serveur', group: '8. Commandes & Cuisine' },
+  { key: 'tables:read', label: 'Consulter le plan de salle & les QR Codes', group: '9. Tables & QR Codes' },
+  { key: 'tables:write', label: 'Créer, modifier & configurer tables / menu QR', group: '9. Tables & QR Codes' },
+  { key: 'cash:read', label: 'Consulter la trésorerie & les rapports Z', group: '10. Caisse & Rapports Z' },
+  { key: 'cash:write', label: 'Ouvrir et clôturer les sessions de caisse', group: '10. Caisse & Rapports Z' },
+  { key: 'expenses:read', label: 'Consulter le journal des dépenses', group: '11. Dépenses' },
+  { key: 'expenses:write', label: 'Enregistrer une dépense de caisse', group: '11. Dépenses' },
+  { key: 'customers:read', label: 'Consulter le fichier clients', group: '12. Clients' },
+  { key: 'customers:write', label: 'Créer, modifier et gérer des clients', group: '12. Clients' },
+  { key: 'staff:manage', label: 'Gérer l’équipe, les rôles, PIN et autorisations', group: '13. Équipe & employés' },
+  { key: 'settings:manage', label: 'Gérer les paramètres et l’abonnement', group: '14. Paramètres établissement' },
+];
 
-  const groupedPerms = permDefs.reduce((acc, p) => {
+const FALLBACK_PRESETS = [
+  {
+    code: 'owner',
+    name: 'Propriétaire',
+    description: 'Accès complet à l’ensemble de l’établissement, aux finances, aux employés et aux paramètres.',
+    permissions: { all: true },
+  },
+  {
+    code: 'cashier',
+    name: 'Caissier',
+    description: 'Encaissements POS, ouverture/clôture de caisse, dépenses autorisées et suivi des tickets.',
+    permissions: {
+      'pos:read': true,
+      'pos:write': true,
+      'pos:pay': true,
+      'cash:read': true,
+      'cash:write': true,
+      'expenses:read': true,
+      'expenses:write': true,
+      'qr_orders:read': true,
+      'qr_orders:write': true,
+      'catalog:read': true,
+      'recipes:read': true,
+      'tables:read': true,
+      'customers:read': true,
+      'customers:write': true,
+    },
+  },
+  {
+    code: 'waiter',
+    name: 'Serveur',
+    description: 'Prise de commandes sur tables, consultation de la carte et suivi des appels clients.',
+    permissions: {
+      'tables:read': true,
+      'qr_orders:read': true,
+      'qr_orders:write': true,
+      'pos:read': true,
+      'pos:write': true,
+      'catalog:read': true,
+      'recipes:read': true,
+      'customers:read': true,
+    },
+  },
+  {
+    code: 'kitchen',
+    name: 'Responsable de cuisine',
+    description: 'Écran cuisine (KDS), préparation des commandes, consultation des recettes et niveaux de stock.',
+    permissions: {
+      'qr_orders:read': true,
+      'qr_orders:write': true,
+      'catalog:read': true,
+      'recipes:read': true,
+      'inventory:read': true,
+    },
+  },
+  {
+    code: 'stock_manager',
+    name: 'Gestionnaire de stock',
+    description: 'Suivi des stocks, alertes, ajustements, pertes, fournisseurs, recettes et réceptions d’achats.',
+    permissions: {
+      'inventory:read': true,
+      'inventory:write': true,
+      'purchases:read': true,
+      'purchases:write': true,
+      'catalog:read': true,
+      'catalog:write': true,
+      'catalog:delete': true,
+      'recipes:read': true,
+      'recipes:write': true,
+    },
+  },
+  {
+    code: 'accountant',
+    name: 'Comptable',
+    description: 'Consultation des chiffres d’affaires, rapports Z, dépenses, achats et valorisation des stocks (lecture seule).',
+    permissions: {
+      'dashboard:read': true,
+      'reports:read': true,
+      'cash:read': true,
+      'expenses:read': true,
+      'pos:read': true,
+      'purchases:read': true,
+      'inventory:read': true,
+      'customers:read': true,
+    },
+  },
+  {
+    code: 'floor_manager',
+    name: 'Responsable de salle',
+    description: 'Supervision des tables, commandes, service en salle, clients et encaissements.',
+    permissions: {
+      'dashboard:read': true,
+      'reports:read': true,
+      'tables:read': true,
+      'tables:write': true,
+      'qr_orders:read': true,
+      'qr_orders:write': true,
+      'pos:read': true,
+      'pos:write': true,
+      'pos:pay': true,
+      'catalog:read': true,
+      'recipes:read': true,
+      'customers:read': true,
+      'customers:write': true,
+    },
+  },
+];
+
+const AUDIT_ACTION_LABELS = {
+  INSERT: 'Création',
+  UPDATE: 'Modification',
+  DELETE: 'Suppression',
+  DELETE_PENDING_PAYMENT: 'Retrait paiement en attente',
+  STAFF_MEMBER_CREATED: 'Création employé',
+  STAFF_MEMBER_UPDATED: 'Modification profil / permissions',
+  STAFF_MEMBER_ACTIVATED: 'Réactivation employé',
+  STAFF_MEMBER_SUSPENDED: 'Suspension employé',
+  STAFF_MEMBER_REMOVED: 'Retrait employé',
+  STAFF_PIN_UPDATED: 'Code PIN configuré',
+  STAFF_PIN_REMOVED: 'Code PIN désactivé',
+  AUTH_LOGIN_SUCCESS: 'Connexion réussie',
+  AUTH_LOGIN_FAILED: 'Échec connexion',
+  AUTH_PIN_SWITCH_SUCCESS: 'Changement rapide par PIN',
+  AUTH_PIN_SWITCH_FAILED: 'Échec code PIN',
+  TERMS_ACCEPTED_ON_REGISTER: 'Acceptation CGU/CGV à l’inscription',
+  TERMS_REACCEPTED: 'Ré-acceptation CGU/CGV',
+};
+
+const TABLE_NAME_LABELS = {
+  sales: 'Ventes / Caisse',
+  sale_items: 'Lignes de vente',
+  payments: 'Paiements',
+  refunds: 'Remboursements',
+  purchases: 'Achats',
+  purchase_items: 'Lignes d’achats',
+  products: 'Produits',
+  categories: 'Catégories',
+  recipes: 'Recettes',
+  stock_movements: 'Mouvements de stock',
+  cash_sessions: 'Sessions de caisse',
+  expenses: 'Dépenses',
+  company_users: 'Équipe & Employés',
+  roles: 'Rôles & Permissions',
+  user_terms_acceptances: 'Consentements CGU/CGV',
+  user_sessions: 'Sessions',
+  dining_tables: 'Plan de salle',
+  qr_orders: 'Commandes QR',
+};
+
+function fmtAuditAction(action) {
+  return AUDIT_ACTION_LABELS[action] || action;
+}
+
+function fmtAuditModule(tbl) {
+  return TABLE_NAME_LABELS[tbl] || tbl || '—';
+}
+
+function resolveCatalog(state) {
+  const presets =
+    Array.isArray(state.staffPresets?.presets) && state.staffPresets.presets.length > 0
+      ? state.staffPresets.presets
+      : FALLBACK_PRESETS;
+  const permDefs =
+    Array.isArray(state.staffPresets?.permissions) && state.staffPresets.permissions.length > 0
+      ? state.staffPresets.permissions
+      : FALLBACK_PERMISSIONS;
+  return { presets, permDefs };
+}
+
+function renderPermissionsMatrixHtml({ boxId, cbClass, permDefs, activePermissions, prefix }) {
+  const grouped = permDefs.reduce((acc, p) => {
     (acc[p.group] ||= []).push(p);
     return acc;
   }, {});
+  const totalCount = permDefs.length;
+  const activeCount = permDefs.filter(
+    (p) => activePermissions?.all === true || activePermissions?.[p.key] === true
+  ).length;
+
+  return `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border);">
+      <span style="font-size:12px;font-weight:700;color:var(--text-secondary);">
+        Autorisations accordées : <strong id="${esc(prefix)}-perm-counter" style="color:var(--primary);">${activeCount} / ${totalCount}</strong>
+      </span>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-outline btn-sm" data-perm-quick="${esc(prefix)}:preset">Selon le rôle</button>
+        <button type="button" class="btn btn-outline btn-sm" data-perm-quick="${esc(prefix)}:readonly">Consultation seule</button>
+        <button type="button" class="btn btn-outline btn-sm" data-perm-quick="${esc(prefix)}:all">Tout cocher</button>
+        <button type="button" class="btn btn-outline btn-sm" data-perm-quick="${esc(prefix)}:none">Aucun accès</button>
+      </div>
+    </div>
+    <div id="${esc(boxId)}" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:10px;">
+      ${Object.entries(grouped)
+        .map(([group, list]) => {
+          const checkedInGroup = list.filter(
+            (perm) => activePermissions?.all === true || activePermissions?.[perm.key] === true
+          ).length;
+          const badgeCls =
+            checkedInGroup === list.length
+              ? 'status-open'
+              : checkedInGroup > 0
+                ? 'status-pending'
+                : 'status-neutral';
+          const badgeText =
+            checkedInGroup === list.length
+              ? 'Complet'
+              : checkedInGroup > 0
+                ? `${checkedInGroup}/${list.length}`
+                : 'Aucun';
+          return `<div class="perm-domain-card" data-perm-domain style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:#ffffff;font-size:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
+              <strong style="color:var(--text-main);font-size:12.5px;">${esc(group)}</strong>
+              <span class="status-pill ${badgeCls}" data-domain-badge style="font-size:10.5px;padding:2px 7px;">${esc(badgeText)}</span>
+            </div>
+            ${list
+              .map((perm) => {
+                const checked =
+                  activePermissions?.all === true || activePermissions?.[perm.key] === true;
+                return `<label style="display:flex;align-items:flex-start;gap:7px;margin-bottom:5px;cursor:pointer;line-height:1.35;">
+                  <input type="checkbox" class="${esc(cbClass)}" value="${esc(perm.key)}" ${checked ? 'checked' : ''} style="width:15px;height:15px;min-height:15px;margin-top:2px;padding:0;flex-shrink:0;accent-color:var(--primary);" />
+                  <span>${esc(perm.label)}</span>
+                </label>`;
+              })
+              .join('')}
+          </div>`;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
+function updatePermissionCounters(container, counterEl) {
+  if (!container) return;
+  const allBoxes = Array.from(container.querySelectorAll('input[type="checkbox"]'));
+  const checkedTotal = allBoxes.filter((cb) => cb.checked).length;
+  if (counterEl) {
+    counterEl.textContent = `${checkedTotal} / ${allBoxes.length}`;
+  }
+  container.querySelectorAll('[data-perm-domain]').forEach((card) => {
+    const boxes = Array.from(card.querySelectorAll('input[type="checkbox"]'));
+    const checked = boxes.filter((cb) => cb.checked).length;
+    const badge = card.querySelector('[data-domain-badge]');
+    if (!badge) return;
+    if (checked === boxes.length && boxes.length > 0) {
+      badge.className = 'status-pill status-open';
+      badge.textContent = 'Complet';
+    } else if (checked > 0) {
+      badge.className = 'status-pill status-pending';
+      badge.textContent = `${checked}/${boxes.length}`;
+    } else {
+      badge.className = 'status-pill status-neutral';
+      badge.textContent = 'Aucun';
+    }
+  });
+}
+
+function collectCheckedPermissions(container, preset) {
+  const allBoxes = Array.from(container?.querySelectorAll('input[type="checkbox"]') || []);
+  const checkedBoxes = allBoxes.filter((cb) => cb.checked);
+  if (preset?.code === 'owner' && allBoxes.length > 0 && checkedBoxes.length === allBoxes.length) {
+    return { perms: { all: true }, isCustomized: false };
+  }
+  const perms = {};
+  checkedBoxes.forEach((cb) => {
+    perms[cb.value] = true;
+  });
+  let matchesPreset = Boolean(preset);
+  if (preset) {
+    if (preset.permissions?.all === true) {
+      matchesPreset = checkedBoxes.length === allBoxes.length;
+    } else {
+      for (const box of allBoxes) {
+        const expected = preset.permissions?.[box.value] === true;
+        if (box.checked !== expected) {
+          matchesPreset = false;
+          break;
+        }
+      }
+    }
+  }
+  return { perms, isCustomized: !matchesPreset };
+}
+
+export function renderStaffModule(state) {
+  const staff = state.staffMembers || [];
+  const { presets, permDefs } = resolveCatalog(state);
+  const activity = state.staffActivity || [];
+  const filterUserId = state.staffActivityUserFilter || '';
 
   const defaultPreset = presets.find((p) => p.code === 'cashier') || presets[0];
 
@@ -22,9 +330,9 @@ export function renderStaffModule(state) {
         <div class="kpi-foot">${staff.filter((m) => m.isActive).length} actif(s) • ${staff.filter((m) => !m.isActive).length} suspendu(s)</div>
       </div>
       <div class="card kpi-card">
-        <div class="kpi-label">Comptes individuels</div>
-        <div class="kpi-value" style="color:var(--success)">100 %</div>
-        <div class="kpi-foot">Identifiants personnels + droits contrôlés côté serveur</div>
+        <div class="kpi-label">Contrôle granulaire</div>
+        <div class="kpi-value" style="color:var(--success)">14 domaines</div>
+        <div class="kpi-foot">Autorisations vérifiées dans l’interface et sur chaque API</div>
       </div>
       <div class="card kpi-card">
         <div class="kpi-label">Activités tracées</div>
@@ -39,7 +347,7 @@ export function renderStaffModule(state) {
           <div>
             <h3>Ajouter un employé</h3>
             <p class="muted-text" style="margin:4px 0 0;font-size:12px;">
-              Créez un compte individuel avec un rôle métier et des permissions adaptées. Ne partagez jamais votre mot de passe propriétaire.
+              Créez un compte individuel avec un rôle métier et personnalisez finement ses autorisations si besoin.
             </p>
           </div>
         </div>
@@ -63,7 +371,7 @@ export function renderStaffModule(state) {
               </div>
             </div>
             <div class="field">
-              <label for="st-preset">Rôle métier</label>
+              <label for="st-preset">Rôle métier de base</label>
               <select id="st-preset">
                 ${presets
                   .map(
@@ -78,27 +386,19 @@ export function renderStaffModule(state) {
             ${esc(defaultPreset?.description || '')}
           </p>
 
-          <details style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;">
-            <summary style="cursor:pointer;font-weight:600;font-size:13px;">Personnaliser les autorisations (optionnel)</summary>
-            <div id="st-perms-box" style="margin-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
-              ${Object.entries(groupedPerms)
-                .map(
-                  ([group, list]) => `
-                  <div style="font-size:12px;">
-                    <div style="font-weight:700;margin-bottom:4px;color:var(--primary);">${esc(group)}</div>
-                    ${list
-                      .map((perm) => {
-                        const checked =
-                          defaultPreset?.permissions?.all === true || defaultPreset?.permissions?.[perm.key] === true;
-                        return `<label style="display:flex;align-items:flex-start;gap:6px;margin-bottom:4px;cursor:pointer;">
-                          <input type="checkbox" class="st-perm-cb" value="${esc(perm.key)}" ${checked ? 'checked' : ''} style="margin-top:2px;" />
-                          <span>${esc(perm.label)}</span>
-                        </label>`;
-                      })
-                      .join('')}
-                  </div>`
-                )
-                .join('')}
+          <details id="st-perms-details" style="border:1px solid var(--border-strong);border-radius:10px;padding:10px 12px;background:#f8fafc;">
+            <summary id="btn-toggle-custom-perms" style="cursor:pointer;font-weight:700;font-size:13px;color:var(--text-main);display:flex;justify-content:space-between;align-items:center;">
+              <span>🔐 Personnaliser les autorisations (${permDefs.length} permissions sur 14 domaines)</span>
+              <span class="muted-text" style="font-size:11.5px;font-weight:500;">Cliquer pour déplier / replier</span>
+            </summary>
+            <div style="margin-top:12px;">
+              ${renderPermissionsMatrixHtml({
+                boxId: 'st-perms-box',
+                cbClass: 'st-perm-cb',
+                permDefs,
+                activePermissions: defaultPreset?.permissions || {},
+                prefix: 'create',
+              })}
             </div>
           </details>
 
@@ -130,13 +430,18 @@ export function renderStaffModule(state) {
             <tbody>
               ${
                 staff.length === 0
-                  ? '<tr><td colspan="4" class="muted-text">Aucun membre trouvé.</td></tr>'
+                  ? `<tr><td colspan="4">${renderIllustratedEmptyState({
+                      kind: 'team',
+                      title: 'Aucun employé supplémentaire enregistré',
+                      subtitle: 'Ajoutez vos serveurs, caissiers ou cuisiniers ci-contre avec leurs droits personnalisés.',
+                      compact: true,
+                    })}</td></tr>`
                   : staff
                       .map((m) => {
                         const isSelf = m.id === state.user?.id;
                         const permCount = m.permissions?.all
-                          ? 'Tous les modules'
-                          : `${Object.values(m.permissions || {}).filter(Boolean).length} autorisation(s)`;
+                          ? `Accès complet (${permDefs.length}/${permDefs.length})`
+                          : `${Object.values(m.permissions || {}).filter(Boolean).length} / ${permDefs.length} autorisation(s)`;
                         return `<tr>
                           <td data-label="Employé">
                             <strong>${esc(m.fullName)}</strong> ${isSelf ? '<span class="status-pill status-info">Vous</span>' : ''}
@@ -145,14 +450,15 @@ export function renderStaffModule(state) {
                           </td>
                           <td data-label="Rôle">
                             <strong>${esc(m.roleName)}</strong>
-                            <div class="muted-text" style="font-size:11px;">${esc(permCount)}</div>
+                            <div class="muted-text" style="font-size:11px;">${esc(permCount)} • ${m.hasPin ? '<span style="color:#059669;font-weight:600;">PIN 4 chiffres actif</span>' : 'Sans PIN rapide'}</div>
                           </td>
                           <td data-label="Statut">
                             <span class="status-pill ${m.isActive ? 'status-open' : 'status-closed'}">${m.isActive ? 'Actif' : 'Suspendu'}</span>
                           </td>
                           <td data-label="Actions">
                             <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                              <button type="button" class="btn btn-outline btn-sm" data-staff-edit="${esc(m.id)}">Modifier</button>
+                              <button type="button" class="btn btn-outline btn-sm" data-staff-edit="${esc(m.id)}">🔐 Autorisations</button>
+                              <button type="button" class="btn btn-outline btn-sm" data-staff-pin="${esc(m.id)}">🔑 PIN</button>
                               ${
                                 !isSelf
                                   ? `${
@@ -190,18 +496,21 @@ export function renderStaffModule(state) {
       </div>
       <div class="table-wrap">
         <table class="responsive-table">
-          <thead><tr><th>Date</th><th>Employé</th><th>Action</th><th>Module</th></tr></thead>
+          <thead>
+            <tr><th>Date</th><th>Membre</th><th>Action</th><th>Module</th></tr>
+          </thead>
           <tbody>
             ${
               activity.length === 0
                 ? '<tr><td colspan="4" class="muted-text">Aucune activité enregistrée pour ce filtre.</td></tr>'
                 : activity
+                    .slice(0, 50)
                     .map(
                       (ev) => `<tr>
-                        <td data-label="Date" class="mono" style="font-size:11px;">${esc(fmtDate(ev.created_at))}</td>
-                        <td data-label="Employé"><strong>${esc(ev.user_name || 'Système')}</strong><div class="muted-text" style="font-size:11px;">${esc(ev.user_email || '')}</div></td>
-                        <td data-label="Action"><strong>${esc(ev.action)}</strong></td>
-                        <td data-label="Module" class="mono" style="font-size:11px;">${esc(ev.table_name || '—')}</td>
+                        <td data-label="Date" class="mono" style="font-size:12px;">${esc(fmtDate(ev.createdAt))}</td>
+                        <td data-label="Membre">${esc(ev.actorName || ev.actorEmail || 'Système')}</td>
+                        <td data-label="Action"><strong>${esc(fmtAuditAction(ev.action))}</strong></td>
+                        <td data-label="Module"><span class="status-pill status-neutral">${esc(fmtAuditModule(ev.tableName))}</span></td>
                       </tr>`
                     )
                     .join('')
@@ -213,22 +522,66 @@ export function renderStaffModule(state) {
   `;
 }
 
-export function bindStaffModule(state, { openModal, closeModal, confirmActionModal, refreshAllData, withFormSubmit }) {
-  const presets = state.staffPresets?.presets || [];
-  const permDefs = state.staffPresets?.permissions || [];
+export function bindStaffModule(state, { openModal, closeModal, confirmActionModal, refreshAllData, renderRoute, withFormSubmit }) {
+  const { presets, permDefs } = resolveCatalog(state);
 
-  const syncPresetCheckboxes = (presetCode, container) => {
-    const preset = presets.find((p) => p.code === presetCode);
-    if (!preset || !container) return;
-    const descEl = document.getElementById('st-preset-desc');
-    if (descEl && container.id === 'st-perms-box') descEl.textContent = preset.description || '';
+  // Si les presets serveur n'étaient pas encore chargés, les synchroniser en arrière-plan
+  if (!state.staffPresets) {
+    apiFetch('/api/staff/presets')
+      .then((res) => {
+        if (res?.data?.permissions?.length) {
+          state.staffPresets = res.data;
+          if (state.route === 'staff' && typeof renderRoute === 'function') {
+            renderRoute();
+          }
+        }
+      })
+      .catch(() => {});
+  }
+
+  const applyQuickAction = (container, counterEl, selectEl, mode) => {
+    if (!container) return;
+    const boxes = Array.from(container.querySelectorAll('input[type="checkbox"]'));
+    if (mode === 'all') {
+      boxes.forEach((cb) => { cb.checked = true; });
+    } else if (mode === 'none') {
+      boxes.forEach((cb) => { cb.checked = false; });
+    } else if (mode === 'readonly') {
+      boxes.forEach((cb) => { cb.checked = cb.value.endsWith(':read'); });
+    } else if (mode === 'preset') {
+      const preset = presets.find((p) => p.code === selectEl?.value);
+      if (preset) {
+        boxes.forEach((cb) => {
+          cb.checked = preset.permissions?.all === true || preset.permissions?.[cb.value] === true;
+        });
+      }
+    }
+    updatePermissionCounters(container, counterEl);
+  };
+
+  const wireMatrixEvents = (container, counterEl, selectEl, prefix) => {
+    if (!container) return;
     container.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
-      cb.checked = preset.permissions?.all === true || preset.permissions?.[cb.value] === true;
+      cb.addEventListener('change', () => updatePermissionCounters(container, counterEl));
+    });
+    document.querySelectorAll(`[data-perm-quick^="${prefix}:"]`).forEach((qBtn) => {
+      qBtn.addEventListener('click', () => {
+        const mode = qBtn.dataset.permQuick.split(':')[1];
+        applyQuickAction(container, counterEl, selectEl, mode);
+      });
     });
   };
 
-  document.getElementById('st-preset')?.addEventListener('change', (e) => {
-    syncPresetCheckboxes(e.target.value, document.getElementById('st-perms-box'));
+  const createBox = document.getElementById('st-perms-box');
+  const createCounter = document.getElementById('create-perm-counter');
+  const createSelect = document.getElementById('st-preset');
+  wireMatrixEvents(createBox, createCounter, createSelect, 'create');
+
+  createSelect?.addEventListener('change', (e) => {
+    const preset = presets.find((p) => p.code === e.target.value);
+    const descEl = document.getElementById('st-preset-desc');
+    if (descEl && preset) descEl.textContent = preset.description || '';
+    applyQuickAction(createBox, createCounter, createSelect, 'preset');
   });
 
   document.getElementById('btn-gen-staff-pwd')?.addEventListener('click', () => {
@@ -253,24 +606,22 @@ export function bindStaffModule(state, { openModal, closeModal, confirmActionMod
     await withFormSubmit(createForm, async () => {
       const presetCode = document.getElementById('st-preset').value;
       const preset = presets.find((p) => p.code === presetCode);
-      const checkedPerms = {};
-      if (preset?.permissions?.all === true) {
-        checkedPerms.all = true;
-      } else {
-        document.querySelectorAll('#st-perms-box .st-perm-cb:checked').forEach((cb) => {
-          checkedPerms[cb.value] = true;
-        });
+      const { perms, isCustomized } = collectCheckedPermissions(createBox, preset);
+      if (!perms.all && Object.keys(perms).length === 0) {
+        throw new Error('Veuillez accorder au moins une autorisation de consultation à cet employé.');
       }
       const password = document.getElementById('st-password').value;
+      const baseRoleName = preset?.name || 'Employé';
+      const roleName = isCustomized ? `${baseRoleName} (personnalisé)` : baseRoleName;
       const res = await apiFetch('/api/staff', {
         method: 'POST',
         body: {
           fullName: document.getElementById('st-fullname').value.trim(),
           email: document.getElementById('st-email').value.trim(),
           password,
-          rolePreset: presetCode,
-          roleName: preset?.name || 'Employé',
-          permissions: checkedPerms,
+          rolePreset: isCustomized ? undefined : presetCode,
+          roleName,
+          permissions: perms,
         },
       });
       state.lastCreatedStaff = { ...res.data, password };
@@ -283,91 +634,95 @@ export function bindStaffModule(state, { openModal, closeModal, confirmActionMod
     btn.addEventListener('click', () => {
       const member = (state.staffMembers || []).find((m) => m.id === btn.dataset.staffEdit);
       if (!member) return;
-      const grouped = permDefs.reduce((acc, p) => {
-        (acc[p.group] ||= []).push(p);
-        return acc;
-      }, {});
+      const matchedPreset = presets.find((p) => p.code === member.roleCode);
       openModal(
-        `Modifier ${member.fullName}`,
+        `Profil & Autorisations • ${member.fullName}`,
         `
           <form id="staff-edit-form" class="form-stack">
-            <div class="field">
-              <label for="ste-name">Nom complet</label>
-              <input id="ste-name" required minlength="2" value="${esc(member.fullName)}" />
+            <div class="field-row">
+              <div class="field">
+                <label for="ste-name">Nom complet</label>
+                <input id="ste-name" required minlength="2" value="${esc(member.fullName)}" />
+              </div>
+              <div class="field">
+                <label for="ste-rolename">Intitulé du poste</label>
+                <input id="ste-rolename" required minlength="2" value="${esc(member.roleName.replace(/\s*\([0-9a-f]{6}\)$/i, ''))}" />
+              </div>
             </div>
             <div class="field-row">
               <div class="field">
-                <label for="ste-preset">Rôle métier</label>
+                <label for="ste-preset">Modèle de rôle rapide</label>
                 <select id="ste-preset">
+                  <option value="__custom__" ${!matchedPreset ? 'selected' : ''}>Personnalisé (conserver sélection)</option>
                   ${presets
                     .map(
                       (p) =>
-                        `<option value="${esc(p.code)}" ${member.roleCode === p.code ? 'selected' : ''}>${esc(p.name)}</option>`
+                        `<option value="${esc(p.code)}" ${matchedPreset?.code === p.code ? 'selected' : ''}>${esc(p.name)}</option>`
                     )
                     .join('')}
                 </select>
               </div>
               <div class="field">
                 <label for="ste-pwd">Nouveau mot de passe (optionnel)</label>
-                <input id="ste-pwd" type="text" minlength="8" placeholder="Laisser vide pour ne pas changer" />
+                <input id="ste-pwd" type="text" minlength="8" placeholder="Laisser vide pour conserver" />
               </div>
             </div>
-            <div id="ste-perms-box" style="max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;">
-              ${Object.entries(grouped)
-                .map(
-                  ([group, list]) => `<div style="font-size:12px;">
-                    <div style="font-weight:700;margin-bottom:4px;color:var(--primary);">${esc(group)}</div>
-                    ${list
-                      .map((perm) => {
-                        const checked = member.permissions?.all === true || member.permissions?.[perm.key] === true;
-                        return `<label style="display:flex;align-items:flex-start;gap:6px;margin-bottom:4px;cursor:pointer;">
-                          <input type="checkbox" class="ste-perm-cb" value="${esc(perm.key)}" ${checked ? 'checked' : ''} style="margin-top:2px;" />
-                          <span>${esc(perm.label)}</span>
-                        </label>`;
-                      })
-                      .join('')}
-                  </div>`
-                )
-                .join('')}
+            <div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:#f8fafc;max-height:360px;overflow:auto;">
+              ${renderPermissionsMatrixHtml({
+                boxId: 'ste-perms-box',
+                cbClass: 'ste-perm-cb',
+                permDefs,
+                activePermissions: member.permissions || {},
+                prefix: 'edit',
+              })}
             </div>
             <div style="display:flex;gap:8px;justify-content:flex-end;">
               <button type="button" id="btn-ste-cancel" class="btn btn-outline">Annuler</button>
-              <button type="submit" class="btn btn-primary">Enregistrer les modifications</button>
+              <button type="submit" class="btn btn-primary">Enregistrer les autorisations</button>
             </div>
           </form>
         `
       );
       document.getElementById('btn-ste-cancel')?.addEventListener('click', closeModal);
-      document.getElementById('ste-preset')?.addEventListener('change', (e) => {
-        syncPresetCheckboxes(e.target.value, document.getElementById('ste-perms-box'));
+      const editBox = document.getElementById('ste-perms-box');
+      const editCounter = document.getElementById('edit-perm-counter');
+      const editSelect = document.getElementById('ste-preset');
+      wireMatrixEvents(editBox, editCounter, editSelect, 'edit');
+
+      editSelect?.addEventListener('change', (e) => {
+        if (e.target.value === '__custom__') return;
+        const preset = presets.find((p) => p.code === e.target.value);
+        if (preset) {
+          const roleInp = document.getElementById('ste-rolename');
+          if (roleInp) roleInp.value = preset.name;
+          applyQuickAction(editBox, editCounter, editSelect, 'preset');
+        }
       });
+
       const editForm = document.getElementById('staff-edit-form');
       editForm?.addEventListener('submit', async (e) => {
         e.preventDefault();
         await withFormSubmit(editForm, async () => {
-          const presetCode = document.getElementById('ste-preset').value;
-          const preset = presets.find((p) => p.code === presetCode);
-          const perms = {};
-          if (preset?.permissions?.all === true) {
-            perms.all = true;
-          } else {
-            document.querySelectorAll('#ste-perms-box .ste-perm-cb:checked').forEach((cb) => {
-              perms[cb.value] = true;
-            });
+          const presetCode = editSelect?.value;
+          const preset = presetCode && presetCode !== '__custom__' ? presets.find((p) => p.code === presetCode) : undefined;
+          const { perms, isCustomized } = collectCheckedPermissions(editBox, preset);
+          if (!perms.all && Object.keys(perms).length === 0) {
+            throw new Error('Veuillez conserver au moins une autorisation active (ou suspendez le compte).');
           }
           const newPwd = document.getElementById('ste-pwd').value.trim();
+          const typedRoleName = document.getElementById('ste-rolename').value.trim() || preset?.name || member.roleName;
           await apiFetch(`/api/staff/${member.id}`, {
             method: 'PUT',
             body: {
               fullName: document.getElementById('ste-name').value.trim(),
-              rolePreset: presetCode,
-              roleName: preset?.name || member.roleName,
+              rolePreset: !isCustomized && preset ? preset.code : undefined,
+              roleName: typedRoleName,
               permissions: perms,
               ...(newPwd ? { password: newPwd } : {}),
             },
           });
           closeModal();
-          showToast('Profil employé mis à jour', 'success');
+          showToast('Profil et autorisations mis à jour avec effet immédiat', 'success');
           await refreshAllData({ force: true });
         });
       });
@@ -428,6 +783,57 @@ export function bindStaffModule(state, { openModal, closeModal, confirmActionMod
       showToast(err.message, 'error');
     }
   });
+
+  document.querySelectorAll('[data-staff-pin]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const member = (state.staffMembers || []).find((m) => m.id === btn.dataset.staffPin);
+      if (!member) return;
+      openModal(
+        `Code PIN rapide • ${member.fullName}`,
+        `<form id="staff-pin-form" class="form-stack">
+          <p class="muted-text" style="font-size:12.5px;margin:0;">
+            Ce code PIN à 4 chiffres permet à <strong>${esc(member.fullName)}</strong> (${esc(member.roleName)}) de basculer rapidement sur une caisse ou un terminal partagé, tout en conservant ses propres droits et sa traçabilité.
+          </p>
+          <div class="field">
+            <label for="st-pin-val">Nouveau code PIN (4 chiffres)</label>
+            <input id="st-pin-val" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" minlength="4" required placeholder="Ex: 4829" autocomplete="new-password" />
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+            ${member.hasPin ? `<button type="button" id="btn-st-pin-del" class="btn btn-danger">Supprimer le PIN</button>` : ''}
+            <button type="button" id="btn-st-pin-cancel" class="btn btn-outline">Fermer</button>
+            <button type="submit" class="btn btn-primary">Enregistrer le PIN</button>
+          </div>
+        </form>`
+      );
+
+      document.getElementById('btn-st-pin-cancel')?.addEventListener('click', closeModal);
+      const pinForm = document.getElementById('staff-pin-form');
+      pinForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await withFormSubmit(pinForm, async () => {
+          const pin = document.getElementById('st-pin-val').value.trim();
+          const res = await apiFetch(`/api/staff/${member.id}/pin`, {
+            method: 'POST',
+            body: { pin },
+          });
+          closeModal();
+          showToast(res.message || 'Code PIN configuré', 'success');
+          await refreshAllData({ force: true });
+        });
+      });
+
+      document.getElementById('btn-st-pin-del')?.addEventListener('click', async () => {
+        try {
+          await apiFetch(`/api/staff/${member.id}/pin`, { method: 'DELETE' });
+          closeModal();
+          showToast('Code PIN désactivé', 'info');
+          await refreshAllData({ force: true });
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    });
+  });
 }
 
 export function renderCustomersModule(state, cur, canWrite) {
@@ -481,7 +887,12 @@ export function renderCustomersModule(state, cur, canWrite) {
             <tbody>
               ${
                 filtered.length === 0
-                  ? `<tr><td colspan="${canWrite ? 6 : 5}" class="muted-text">Aucun client enregistré.</td></tr>`
+                  ? `<tr><td colspan="${canWrite ? 6 : 5}">${renderIllustratedEmptyState({
+                      kind: 'customers',
+                      title: 'Aucun client trouvé',
+                      subtitle: 'Enregistrez vos clients réguliers pour suivre leurs commandes et leur fidélité.',
+                      compact: true,
+                    })}</td></tr>`
                   : filtered
                       .map(
                         (c) => `<tr>

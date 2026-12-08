@@ -1,17 +1,52 @@
-import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth, requirePermission } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import { requireActiveSubscriptionWriteAccess } from '../subscriptions/subscription-guard.service.js';
+import {
+  buildSaleReceiptPayload,
+  computeSaleTotals,
+  computeTenderedAndChange,
+  createHttpError,
+  fetchSaleStateWithLock,
+  generateUniqueInvoiceNumber,
+  insertSalePaymentRecord,
+  normalizeDbPaymentMethod,
+  resolveOpenCashSessionId,
+  roundMoney,
+} from './payment-calc.js';
 
 export const salesRouter = Router();
 
-function createHttpError(statusCode: number, message: string, code: string): Error & { statusCode: number; code: string } {
-  const err = new Error(message) as Error & { statusCode: number; code: string };
-  err.statusCode = statusCode;
-  err.code = code;
-  return err;
+async function enrichInsufficientStockError(auth: any, error: any): Promise<any> {
+  const msg = typeof error?.message === 'string' ? error.message : '';
+  const match = msg.match(/Stock insuffisant pour le produit\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+  if (!match || !auth) return error;
+  try {
+    const prodId = match[1];
+    const row = await withTenantContext(auth, async (client) => {
+      const r = await client.query(
+        `SELECT p.name, p.unit, COALESCE(sl.current_quantity, 0) AS qty
+         FROM public.products p
+         LEFT JOIN public.stock_levels sl ON sl.product_id = p.id AND sl.company_id = p.company_id
+         WHERE p.id = $1`,
+        [prodId]
+      );
+      return r.rows[0] || null;
+    });
+    if (row?.name) {
+      const qtyNum = Number(row.qty || 0);
+      const qtyLabel = Number.isInteger(qtyNum) ? String(qtyNum) : qtyNum.toFixed(2);
+      return createHttpError(
+        422,
+        `Stock insuffisant pour « ${row.name} » (disponible : ${qtyLabel} ${row.unit || 'unité'}).`,
+        'INSUFFICIENT_STOCK'
+      );
+    }
+  } catch {
+    // Fallback to original error if lookup fails
+  }
+  return error;
 }
 
 function parsePagination(rawLimit: unknown, rawOffset: unknown, defaultLimit = 50): { limit: number; offset: number } {
@@ -28,15 +63,253 @@ salesRouter.use(requireActiveSubscriptionWriteAccess);
 salesRouter.use((req, res, next) => {
   const method = req.method.toUpperCase();
   if (method === 'GET') {
-    requirePermission('pos:read', 'reports:read', 'tables:read', 'cash:read')(req, res, next);
+    requirePermission('dashboard:read', 'pos:read', 'reports:read', 'tables:read', 'cash:read')(req, res, next);
     return;
   }
   const pathStr = req.path || '';
-  if (/\/(payments|complete|cancel)$/i.test(pathStr)) {
+  if (/^\/express$/i.test(pathStr) || /\/(payments(?:\/[^/]+)?|complete|cancel|checkout-express)$/i.test(pathStr)) {
     requirePermission('pos:pay', 'cash:write')(req, res, next);
     return;
   }
   requirePermission('pos:write')(req, res, next);
+});
+
+// -------------------------------------------------------------
+// 0. INDICATEURS COMPLETS DU TABLEAU DE BORD (100% OPÉRATIONS RÉELLES VALIDÉES)
+// -------------------------------------------------------------
+function detectServiceModeFromNotes(notes: string | null | undefined): 'dine_in' | 'takeaway' | 'delivery' {
+  if (!notes) return 'dine_in';
+  const idx = notes.indexOf('RG_META:');
+  if (idx >= 0) {
+    try {
+      const jsonStr = notes.slice(idx + 'RG_META:'.length).split('\n')[0];
+      const parsed = JSON.parse(jsonStr);
+      if (parsed?.serviceMode === 'delivery') return 'delivery';
+      if (parsed?.serviceMode === 'takeaway') return 'takeaway';
+      return 'dine_in';
+    } catch {
+      // ignore malformed meta
+    }
+  }
+  return 'dine_in';
+}
+
+function classifyPaymentChannel(method: string, reference: string | null | undefined): 'especes' | 'wave' | 'orangeMoney' | 'carteBancaire' | 'autres' {
+  const m = String(method || '').toLowerCase();
+  const ref = String(reference || '').toLowerCase();
+  if (m === 'cash') return 'especes';
+  if (m === 'card') return 'carteBancaire';
+  if (m === 'mobile_money') {
+    if (ref.includes('orange') || ref.startsWith('om')) return 'orangeMoney';
+    return 'wave';
+  }
+  return 'autres';
+}
+
+salesRouter.get('/dashboard-metrics', async (req, res, next) => {
+  try {
+    const rawPeriod = String(req.query.period || 'all').trim().toLowerCase();
+    const rawStart = req.query.startDate ? String(req.query.startDate).trim() : '';
+    const rawEnd = req.query.endDate ? String(req.query.endDate).trim() : '';
+
+    const metrics = await withTenantContext(req.auth!, async (client) => {
+      const nowRes = await client.query(`SELECT CURRENT_DATE::TEXT AS today_str, (CURRENT_DATE - 1)::TEXT AS yesterday_str`);
+      const todayStr: string = nowRes.rows[0].today_str;
+      const yesterdayStr: string = nowRes.rows[0].yesterday_str;
+
+      // 1. CA Aujourd'hui vs Veille (uniquement ventes status = 'completed')
+      const dayCmpRes = await client.query(
+        `SELECT
+           COALESCE(SUM(CASE WHEN COALESCE(s.completed_at, s.created_at)::DATE = CURRENT_DATE THEN s.total_amount ELSE 0 END), 0) AS today_revenue,
+           COUNT(CASE WHEN COALESCE(s.completed_at, s.created_at)::DATE = CURRENT_DATE THEN 1 END)::INT AS today_tickets,
+           COALESCE(SUM(CASE WHEN COALESCE(s.completed_at, s.created_at)::DATE = (CURRENT_DATE - 1) THEN s.total_amount ELSE 0 END), 0) AS yesterday_revenue,
+           COUNT(CASE WHEN COALESCE(s.completed_at, s.created_at)::DATE = (CURRENT_DATE - 1) THEN 1 END)::INT AS yesterday_tickets
+         FROM public.sales s
+         WHERE s.company_id = $1 AND s.status = 'completed'`,
+        [req.auth!.companyId]
+      );
+      const todayRevenue = roundMoney(dayCmpRes.rows[0]?.today_revenue || 0);
+      const todayTickets = Number(dayCmpRes.rows[0]?.today_tickets || 0);
+      const yesterdayRevenue = roundMoney(dayCmpRes.rows[0]?.yesterday_revenue || 0);
+      const yesterdayTickets = Number(dayCmpRes.rows[0]?.yesterday_tickets || 0);
+      const todayVsYesterdayPct =
+        yesterdayRevenue > 0
+          ? Math.round(((todayRevenue - yesterdayRevenue) / yesterdayRevenue) * 1000) / 10
+          : todayRevenue > 0
+            ? 100
+            : 0;
+
+      // 2. Courbe quotidienne sur 30 jours (et extraction des 7 derniers jours)
+      const daily30Res = await client.query(
+        `SELECT
+           gs.day::DATE::TEXT AS day_iso,
+           TO_CHAR(gs.day::DATE, 'DD/MM') AS day_label,
+           COALESCE(SUM(s.total_amount), 0) AS revenue,
+           COUNT(s.id)::INT AS tickets
+         FROM generate_series(CURRENT_DATE - INTERVAL '29 days', CURRENT_DATE, INTERVAL '1 day') AS gs(day)
+         LEFT JOIN public.sales s
+           ON s.company_id = $1
+          AND s.status = 'completed'
+          AND COALESCE(s.completed_at, s.created_at)::DATE = gs.day::DATE
+         GROUP BY gs.day
+         ORDER BY gs.day ASC`,
+        [req.auth!.companyId]
+      );
+
+      const series30d = daily30Res.rows.map((r: any) => ({
+        date: r.day_iso,
+        label: r.day_label,
+        revenue: roundMoney(r.revenue || 0),
+        tickets: Number(r.tickets || 0),
+      }));
+      const series7d = series30d.slice(-7);
+      const total7d = roundMoney(series7d.reduce((acc, d) => acc + d.revenue, 0));
+      const total30d = roundMoney(series30d.reduce((acc, d) => acc + d.revenue, 0));
+
+      // 3. Filtre de période appliqué aux indicateurs détaillés (Panier moyen, Top 5, Modes service, Paiements nets)
+      const dateParams: any[] = [req.auth!.companyId];
+      let dateClause = '';
+      if (rawPeriod === 'custom' && /^\d{4}-\d{2}-\d{2}$/.test(rawStart) && /^\d{4}-\d{2}-\d{2}$/.test(rawEnd)) {
+        dateParams.push(rawStart, rawEnd);
+        dateClause = ` AND COALESCE(s.completed_at, s.created_at)::DATE BETWEEN $2::DATE AND $3::DATE`;
+      } else if (rawPeriod === 'today') {
+        dateClause = ` AND COALESCE(s.completed_at, s.created_at)::DATE = CURRENT_DATE`;
+      } else if (rawPeriod === '7d') {
+        dateClause = ` AND COALESCE(s.completed_at, s.created_at)::DATE >= (CURRENT_DATE - INTERVAL '6 days')::DATE`;
+      } else if (rawPeriod === '30d') {
+        dateClause = ` AND COALESCE(s.completed_at, s.created_at)::DATE >= (CURRENT_DATE - INTERVAL '29 days')::DATE`;
+      }
+
+      const salesFilteredRes = await client.query(
+        `SELECT s.id, s.total_amount, s.notes, s.status
+         FROM public.sales s
+         WHERE s.company_id = $1${dateClause}`,
+        dateParams
+      );
+
+      let periodRevenue = 0;
+      let periodTickets = 0;
+      let cancelledCount = 0;
+      const serviceBreakdown = {
+        dine_in: { label: 'Sur place', count: 0, revenue: 0 },
+        takeaway: { label: 'À emporter', count: 0, revenue: 0 },
+        delivery: { label: 'Livraison', count: 0, revenue: 0 },
+      };
+
+      for (const s of salesFilteredRes.rows) {
+        if (s.status === 'cancelled') {
+          cancelledCount++;
+          continue;
+        }
+        if (s.status !== 'completed') {
+          // Ne jamais mélanger les ventes en attente (pending) dans le CA ou les encaissements réalisés
+          continue;
+        }
+        const amt = roundMoney(s.total_amount || 0);
+        periodRevenue = roundMoney(periodRevenue + amt);
+        periodTickets++;
+        const mode = detectServiceModeFromNotes(s.notes);
+        serviceBreakdown[mode].count++;
+        serviceBreakdown[mode].revenue = roundMoney(serviceBreakdown[mode].revenue + amt);
+      }
+
+      const averageBasket = periodTickets > 0 ? roundMoney(periodRevenue / periodTickets) : 0;
+
+      // 4. Top 5 des produits les plus vendus sur la période (uniquement ventes completed)
+      const topProdRes = await client.query(
+        `SELECT
+           p.id AS product_id,
+           p.name AS product_name,
+           p.unit,
+           COALESCE(SUM(si.quantity), 0) AS total_qty,
+           COALESCE(SUM(si.subtotal), 0) AS total_revenue
+         FROM public.sale_items si
+         JOIN public.sales s ON s.id = si.sale_id AND s.company_id = si.company_id
+         JOIN public.products p ON p.id = si.product_id AND p.company_id = si.company_id
+         WHERE s.company_id = $1
+           AND s.status = 'completed'${dateClause}
+         GROUP BY p.id, p.name, p.unit
+         ORDER BY total_revenue DESC, total_qty DESC
+         LIMIT 5`,
+        dateParams
+      );
+
+      const topProducts = topProdRes.rows.map((r: any) => ({
+        productId: r.product_id,
+        productName: r.product_name,
+        unit: r.unit || 'unit',
+        quantitySold: Number(Number(r.total_qty || 0).toFixed(3)),
+        revenue: roundMoney(r.total_revenue || 0),
+      }));
+
+      // 5. Répartition nette des encaissements réalisés par moyen de paiement (ventes completed uniquement, remboursements déduits)
+      const payRes = await client.query(
+        `SELECT pay.payment_method, pay.reference, pay.amount
+         FROM public.payments pay
+         JOIN public.sales s ON s.id = pay.sale_id AND s.company_id = pay.company_id
+         WHERE s.company_id = $1
+           AND s.status = 'completed'${dateClause}`,
+        dateParams
+      );
+
+      const refundRes = await client.query(
+        `SELECT rf.refund_method, rf.amount
+         FROM public.refunds rf
+         JOIN public.sales s ON s.id = rf.sale_id AND s.company_id = rf.company_id
+         WHERE s.company_id = $1
+           AND s.status = 'completed'${dateClause}`,
+        dateParams
+      );
+
+      const paymentBreakdown = {
+        especes: 0,
+        wave: 0,
+        orangeMoney: 0,
+        carteBancaire: 0,
+        autres: 0,
+      };
+      for (const p of payRes.rows) {
+        const ch = classifyPaymentChannel(p.payment_method, p.reference);
+        paymentBreakdown[ch] = roundMoney(paymentBreakdown[ch] + roundMoney(p.amount || 0));
+      }
+      let refundedOnCompleted = 0;
+      for (const rf of refundRes.rows) {
+        const amt = roundMoney(rf.amount || 0);
+        refundedOnCompleted = roundMoney(refundedOnCompleted + amt);
+        const ch = classifyPaymentChannel(rf.refund_method, null);
+        paymentBreakdown[ch] = Math.max(0, roundMoney(paymentBreakdown[ch] - amt));
+      }
+
+      return {
+        todayStr,
+        yesterdayStr,
+        todayRevenue,
+        todayTickets,
+        yesterdayRevenue,
+        yesterdayTickets,
+        todayVsYesterdayPct,
+        total7d,
+        total30d,
+        series7d,
+        series30d,
+        period: rawPeriod,
+        startDate: rawStart || null,
+        endDate: rawEnd || null,
+        periodRevenue,
+        periodTickets,
+        averageBasket,
+        cancelledCount,
+        refundedOnCompleted,
+        topProducts,
+        serviceBreakdown,
+        paymentBreakdown,
+      };
+    });
+
+    res.json({ success: true, data: metrics });
+  } catch (error) {
+    next(error);
+  }
 });
 
 // -------------------------------------------------------------
@@ -49,11 +322,13 @@ salesRouter.get('/', async (req, res, next) => {
     const sales = await withTenantContext(req.auth!, async (client) => {
       let query = `
         SELECT s.id, s.invoice_number, s.status, s.notes, s.subtotal, s.tax_amount,
-               s.discount_amount, s.total_amount, s.created_at, s.completed_at,
+               s.discount_amount, COALESCE(s.delivery_fee, 0) AS delivery_fee, s.total_amount,
+               s.created_at, s.completed_at,
                c.id as customer_id, c.full_name as customer_name, c.phone as customer_phone,
                u.full_name as server_name,
                cs.id as cash_session_id,
                COALESCE((SELECT SUM(amount) FROM public.payments WHERE sale_id = s.id), 0) as paid_amount,
+               COALESCE((SELECT SUM(change_amount) FROM public.payments WHERE sale_id = s.id), 0) as change_amount,
                COUNT(si.id)::INT as total_items_count
         FROM public.sales s
         LEFT JOIN public.customers c ON c.id = s.customer_id
@@ -115,14 +390,17 @@ salesRouter.get('/:id', async (req, res, next) => {
   try {
     const saleId = req.params.id;
     const sale = await withTenantContext(req.auth!, async (client) => {
-      const saleRes = await client.query(
-        `SELECT s.*, c.full_name as customer_name, c.phone as customer_phone, u.full_name as server_name
-         FROM public.sales s
-         LEFT JOIN public.customers c ON c.id = s.customer_id
-         LEFT JOIN public.users u ON u.id = s.user_id
-         WHERE s.id = $1`,
-        [saleId]
-      );
+      const [saleRes, compRes] = await Promise.all([
+        client.query(
+          `SELECT s.*, c.full_name as customer_name, c.phone as customer_phone, u.full_name as server_name
+           FROM public.sales s
+           LEFT JOIN public.customers c ON c.id = s.customer_id
+           LEFT JOIN public.users u ON u.id = s.user_id
+           WHERE s.id = $1`,
+          [saleId]
+        ),
+        client.query(`SELECT default_tax_rate FROM public.companies WHERE id = $1`, [req.auth!.companyId]),
+      ]);
 
       if (saleRes.rows.length === 0) {
         return null;
@@ -142,11 +420,22 @@ salesRouter.get('/:id', async (req, res, next) => {
         [saleId]
       );
 
-      const paidAmount = paymentsRes.rows.reduce((sum, p) => sum + parseFloat(p.amount), 0);
+      const rawSubtotal = itemsRes.rows.reduce((sum, it) => sum + parseFloat(it.subtotal || 0), 0);
+      const paidAmount = paymentsRes.rows.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0);
+      const totals = computeSaleTotals({
+        subtotal: saleRes.rows[0].status === 'pending' ? rawSubtotal : parseFloat(saleRes.rows[0].subtotal || rawSubtotal),
+        discountAmount: parseFloat(saleRes.rows[0].discount_amount || 0),
+        deliveryFee: parseFloat(saleRes.rows[0].delivery_fee || 0),
+        taxRate: parseFloat(compRes.rows[0]?.default_tax_rate || 0),
+        paidAmount,
+      });
 
       return {
         ...saleRes.rows[0],
+        delivery_fee: parseFloat(saleRes.rows[0].delivery_fee || 0),
         paidAmount,
+        remainingAmount: totals.remainingDue,
+        computedTotals: totals,
         items: itemsRes.rows,
         payments: paymentsRes.rows,
       };
@@ -173,36 +462,27 @@ salesRouter.post('/', async (req, res, next) => {
       cashSessionId: z.string().uuid().optional(),
       notes: z.string().optional(),
       discountAmount: z.number().min(0).default(0),
+      deliveryFee: z.number().min(0).default(0),
     });
     const data = schema.parse(req.body);
 
     const sale = await withTenantContext(req.auth!, async (client) => {
-      // Si aucune session de caisse n'est passée, chercher la session ouverte de l'entreprise
-      let sessionId = data.cashSessionId;
-      if (!sessionId) {
-        const activeSession = await client.query(
-          `SELECT id FROM public.cash_sessions WHERE company_id = $1 AND status = 'open' LIMIT 1`,
-          [req.auth!.companyId]
-        );
-        if (activeSession.rows.length > 0) {
-          sessionId = activeSession.rows[0].id;
-        }
-      }
-
-      const invoiceNumber = `FAC-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const sessionId = await resolveOpenCashSessionId(client, data.cashSessionId || null);
+      const invoiceNumber = generateUniqueInvoiceNumber('FAC');
 
       const result = await client.query(
-        `INSERT INTO public.sales (company_id, user_id, customer_id, cash_session_id, invoice_number, notes, discount_amount, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')
+        `INSERT INTO public.sales (company_id, user_id, customer_id, cash_session_id, invoice_number, notes, discount_amount, delivery_fee, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending')
          RETURNING *`,
         [
           req.auth!.companyId,
           req.auth!.userId,
           data.customerId || null,
-          sessionId || null,
+          sessionId,
           invoiceNumber,
           data.notes || null,
-          data.discountAmount,
+          roundMoney(data.discountAmount),
+          roundMoney(data.deliveryFee),
         ]
       );
       return result.rows[0];
@@ -215,29 +495,301 @@ salesRouter.post('/', async (req, res, next) => {
 });
 
 // -------------------------------------------------------------
+// 3B. VENTE EXPRESS ATOMIQUE (Création + Articles + Paiement(s) + Finalisation)
+// -------------------------------------------------------------
+const expressPaymentLineSchema = z.object({
+  paymentMethod: z.enum(['cash', 'card', 'mobile_money', 'wave', 'orange_money', 'transfer', 'check', 'other']),
+  amount: z.number().positive({ message: 'Le montant encaissé doit être supérieur à 0' }),
+  tenderedAmount: z.number().positive().optional(),
+  reference: z.string().max(120).optional().nullable(),
+});
+
+const expressCheckoutBodySchema = z.object({
+  customerId: z.string().uuid().optional().nullable(),
+  cashSessionId: z.string().uuid().optional().nullable(),
+  notes: z.string().optional().nullable(),
+  discountAmount: z.number().min(0).optional(),
+  deliveryFee: z.number().min(0).optional(),
+  items: z
+    .array(
+      z.object({
+        productId: z.string().uuid(),
+        quantity: z.number().positive({ message: 'La quantité doit être strictement positive' }),
+        unitPrice: z.number().min(0).optional(),
+        notes: z.string().optional().nullable(),
+      })
+    )
+    .min(1, { message: 'Ajoutez au moins un article avant d’encaisser.' }),
+  paymentMethod: z
+    .enum(['cash', 'card', 'mobile_money', 'wave', 'orange_money', 'transfer', 'check', 'other'])
+    .optional(),
+  amount: z.number().positive().optional(),
+  tenderedAmount: z.number().positive().optional(),
+  reference: z.string().max(120).optional().nullable(),
+  payments: z.array(expressPaymentLineSchema).optional(),
+});
+
+async function applyMultiOrSinglePaymentsAndComplete(
+  client: any,
+  params: {
+    companyId: string;
+    saleId: string;
+    preferredCashSessionId?: string | null;
+    paymentLines: Array<{
+      paymentMethod: string;
+      amount?: number;
+      tenderedAmount?: number;
+      reference?: string | null;
+    }>;
+  }
+) {
+  const locked = await fetchSaleStateWithLock(client, params.saleId);
+  if (!locked) {
+    throw createHttpError(404, 'Vente introuvable', 'SALE_NOT_FOUND');
+  }
+  if (locked.sale.status !== 'pending') {
+    throw createHttpError(
+      409,
+      `Impossible d'encaisser cette vente (statut actuel : ${locked.sale.status}).`,
+      'SALE_NOT_PENDING'
+    );
+  }
+  if (locked.totals.subtotal <= 0) {
+    throw createHttpError(400, 'Impossible de valider une vente sans articles.', 'EMPTY_SALE');
+  }
+  if (locked.totals.discountAmount > locked.totals.subtotal) {
+    throw createHttpError(
+      400,
+      'La remise ne peut pas dépasser le sous-total des articles.',
+      'DISCOUNT_EXCEEDS_SUBTOTAL'
+    );
+  }
+
+  let cashSessionId = await resolveOpenCashSessionId(
+    client,
+    params.preferredCashSessionId || locked.sale.cash_session_id || null
+  );
+  if (cashSessionId && locked.sale.cash_session_id !== cashSessionId) {
+    await client.query(
+      `UPDATE public.sales SET cash_session_id = COALESCE(cash_session_id, $1) WHERE id = $2`,
+      [cashSessionId, params.saleId]
+    );
+  }
+
+  let remaining = locked.totals.remainingDue;
+  const insertedPayments: any[] = [];
+
+  if (remaining > 0) {
+    if (!params.paymentLines || params.paymentLines.length === 0) {
+      throw createHttpError(400, 'Veuillez indiquer le mode et le montant du règlement.', 'PAYMENT_REQUIRED');
+    }
+
+    // Traiter les modes non-espèces en premier pour calculer exactement le reste espèces + rendu monnaie
+    const normalizedLines = params.paymentLines.map((line) => {
+      const norm = normalizeDbPaymentMethod(line.paymentMethod);
+      const raw = roundMoney(line.tenderedAmount ?? line.amount ?? 0);
+      return {
+        ...norm,
+        rawAmount: raw,
+        reference: line.reference?.trim() || norm.inferredReference || null,
+      };
+    });
+    const orderedLines = [
+      ...normalizedLines.filter((l) => l.paymentMethod !== 'cash'),
+      ...normalizedLines.filter((l) => l.paymentMethod === 'cash'),
+    ];
+
+    for (const line of orderedLines) {
+      const split = computeTenderedAndChange({
+        paymentMethod: line.paymentMethod,
+        rawAmount: line.rawAmount,
+        remainingDue: remaining,
+      });
+      const payRow = await insertSalePaymentRecord(client, {
+        companyId: params.companyId,
+        saleId: params.saleId,
+        cashSessionId,
+        paymentMethod: line.paymentMethod,
+        appliedAmount: split.appliedAmount,
+        tenderedAmount: split.tenderedAmount,
+        changeAmount: split.changeAmount,
+        reference: line.reference,
+      });
+      insertedPayments.push(payRow);
+      remaining = Math.max(0, roundMoney(remaining - split.appliedAmount));
+    }
+  }
+
+  if (remaining > 0.01) {
+    throw createHttpError(
+      400,
+      `Montant encaissé insuffisant : il manque ${remaining.toFixed(0)} pour finaliser le ticket.`,
+      'INSUFFICIENT_PAYMENT'
+    );
+  }
+
+  await client.query(`SELECT public.complete_sale($1::UUID)`, [params.saleId]);
+  const receipt = await buildSaleReceiptPayload(client, params.companyId, params.saleId);
+  return { receipt, insertedPayments };
+}
+
+salesRouter.post('/express', async (req, res, next) => {
+  try {
+    const data = expressCheckoutBodySchema.parse(req.body);
+    const paymentLines =
+      data.payments && data.payments.length > 0
+        ? data.payments
+        : data.paymentMethod && (data.tenderedAmount !== undefined || data.amount !== undefined)
+          ? [
+            {
+              paymentMethod: data.paymentMethod,
+              amount: data.amount,
+              tenderedAmount: data.tenderedAmount,
+              reference: data.reference ?? null,
+            },
+          ]
+          : [];
+
+    if (paymentLines.length === 0) {
+      res.status(400).json({
+        success: false,
+        error: {
+          code: 'PAYMENT_REQUIRED',
+          message: 'Veuillez sélectionner un mode de paiement et saisir le montant encaissé.',
+        },
+      });
+      return;
+    }
+
+    const result = await withTenantContext(req.auth!, async (client) => {
+      const sessionId = await resolveOpenCashSessionId(client, data.cashSessionId || null);
+      const invoiceNumber = generateUniqueInvoiceNumber('FAC');
+
+      const saleRes = await client.query(
+        `INSERT INTO public.sales (
+           company_id, user_id, customer_id, cash_session_id,
+           invoice_number, notes, discount_amount, delivery_fee, status
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending')
+         RETURNING *`,
+        [
+          req.auth!.companyId,
+          req.auth!.userId,
+          data.customerId || null,
+          sessionId,
+          invoiceNumber,
+          data.notes || null,
+          roundMoney(data.discountAmount ?? 0),
+          roundMoney(data.deliveryFee ?? 0),
+        ]
+      );
+      const sale = saleRes.rows[0];
+
+      // Validation et insertion ordonnée de chaque article vendable
+      for (const item of data.items) {
+        const prodRes = await client.query(
+          `SELECT id, name, selling_price, is_active, product_type
+           FROM public.products WHERE id = $1`,
+          [item.productId]
+        );
+        if (prodRes.rows.length === 0) {
+          throw createHttpError(404, 'Produit introuvable', 'PRODUCT_NOT_FOUND');
+        }
+        const prod = prodRes.rows[0];
+        if (prod.is_active === false) {
+          throw createHttpError(
+            409,
+            `Le produit « ${prod.name} » est archivé et ne peut plus être vendu.`,
+            'PRODUCT_ARCHIVED'
+          );
+        }
+        if (!['finished_good', 'service'].includes(prod.product_type)) {
+          throw createHttpError(
+            400,
+            `« ${prod.name} » est une matière première / semi-fini et ne peut pas être encaissé au comptoir.`,
+            'INVALID_POS_PRODUCT_TYPE'
+          );
+        }
+        const unitPrice =
+          item.unitPrice !== undefined ? roundMoney(item.unitPrice) : roundMoney(prod.selling_price);
+        const subtotal = roundMoney(item.quantity * unitPrice);
+        await client.query(
+          `INSERT INTO public.sale_items (company_id, sale_id, product_id, quantity, unit_price, subtotal, notes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [req.auth!.companyId, sale.id, item.productId, item.quantity, unitPrice, subtotal, item.notes || null]
+        );
+      }
+
+      return applyMultiOrSinglePaymentsAndComplete(client, {
+        companyId: req.auth!.companyId,
+        saleId: sale.id,
+        preferredCashSessionId: sessionId,
+        paymentLines,
+      });
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Vente encaissée et finalisée avec succès.',
+      data: result.receipt,
+    });
+  } catch (error) {
+    next(await enrichInsufficientStockError(req.auth, error));
+  }
+});
+
+// -------------------------------------------------------------
 // 4. MISE À JOUR D'UNE VENTE EN COURS
 // -------------------------------------------------------------
 salesRouter.put('/:id', async (req, res, next) => {
   try {
     const saleId = req.params.id;
     const schema = z.object({
-      customerId: z.string().uuid().optional(),
-      notes: z.string().optional(),
+      customerId: z.string().uuid().optional().nullable(),
+      cashSessionId: z.string().uuid().optional(),
+      notes: z.string().optional().nullable(),
       discountAmount: z.number().min(0).optional(),
+      deliveryFee: z.number().min(0).optional(),
     });
     const data = schema.parse(req.body);
 
     const updated = await withTenantContext(req.auth!, async (client) => {
+      const sets: string[] = [];
+      const values: any[] = [];
+      let idx = 1;
+
+      if (data.customerId !== undefined) {
+        sets.push(`customer_id = $${idx++}`);
+        values.push(data.customerId);
+      }
+      if (data.cashSessionId !== undefined) {
+        sets.push(`cash_session_id = $${idx++}`);
+        values.push(data.cashSessionId);
+      }
+      if (data.notes !== undefined) {
+        sets.push(`notes = $${idx++}`);
+        values.push(data.notes);
+      }
+      if (data.discountAmount !== undefined) {
+        sets.push(`discount_amount = $${idx++}`);
+        values.push(roundMoney(data.discountAmount));
+      }
+      if (data.deliveryFee !== undefined) {
+        sets.push(`delivery_fee = $${idx++}`);
+        values.push(roundMoney(data.deliveryFee));
+      }
+
+      if (sets.length === 0) {
+        const cur = await client.query(`SELECT * FROM public.sales WHERE id = $1`, [saleId]);
+        return cur.rows[0] || null;
+      }
+
+      values.push(saleId);
       const result = await client.query(
-        `UPDATE public.sales
-         SET customer_id = COALESCE($1, customer_id),
-             notes = COALESCE($2, notes),
-             discount_amount = COALESCE($3, discount_amount)
-         WHERE id = $4
-         RETURNING *`,
-        [data.customerId, data.notes, data.discountAmount, saleId]
+        `UPDATE public.sales SET ${sets.join(', ')} WHERE id = $${idx} RETURNING *`,
+        values
       );
-      return result.rows[0];
+      return result.rows[0] || null;
     });
 
     if (!updated) {
@@ -267,7 +819,7 @@ salesRouter.post('/:id/items', async (req, res, next) => {
 
     const item = await withTenantContext(req.auth!, async (client) => {
       const prod = await client.query(
-        `SELECT selling_price, is_active FROM public.products WHERE id = $1`,
+        `SELECT name, selling_price, is_active, product_type FROM public.products WHERE id = $1`,
         [data.productId]
       );
       if (prod.rows.length === 0) {
@@ -280,11 +832,18 @@ salesRouter.post('/:id/items', async (req, res, next) => {
           'PRODUCT_ARCHIVED'
         );
       }
+      if (!['finished_good', 'service'].includes(prod.rows[0].product_type)) {
+        throw createHttpError(
+          400,
+          `« ${prod.rows[0].name} » est une matière première / semi-fini et ne peut pas être vendu au comptoir.`,
+          'INVALID_POS_PRODUCT_TYPE'
+        );
+      }
 
       const price =
-        data.unitPrice !== undefined ? data.unitPrice : parseFloat(prod.rows[0].selling_price);
+        data.unitPrice !== undefined ? roundMoney(data.unitPrice) : roundMoney(prod.rows[0].selling_price);
 
-      const subtotal = Math.round(data.quantity * price * 100) / 100;
+      const subtotal = roundMoney(data.quantity * price);
 
       const result = await client.query(
         `INSERT INTO public.sale_items (company_id, sale_id, product_id, quantity, unit_price, subtotal, notes)
@@ -336,45 +895,186 @@ salesRouter.delete('/:id/items/:itemId', async (req, res, next) => {
 });
 
 // -------------------------------------------------------------
-// 7. ENREGISTREMENT D'UN PAIEMENT
+// 7. ENREGISTREMENT D'UN PAIEMENT (Avec calcul automatique du rendu monnaie espèces)
 // -------------------------------------------------------------
 salesRouter.post('/:id/payments', async (req, res, next) => {
   try {
     const saleId = req.params.id;
     const schema = z.object({
       amount: z.number().positive({ message: 'Le montant du paiement doit être supérieur à 0' }),
-      paymentMethod: z.enum(['cash', 'card', 'mobile_money', 'transfer', 'check', 'other']),
-      reference: z.string().optional(),
+      tenderedAmount: z.number().positive().optional(),
+      paymentMethod: z.enum(['cash', 'card', 'mobile_money', 'wave', 'orange_money', 'transfer', 'check', 'other']),
+      reference: z.string().max(120).optional().nullable(),
+      cashSessionId: z.string().uuid().optional().nullable(),
     });
     const data = schema.parse(req.body);
 
     const payment = await withTenantContext(req.auth!, async (client) => {
-      // Récupérer la session de caisse rattachée à la vente
-      const sale = await client.query(
-        `SELECT cash_session_id FROM public.sales WHERE id = $1`,
-        [saleId]
-      );
-      const cashSessionId = sale.rows[0]?.cash_session_id || null;
+      const locked = await fetchSaleStateWithLock(client, saleId);
+      if (!locked) {
+        throw createHttpError(404, 'Vente introuvable', 'SALE_NOT_FOUND');
+      }
+      if (locked.sale.status !== 'pending') {
+        throw createHttpError(
+          409,
+          `Impossible d'encaisser un paiement sur une vente au statut « ${locked.sale.status} ».`,
+          'SALE_NOT_PENDING'
+        );
+      }
 
-      const result = await client.query(
-        `INSERT INTO public.payments (company_id, sale_id, cash_session_id, amount, payment_method, reference)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING *`,
-        [
-          req.auth!.companyId,
-          saleId,
-          cashSessionId,
-          data.amount,
-          data.paymentMethod,
-          data.reference || null,
-        ]
+      const norm = normalizeDbPaymentMethod(data.paymentMethod);
+      const split = computeTenderedAndChange({
+        paymentMethod: norm.paymentMethod,
+        rawAmount: data.tenderedAmount ?? data.amount,
+        remainingDue: locked.totals.remainingDue,
+      });
+
+      const cashSessionId = await resolveOpenCashSessionId(
+        client,
+        data.cashSessionId || locked.sale.cash_session_id || null
       );
-      return result.rows[0];
+      if (cashSessionId && locked.sale.cash_session_id !== cashSessionId) {
+        await client.query(
+          `UPDATE public.sales SET cash_session_id = COALESCE(cash_session_id, $1) WHERE id = $2`,
+          [cashSessionId, saleId]
+        );
+      }
+
+      const inserted = await insertSalePaymentRecord(client, {
+        companyId: req.auth!.companyId,
+        saleId,
+        cashSessionId,
+        paymentMethod: norm.paymentMethod,
+        appliedAmount: split.appliedAmount,
+        tenderedAmount: split.tenderedAmount,
+        changeAmount: split.changeAmount,
+        reference: data.reference?.trim() || norm.inferredReference || null,
+      });
+
+      return {
+        ...inserted,
+        appliedAmount: split.appliedAmount,
+        tenderedAmount: split.tenderedAmount,
+        changeAmount: split.changeAmount,
+        totalDue: locked.totals.totalDue,
+        remainingDue: Math.max(0, roundMoney(locked.totals.remainingDue - split.appliedAmount)),
+      };
     });
 
     res.status(201).json({ success: true, data: payment });
   } catch (error) {
     next(error);
+  }
+});
+
+// -------------------------------------------------------------
+// 7B. RETRAIT D'UN PAIEMENT SUR UNE VENTE EN ATTENTE (Audité)
+// -------------------------------------------------------------
+salesRouter.delete('/:id/payments/:paymentId', async (req, res, next) => {
+  try {
+    const { id: saleId, paymentId } = req.params;
+
+    const result = await withTenantContext(req.auth!, async (client) => {
+      await client.query(
+        `SELECT public.delete_pending_sale_payment($1::UUID, $2::UUID)`,
+        [saleId, paymentId]
+      );
+      const locked = await fetchSaleStateWithLock(client, saleId);
+      return {
+        deletedPaymentId: paymentId,
+        paidAmount: locked?.totals.paidAmount ?? 0,
+        remainingDue: locked?.totals.remainingDue ?? 0,
+        totalDue: locked?.totals.totalDue ?? 0,
+      };
+    });
+
+    res.json({
+      success: true,
+      message: 'Paiement retiré de la vente en attente et journalisé.',
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// -------------------------------------------------------------
+// 7C. ENCAISSEMENT & FINALISATION EXPRESS D'UN TICKET EXISTANT
+// -------------------------------------------------------------
+salesRouter.post('/:id/checkout-express', async (req, res, next) => {
+  try {
+    const saleId = req.params.id;
+    const schema = z.object({
+      customerId: z.string().uuid().optional().nullable(),
+      cashSessionId: z.string().uuid().optional().nullable(),
+      notes: z.string().optional().nullable(),
+      discountAmount: z.number().min(0).optional(),
+      deliveryFee: z.number().min(0).optional(),
+      paymentMethod: z
+        .enum(['cash', 'card', 'mobile_money', 'wave', 'orange_money', 'transfer', 'check', 'other'])
+        .optional(),
+      amount: z.number().positive().optional(),
+      tenderedAmount: z.number().positive().optional(),
+      reference: z.string().max(120).optional().nullable(),
+      payments: z.array(expressPaymentLineSchema).optional(),
+    });
+    const data = schema.parse(req.body);
+
+    const paymentLines =
+      data.payments && data.payments.length > 0
+        ? data.payments
+        : data.paymentMethod && (data.tenderedAmount !== undefined || data.amount !== undefined)
+          ? [
+            {
+              paymentMethod: data.paymentMethod,
+              amount: data.amount,
+              tenderedAmount: data.tenderedAmount,
+              reference: data.reference ?? null,
+            },
+          ]
+          : [];
+
+    const result = await withTenantContext(req.auth!, async (client) => {
+      // Mettre à jour les éventuelles métadonnées avant l'encaissement atomique
+      const sets: string[] = [];
+      const values: any[] = [];
+      let idx = 1;
+      if (data.customerId !== undefined) {
+        sets.push(`customer_id = $${idx++}`);
+        values.push(data.customerId);
+      }
+      if (data.notes !== undefined) {
+        sets.push(`notes = $${idx++}`);
+        values.push(data.notes);
+      }
+      if (data.discountAmount !== undefined) {
+        sets.push(`discount_amount = $${idx++}`);
+        values.push(roundMoney(data.discountAmount));
+      }
+      if (data.deliveryFee !== undefined) {
+        sets.push(`delivery_fee = $${idx++}`);
+        values.push(roundMoney(data.deliveryFee));
+      }
+      if (sets.length > 0) {
+        values.push(saleId);
+        await client.query(`UPDATE public.sales SET ${sets.join(', ')} WHERE id = $${idx} AND status = 'pending'`, values);
+      }
+
+      return applyMultiOrSinglePaymentsAndComplete(client, {
+        companyId: req.auth!.companyId,
+        saleId,
+        preferredCashSessionId: data.cashSessionId ?? null,
+        paymentLines,
+      });
+    });
+
+    res.json({
+      success: true,
+      message: 'Ticket encaissé et finalisé avec succès.',
+      data: result.receipt,
+    });
+  } catch (error) {
+    next(await enrichInsufficientStockError(req.auth, error));
   }
 });
 
@@ -404,7 +1104,7 @@ salesRouter.post('/:id/complete', async (req, res, next) => {
       data: completed,
     });
   } catch (error) {
-    next(error);
+    next(await enrichInsufficientStockError(req.auth, error));
   }
 });
 
@@ -450,71 +1150,7 @@ salesRouter.get('/:id/receipt', async (req, res, next) => {
     const saleId = req.params.id;
 
     const receipt = await withTenantContext(req.auth!, async (client) => {
-      const compRes = await client.query(
-        `SELECT name, currency, default_tax_rate FROM public.companies WHERE id = $1`,
-        [req.auth!.companyId]
-      );
-      const company = compRes.rows[0];
-
-      const saleRes = await client.query(
-        `SELECT s.*, u.full_name as server_name, c.full_name as customer_name, c.phone as customer_phone
-         FROM public.sales s
-         LEFT JOIN public.users u ON u.id = s.user_id
-         LEFT JOIN public.customers c ON c.id = s.customer_id
-         WHERE s.id = $1`,
-        [saleId]
-      );
-
-      if (saleRes.rows.length === 0) return null;
-      const sale = saleRes.rows[0];
-
-      const itemsRes = await client.query(
-        `SELECT si.*, p.name as product_name
-         FROM public.sale_items si
-         JOIN public.products p ON p.id = si.product_id
-         WHERE si.sale_id = $1`,
-        [saleId]
-      );
-
-      const paymentsRes = await client.query(
-        `SELECT * FROM public.payments WHERE sale_id = $1 ORDER BY paid_at ASC`,
-        [saleId]
-      );
-
-      return {
-        company: {
-          name: company.name,
-          currency: company.currency,
-          taxRate: company.default_tax_rate,
-        },
-        receiptHeader: {
-          invoiceNumber: sale.invoice_number,
-          date: sale.completed_at || sale.created_at,
-          serverName: sale.server_name,
-          customerName: sale.customer_name || 'Client Comptoir',
-          customerPhone: sale.customer_phone || null,
-          notes: sale.notes || null,
-          status: sale.status,
-        },
-        items: itemsRes.rows.map((it) => ({
-          productName: it.product_name,
-          quantity: parseFloat(it.quantity),
-          unitPrice: parseFloat(it.unit_price),
-          subtotal: parseFloat(it.subtotal),
-        })),
-        totals: {
-          subtotal: parseFloat(sale.subtotal),
-          discountAmount: parseFloat(sale.discount_amount),
-          taxAmount: parseFloat(sale.tax_amount),
-          totalAmount: parseFloat(sale.total_amount),
-        },
-        payments: paymentsRes.rows.map((p) => ({
-          method: p.payment_method,
-          amount: parseFloat(p.amount),
-          reference: p.reference,
-          date: p.paid_at,
-        })),
-      };
+      return buildSaleReceiptPayload(client, req.auth!.companyId, saleId);
     });
 
     if (!receipt) {

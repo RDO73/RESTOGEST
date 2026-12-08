@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { adminPool, appPool, ensureDatabaseReady } from '../../db/pool.js';
@@ -10,8 +11,14 @@ import {
   DEMO_USER_ID,
   ensureDemoEnvironment,
   evictHydratedSession,
+  resetDemoEnvironment,
 } from '../../db/demo-seed.js';
 import { hashPassword, verifyPassword } from '../../auth/password.js';
+import {
+  normalizeStaffPin,
+  normalizeWhatsappPhone,
+  verifyStaffPin,
+} from './pin-and-phone.js';
 import {
   getDefaultRouteForRole,
   inferRoleCode,
@@ -46,6 +53,7 @@ const RegisterSchema = z.object({
   businessType: z.enum(['restaurant', 'pastry_shop', 'both']),
   countryCode: z.string().min(2).max(10).default('SN'),
   currency: z.string().min(2).max(10).optional(),
+  whatsappPhone: z.string().max(40).optional().nullable(),
   email: z.string().email(),
   password: z.string().min(8),
   fullName: z.string().min(2),
@@ -104,6 +112,40 @@ authRouter.post('/demo', async (_req, res, next) => {
   }
 });
 
+// Réinitialisation manuelle de l'environnement de démonstration uniquement (DEMO_TENANT_ID strict + anti-rafale multi-visiteurs)
+let lastDemoResetEpochMs = 0;
+authRouter.post('/demo/reset', requireAuth, async (req, res, next) => {
+  try {
+    await ensureDatabaseReady();
+    if (req.auth!.companyId !== DEMO_TENANT_ID) {
+      res.status(403).json({
+        success: false,
+        error: {
+          code: 'DEMO_ONLY_OPERATION',
+          message: 'Cette réinitialisation est réservée exclusivement à l’espace de démonstration.',
+        },
+      });
+      return;
+    }
+    const nowMs = Date.now();
+    if (nowMs - lastDemoResetEpochMs < 4000) {
+      res.json({
+        success: true,
+        message: 'La démonstration vient tout juste d’être réinitialisée.',
+      });
+      return;
+    }
+    lastDemoResetEpochMs = nowMs;
+    await resetDemoEnvironment(req.auth!.tokenHash);
+    res.json({
+      success: true,
+      message: 'Environnement de démonstration réinitialisé avec des données propres.',
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // Inscription Entreprise + Propriétaire
 authRouter.post('/register', async (req, res, next) => {
   try {
@@ -144,6 +186,19 @@ authRouter.post('/register', async (req, res, next) => {
       return;
     }
 
+    const waCheck = normalizeWhatsappPhone(data.whatsappPhone);
+    if (!waCheck.valid) {
+      res.status(400).json({
+        success: false,
+        error: {
+          code: 'INVALID_WHATSAPP_PHONE',
+          message: waCheck.errorMessage,
+        },
+      });
+      return;
+    }
+    const normalizedWhatsapp = waCheck.value;
+
     const passwordHash = await hashPassword(data.password);
     const normalizedEmail = data.email.toLowerCase();
     const countryCode = data.countryCode.trim().toUpperCase();
@@ -174,15 +229,20 @@ authRouter.post('/register', async (req, res, next) => {
     const { company_id, user_id } = result.rows[0];
 
     await adminPool.query(
-      `UPDATE public.companies SET country_code = $2, currency = $3 WHERE id = $1`,
-      [company_id, resolvedCountryCode, resolvedCurrency]
+      `UPDATE public.companies
+       SET country_code = $2, currency = $3, whatsapp_phone = COALESCE($4, whatsapp_phone)
+       WHERE id = $1`,
+      [company_id, resolvedCountryCode, resolvedCurrency, normalizedWhatsapp]
     );
     await adminPool.query(
-      `INSERT INTO public.company_settings (company_id, currency, country, updated_at)
-       VALUES ($1, $2, $3, NOW())
+      `INSERT INTO public.company_settings (company_id, currency, country, whatsapp_phone, updated_at)
+       VALUES ($1, $2, $3, $4, NOW())
        ON CONFLICT (company_id) DO UPDATE
-       SET currency = EXCLUDED.currency, country = EXCLUDED.country, updated_at = NOW()`,
-      [company_id, resolvedCurrency, resolvedCountryCode]
+       SET currency = EXCLUDED.currency,
+           country = EXCLUDED.country,
+           whatsapp_phone = COALESCE(EXCLUDED.whatsapp_phone, public.company_settings.whatsapp_phone),
+           updated_at = NOW()`,
+      [company_id, resolvedCurrency, resolvedCountryCode, normalizedWhatsapp]
     );
 
     // Enregistrement immuable de la preuve d'acceptation des CGU & CGV (horodatage serveur NOW())
@@ -399,7 +459,7 @@ authRouter.get('/me', requireAuth, async (req, res, next) => {
         [auth.userId]
       );
       const companyRes = await client.query(
-        `SELECT id, name, business_type, country_code, currency, default_tax_rate, allow_negative_stock FROM public.companies WHERE id = $1`,
+        `SELECT id, name, business_type, country_code, currency, default_tax_rate, allow_negative_stock, whatsapp_phone FROM public.companies WHERE id = $1`,
         [auth.companyId]
       );
       const roleRes = await client.query(
@@ -728,19 +788,345 @@ authRouter.post('/logout', requireAuth, async (req, res, next) => {
   }
 });
 
-// Demande de réinitialisation de mot de passe (sans fuite d'existence de compte)
+// Liste des employés actifs avec PIN activé sur le terminal de l'établissement authentifié
+authRouter.get('/terminal-staff', requireAuth, async (req, res, next) => {
+  try {
+    await ensureDatabaseReady();
+    const companyId = req.auth!.companyId;
+    const rowsRes = await adminPool.query(
+      `SELECT u.id, u.full_name, cu.pin_locked_until,
+              r.name AS role_name, r.permissions AS role_permissions
+       FROM public.company_users cu
+       JOIN public.users u ON u.id = cu.user_id
+       LEFT JOIN public.roles r ON r.company_id = cu.company_id AND r.id = cu.role_id
+       WHERE cu.company_id = $1
+         AND cu.is_active = TRUE
+         AND u.is_active = TRUE
+         AND cu.pin_hash IS NOT NULL
+       ORDER BY u.full_name ASC`,
+      [companyId]
+    );
+    const list = rowsRes.rows.map((row) => {
+      const perms = sanitizePermissions(row.role_permissions);
+      const roleName = row.role_name || (perms.all ? 'Propriétaire' : 'Employé');
+      const roleCode = inferRoleCode(roleName, perms);
+      const isLocked = Boolean(row.pin_locked_until && new Date(row.pin_locked_until).getTime() > Date.now());
+      return {
+        id: row.id,
+        fullName: row.full_name,
+        roleName,
+        roleCode,
+        isLocked,
+      };
+    });
+    res.json({ success: true, data: list });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Basculement rapide serveur / caissier sur terminal partagé via PIN 4 chiffres sécurisé
+authRouter.post('/pin-switch', requireAuth, async (req, res, next) => {
+  try {
+    await ensureDatabaseReady();
+    const companyId = req.auth!.companyId;
+    const parsed = z.object({
+      targetUserId: z.string().uuid(),
+      pin: z.string().trim(),
+    }).parse(req.body);
+
+    const pin = normalizeStaffPin(parsed.pin);
+    if (!pin) {
+      res.status(400).json({
+        success: false,
+        error: {
+          code: 'INVALID_PIN_FORMAT',
+          message: 'Saisissez un code PIN valide à 4 chiffres.',
+        },
+      });
+      return;
+    }
+
+    const memberRes = await adminPool.query(
+      `SELECT u.id, u.email, u.full_name, u.is_active AS user_active,
+              cu.is_active AS membership_active, cu.pin_hash, cu.pin_failed_attempts, cu.pin_locked_until,
+              c.name AS company_name, c.business_type, c.currency, c.is_active AS company_active,
+              r.name AS role_name, r.permissions AS role_permissions
+       FROM public.company_users cu
+       JOIN public.users u ON u.id = cu.user_id
+       JOIN public.companies c ON c.id = cu.company_id
+       LEFT JOIN public.roles r ON r.company_id = cu.company_id AND r.id = cu.role_id
+       WHERE cu.company_id = $1 AND cu.user_id = $2
+       LIMIT 1`,
+      [companyId, parsed.targetUserId]
+    );
+
+    if (memberRes.rows.length === 0) {
+      res.status(404).json({
+        success: false,
+        error: { code: 'STAFF_NOT_FOUND', message: 'Employé introuvable sur cet établissement.' },
+      });
+      return;
+    }
+
+    const m = memberRes.rows[0];
+    if (!m.user_active || !m.membership_active || !m.company_active) {
+      res.status(403).json({
+        success: false,
+        error: { code: 'STAFF_INACTIVE', message: 'Ce compte employé est actuellement suspendu.' },
+      });
+      return;
+    }
+
+    if (!m.pin_hash) {
+      res.status(400).json({
+        success: false,
+        error: { code: 'PIN_NOT_CONFIGURED', message: 'Aucun code PIN n’est défini pour ce membre.' },
+      });
+      return;
+    }
+
+    if (m.pin_locked_until && new Date(m.pin_locked_until).getTime() > Date.now()) {
+      res.status(429).json({
+        success: false,
+        error: {
+          code: 'PIN_LOCKED',
+          message: 'Trop de tentatives erronées. L’accès par PIN est temporairement bloqué pendant 5 minutes.',
+        },
+      });
+      return;
+    }
+
+    const ok = verifyStaffPin(pin, m.pin_hash);
+    if (!ok) {
+      const nextFails = Number(m.pin_failed_attempts || 0) + 1;
+      const shouldLock = nextFails >= 5;
+      await adminPool.query(
+        `UPDATE public.company_users
+         SET pin_failed_attempts = $3,
+             pin_locked_until = CASE WHEN $4::BOOLEAN THEN NOW() + INTERVAL '5 minutes' ELSE NULL END
+         WHERE company_id = $1 AND user_id = $2`,
+        [companyId, m.id, nextFails, shouldLock]
+      );
+      await adminPool.query(
+        `INSERT INTO public.audit_logs (company_id, user_id, action, table_name, record_id, new_values)
+         VALUES ($1, $2, 'AUTH_PIN_SWITCH_FAILED', 'company_users', $3, $4::jsonb)`,
+        [companyId, m.id, m.id, JSON.stringify({ failedAttempts: nextFails, locked: shouldLock })]
+      );
+      res.status(shouldLock ? 429 : 401).json({
+        success: false,
+        error: {
+          code: shouldLock ? 'PIN_LOCKED' : 'INVALID_PIN',
+          message: shouldLock
+            ? 'Code PIN bloqué pendant 5 minutes après 5 tentatives erronées.'
+            : `Code PIN incorrect (${5 - nextFails} tentative(s) restante(s)).`,
+        },
+      });
+      return;
+    }
+
+    await adminPool.query(
+      `UPDATE public.company_users
+       SET pin_failed_attempts = 0, pin_locked_until = NULL
+       WHERE company_id = $1 AND user_id = $2`,
+      [companyId, m.id]
+    );
+
+    const isDemo = companyId === DEMO_TENANT_ID;
+    const livePermissions = sanitizePermissions(m.role_permissions);
+    const resolvedRoleName = m.role_name || (livePermissions.all ? 'Propriétaire' : 'Employé');
+    const resolvedRoleCode = inferRoleCode(resolvedRoleName, livePermissions);
+    const defaultRoute = getDefaultRouteForRole(resolvedRoleCode, livePermissions);
+
+    const session = generateSessionToken(m.id, companyId, {
+      tenantId: companyId,
+      role: resolvedRoleCode,
+      roleName: resolvedRoleName,
+      permissions: livePermissions,
+      email: m.email,
+      fullName: m.full_name,
+      companyName: m.company_name,
+      businessType: m.business_type,
+      currency: m.currency,
+      isDemo,
+    });
+
+    await adminPool.query(
+      `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at)
+       VALUES ($1, $2, $3, NOW() + INTERVAL '12 hours')`,
+      [m.id, companyId, session.tokenHash]
+    );
+
+    await adminPool.query(
+      `INSERT INTO public.audit_logs (company_id, user_id, action, table_name, record_id, new_values)
+       VALUES ($1, $2, 'AUTH_PIN_SWITCH_SUCCESS', 'user_sessions', $3, $4::jsonb)`,
+      [companyId, m.id, m.id, JSON.stringify({ switchedFromUserId: req.auth!.userId, role: resolvedRoleCode })]
+    );
+
+    setSessionCookie(res, session.token);
+
+    res.json({
+      success: true,
+      data: {
+        token: session.token,
+        isDemo,
+        user: {
+          id: m.id,
+          email: m.email,
+          fullName: m.full_name,
+        },
+        company: {
+          id: companyId,
+          name: m.company_name,
+        },
+        role: {
+          code: resolvedRoleCode,
+          name: resolvedRoleName,
+          isOwner: livePermissions.all === true,
+          defaultRoute,
+          permissions: livePermissions,
+        },
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Demande de réinitialisation de mot de passe (jeton SHA-256 à usage unique 30 min, sans fuite d'existence de compte)
 authRouter.post('/forgot-password', async (req, res, next) => {
   try {
+    await ensureDatabaseReady();
     const schema = z.object({
       email: z.string().email(),
     });
-    schema.parse(req.body);
+    const { email } = schema.parse(req.body);
+    const normalizedEmail = email.trim().toLowerCase();
+
+    const userRes = await adminPool.query(
+      `SELECT id, full_name, email FROM public.users WHERE LOWER(email) = $1 AND is_active = TRUE LIMIT 1`,
+      [normalizedEmail]
+    );
+
+    if (userRes.rows.length > 0) {
+      const user = userRes.rows[0];
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+
+      await adminPool.query(
+        `UPDATE public.password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL`,
+        [user.id]
+      );
+      await adminPool.query(
+        `INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at)
+         VALUES ($1, $2, NOW() + INTERVAL '30 minutes')`,
+        [user.id, tokenHash]
+      );
+
+      const appBaseUrl = (process.env.PUBLIC_APP_URL || 'https://myrestogest.com').replace(/\/$/, '');
+      const resetLink = `${appBaseUrl}/?resetToken=${rawToken}`;
+      const resendKey = process.env.RESEND_API_KEY?.trim();
+      const mailFrom = process.env.MAIL_FROM?.trim() || 'MyRestoGest <no-reply@myrestogest.com>';
+
+      if (resendKey) {
+        try {
+          await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${resendKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              from: mailFrom,
+              to: [user.email],
+              subject: 'Réinitialisation de votre mot de passe MyRestoGest',
+              text: `Bonjour ${user.full_name || ''},\n\nUtilisez ce lien sécurisé (valable 30 minutes) pour définir un nouveau mot de passe :\n${resetLink}\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.`,
+            }),
+          });
+        } catch (mailErr) {
+          console.error('[AUTH] Échec envoi e-mail de réinitialisation :', mailErr);
+        }
+      } else {
+        console.warn(
+          '[AUTH] RESEND_API_KEY non configurée : jeton de réinitialisation généré en base mais aucun e-mail sortant envoyé.'
+        );
+      }
+    }
 
     res.json({
       success: true,
       message:
         'Si un compte est associé à cette adresse e-mail, les instructions de réinitialisation ont été envoyées.',
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Réinitialisation effective du mot de passe à partir d'un jeton valide (usage unique)
+authRouter.post('/reset-password', async (req, res, next) => {
+  try {
+    await ensureDatabaseReady();
+    const schema = z.object({
+      token: z.string().trim().min(32).max(128),
+      newPassword: z.string().min(8, 'Le nouveau mot de passe doit contenir au moins 8 caractères').max(128),
+    });
+    const { token, newPassword } = schema.parse(req.body);
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
+    const client = await adminPool.connect();
+    try {
+      await client.query('BEGIN');
+      const tokRes = await client.query(
+        `SELECT id, user_id, expires_at, used_at
+         FROM public.password_reset_tokens
+         WHERE token_hash = $1
+         FOR UPDATE`,
+        [tokenHash]
+      );
+      if (tokRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_RESET_TOKEN', message: 'Lien de réinitialisation invalide ou expiré.' },
+        });
+        return;
+      }
+      const row = tokRes.rows[0];
+      if (row.used_at || new Date(row.expires_at).getTime() <= Date.now()) {
+        await client.query('ROLLBACK');
+        res.status(400).json({
+          success: false,
+          error: { code: 'EXPIRED_RESET_TOKEN', message: 'Ce lien de réinitialisation a expiré ou a déjà été utilisé.' },
+        });
+        return;
+      }
+
+      const newHash = await hashPassword(newPassword);
+      await client.query(
+        `UPDATE public.user_credentials SET password_hash = $2, updated_at = NOW() WHERE user_id = $1`,
+        [row.user_id, newHash]
+      );
+      await client.query(
+        `UPDATE public.password_reset_tokens SET used_at = NOW() WHERE id = $1`,
+        [row.id]
+      );
+      await client.query(
+        `UPDATE public.user_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`,
+        [row.user_id]
+      );
+
+      await client.query('COMMIT');
+      res.json({
+        success: true,
+        message: 'Votre mot de passe a été réinitialisé avec succès. Vous pouvez vous connecter.',
+      });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
   } catch (error) {
     next(error);
   }

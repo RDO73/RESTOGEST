@@ -5,6 +5,7 @@ import {
   fmtMoney,
   fmtQty,
   getToken,
+  probeServerConnection,
   setOnUnauthorized,
   setToken,
   showToast,
@@ -26,6 +27,7 @@ import {
   renderCustomersModule,
   bindCustomersModule,
 } from './staff-ui.js';
+import { renderIllustratedEmptyState } from './illustrations.js';
 
 const FLOOR_TABLES = [
   ...Array.from({ length: 12 }, (_, idx) => ({
@@ -53,8 +55,26 @@ const PAYMENT_CHANNELS = [
   { id: 'transfer', apiMethod: 'transfer', label: 'Virement / Chèque', ref: 'Virement' },
 ];
 
+function createEmptyDraftCart() {
+  return {
+    serviceMode: 'dine_in',
+    tableCode: '',
+    tableName: '',
+    tableState: 'occupied',
+    customerName: '',
+    customerPhone: '',
+    deliveryZone: '',
+    deliveryFee: 0,
+    courierName: '',
+    discountAmount: 0,
+    items: [],
+  };
+}
+
 const state = {
   health: null,
+  connectionState: 'server_ok',
+  isManualRefreshing: false,
   user: null,
   company: null,
   role: { code: 'owner', name: 'Propriétaire', isOwner: true, defaultRoute: 'dashboard', permissions: { all: true } },
@@ -64,6 +84,10 @@ const state = {
   appliedRefreshSeq: 0,
   subscriptionData: null,
   route: 'dashboard',
+  dashboardPeriod: 'all',
+  dashboardStartDate: '',
+  dashboardEndDate: '',
+  dashboardMetrics: null,
   subtabs: {
     catalog: 'products',
     purchases: 'orders',
@@ -76,6 +100,7 @@ const state = {
   checkoutMethod: 'wave',
   categories: [],
   products: [],
+  posProducts: [],
   recipes: [],
   levels: [],
   alerts: [],
@@ -84,8 +109,14 @@ const state = {
   suppliers: [],
   purchases: [],
   activePurchase: null,
+  draftPurchaseRef: `ACH-${Date.now().toString().slice(-5)}`,
   sales: [],
   activeSale: null,
+  draftCart: createEmptyDraftCart(),
+  lastPosReceipt: null,
+  isPosSubmitting: false,
+  posTenderedOverride: null,
+  prodDraftImageUrl: null,
   cashCurrent: null,
   cashSessions: [],
   expenses: [],
@@ -132,10 +163,10 @@ const ROUTE_PERMISSIONS = {
   tables: ['tables:read', 'tables:write'],
   'qr-orders': ['qr_orders:read', 'qr_orders:write'],
   pos: ['pos:read', 'pos:write', 'pos:pay'],
-  catalog: ['catalog:read', 'catalog:write'],
+  catalog: ['catalog:read', 'catalog:write', 'recipes:read', 'recipes:write'],
   inventory: ['inventory:read', 'inventory:write'],
   purchases: ['purchases:read', 'purchases:write'],
-  cash: ['cash:read', 'cash:write', 'reports:read'],
+  cash: ['cash:read', 'cash:write', 'expenses:read', 'expenses:write', 'reports:read'],
   customers: ['customers:read', 'customers:write'],
   staff: ['staff:manage'],
   subscription: ['settings:manage'],
@@ -447,7 +478,8 @@ function renderChrome() {
       licPill.textContent = `Licence : ${sub.plan_name || sub.planName || sub.plan_code}`;
     } else if (sub?.status === 'trial') {
       licPill.className = 'status-pill status-pending hide-xs';
-      licPill.textContent = `Essai 14j • ${sub.plan_name || sub.planName || 'Pro'}`;
+      const daysLeft = sub.daysRemaining ?? 14;
+      licPill.textContent = `Essai ${sub.plan_name || sub.planName || 'Pro'} (${daysLeft}j)`;
     } else if (sub?.status === 'pending_payment') {
       licPill.className = 'status-pill status-pending hide-xs';
       licPill.textContent = 'Paiement en vérification';
@@ -517,11 +549,20 @@ function renderChrome() {
   const dbPill = document.getElementById('sidebar-db-pill');
   const isEphemeral = state.health?.database === 'pglite-ephemeral';
   if (dbPill) {
-    if (isEphemeral) {
+    if (state.connectionState === 'internet_offline') {
+      dbPill.textContent = '⚠️ Internet indisponible';
+      dbPill.classList.add('is-ephemeral');
+    } else if (state.connectionState === 'server_unreachable') {
+      dbPill.textContent = '⚠️ Serveur inaccessible';
+      dbPill.classList.add('is-ephemeral');
+    } else if (state.connectionState === 'service_degraded') {
+      dbPill.textContent = '⚠️ Service dégradé';
+      dbPill.classList.add('is-ephemeral');
+    } else if (isEphemeral) {
       dbPill.textContent = 'Mode bac à sable temporaire';
       dbPill.classList.add('is-ephemeral');
     } else {
-      dbPill.textContent = 'Base PostgreSQL persistante';
+      dbPill.textContent = '● Serveur connecté (PostgreSQL)';
       dbPill.classList.remove('is-ephemeral');
     }
   }
@@ -539,8 +580,27 @@ function renderChrome() {
               : 'Vos opérations de test sont enregistrées dans cet espace de démonstration séparé des vrais établissements.'
           }
         </div>
-        <button id="btn-demo-create-real" type="button" class="btn btn-primary btn-sm">Créer mon vrai établissement</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="btn-demo-reset" type="button" class="btn btn-outline btn-sm">Réinitialiser démo</button>
+          <button id="btn-demo-create-real" type="button" class="btn btn-primary btn-sm">Créer mon vrai établissement</button>
+        </div>
       `;
+      document.getElementById('btn-demo-reset')?.addEventListener('click', () => {
+        confirmActionModal({
+          title: 'Réinitialiser la démonstration ?',
+          message: 'Cette action remet à zéro uniquement les données de test de l’établissement de démonstration (« Le Palais Gourmand (Démo) ») avec la carte complète par défaut.',
+          confirmLabel: 'Réinitialiser la démo',
+          variant: 'danger',
+          onConfirm: async () => {
+            await apiFetch('/api/auth/demo/reset', { method: 'POST' });
+            state.activeSale = null;
+            state.draftCart = createEmptyDraftCart();
+            state.lastPosReceipt = null;
+            showToast('Données de démonstration réinitialisées', 'success');
+            await refreshAllData({ force: true });
+          },
+        });
+      });
       document.getElementById('btn-demo-create-real')?.addEventListener('click', async () => {
         try {
           await apiFetch('/api/auth/logout', { method: 'POST', ignoreUnauthorized: true });
@@ -565,25 +625,35 @@ function renderChrome() {
 // -------------------------------------------------------------
 // CHARGEMENT DES DONNÉES (ANTI-ÉCRASEMENT & SÉQUENCÉ)
 // -------------------------------------------------------------
-async function loadHealth() {
+function applyAuthHealthBadge(diag) {
   const badge = document.getElementById('auth-env-badge');
-  try {
-    const h = await apiFetch('/health', { skipAuth: true, ignoreUnauthorized: true });
-    state.health = h;
-    if (badge) {
-      badge.innerHTML =
-        h?.database === 'pglite-ephemeral'
-          ? '<span>Mode Aperçu Local</span>'
-          : '<span class="status-dot-ok"></span><span>Système Cloud Opérationnel</span>';
-    }
-  } catch {
-    if (badge) {
-      badge.innerHTML = '<span>Connexion Cloud en veille</span>';
-    }
+  if (!badge) return;
+  if (diag.state === 'server_ok') {
+    const h = diag.health;
+    badge.innerHTML =
+      h?.database === 'pglite-ephemeral'
+        ? '<span>Mode Aperçu Local</span>'
+        : '<span class="status-dot-ok"></span><span>Serveur Cloud Opérationnel</span>';
+  } else if (diag.state === 'internet_offline') {
+    badge.innerHTML = '<span style="color:#fca5a5;">● Internet indisponible</span>';
+  } else if (diag.state === 'service_degraded') {
+    badge.innerHTML = '<span style="color:#fde68a;">● Service dégradé</span>';
+  } else {
+    badge.innerHTML = '<span style="color:#fca5a5;">● Serveur inaccessible</span>';
   }
 }
 
-function showNetworkRetryBanner(message) {
+async function loadHealth() {
+  const diag = await probeServerConnection({ timeoutMs: 6500 });
+  state.connectionState = diag.state;
+  if (diag.health) {
+    state.health = diag.health;
+  }
+  applyAuthHealthBadge(diag);
+  return diag;
+}
+
+function showNetworkRetryBanner(message, connState = 'server_unreachable') {
   const main = document.getElementById('main-content');
   if (!main) return;
   let banner = document.getElementById('app-network-banner');
@@ -591,54 +661,117 @@ function showNetworkRetryBanner(message) {
     banner = document.createElement('div');
     banner.id = 'app-network-banner';
     banner.className = 'card';
-    banner.style.cssText =
-      'background:#fef2f2;border:1px solid #fecaca;color:#991b1b;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;';
     main.prepend(banner);
   }
+  const isDegraded = connState === 'service_degraded';
+  const stateTitle =
+    connState === 'internet_offline'
+      ? 'État 1 — Connexion Internet indisponible'
+      : isDegraded
+        ? 'État 4 — Service temporairement dégradé'
+        : 'État 2 — Serveur MyRestoGest inaccessible';
+  banner.style.cssText = isDegraded
+    ? 'background:#fffbeb;border:1px solid #fcd34d;color:#92400e;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;'
+    : 'background:#fef2f2;border:1px solid #fecaca;color:#991b1b;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;';
   banner.innerHTML = `
-    <div style="font-size:13px;font-weight:600;">
-      ${esc(message)}
+    <div style="font-size:13px;">
+      <strong>${esc(stateTitle)}</strong><br/>
+      <span>${esc(message)}</span>
     </div>
-    <button id="btn-retry-sync" type="button" class="btn btn-danger btn-sm">Réessayer</button>
+    <button id="btn-retry-sync" type="button" class="btn ${isDegraded ? 'btn-amber' : 'btn-danger'} btn-sm">Actualiser la connexion</button>
   `;
-  document.getElementById('btn-retry-sync')?.addEventListener('click', () => refreshAllData({ force: true }));
+  document.getElementById('btn-retry-sync')?.addEventListener('click', () => refreshAllData({ force: true, manual: true }));
 }
 
 function clearNetworkRetryBanner() {
   document.getElementById('app-network-banner')?.remove();
 }
 
+async function runTasksInBatches(taskFactories, batchSize = 6) {
+  const entries = Object.entries(taskFactories);
+  const results = {};
+  for (let i = 0; i < entries.length; i += batchSize) {
+    const slice = entries.slice(i, i + batchSize);
+    const settled = await Promise.allSettled(slice.map(([, fn]) => fn()));
+    slice.forEach(([key], idx) => {
+      results[key] = settled[idx];
+    });
+  }
+  return results;
+}
+
 async function refreshAllData(opts = {}) {
-  if (!getToken()) return;
   const silent = Boolean(opts.silent);
   const force = Boolean(opts.force);
+  const manual = Boolean(opts.manual);
 
-  // Ne jamais chevaucher un rafraîchissement silencieux si un chargement est déjà en cours
+  // Empêcher les clics multiples sur Actualiser et les chevauchements silencieux
   if (silent && state.isRefreshing) return;
+  if (manual && state.isManualRefreshing) return;
+
+  if (!getToken()) {
+    if (manual) {
+      const diag = await loadHealth();
+      showToast(diag.message, diag.ok ? 'success' : diag.state === 'service_degraded' ? 'warning' : 'error');
+    }
+    return;
+  }
 
   const mySeq = ++state.refreshSeq;
   state.isRefreshing = true;
+  if (manual) state.isManualRefreshing = true;
 
   const refreshBtn = document.getElementById('btn-refresh-all');
   const prevRefreshHtml = refreshBtn?.innerHTML;
   if (refreshBtn && !silent) {
     refreshBtn.disabled = true;
+    refreshBtn.classList.add('is-loading');
+    refreshBtn.innerHTML = `
+      <svg class="rg-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+        <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+      </svg>
+      <span class="hide-xs">Vérification...</span>
+    `;
   }
 
   try {
+    // Si clic manuel sur Actualiser, vérifier explicitement l'état réel de la connexion (/health)
+    if (manual) {
+      const diag = await loadHealth();
+      if (!diag.ok) {
+        state.networkError = diag.message;
+        renderChrome();
+        showNetworkRetryBanner(diag.message, diag.state);
+        showToast(diag.message, diag.state === 'service_degraded' ? 'warning' : 'error');
+        return;
+      }
+    }
+
     // 1. Charger d'abord la session active pour connaître le rôle et les permissions réels
     let meRes;
     try {
-      meRes = await apiFetch('/api/auth/me');
+      meRes = await apiFetch('/api/auth/me', { ignoreUnauthorized: silent });
     } catch (err) {
       if (mySeq < state.appliedRefreshSeq) return;
-      state.networkError =
-        err?.message || 'Connexion au serveur interrompue. Vos saisies en cours restent préservées.';
-      if (!silent) showNetworkRetryBanner(state.networkError);
+      if (err?.status === 401) {
+        return;
+      }
+      const diag = await loadHealth();
+      const resolvedState = diag.ok ? (err?.connectionState || 'service_degraded') : diag.state;
+      state.connectionState = resolvedState;
+      state.networkError = diag.ok
+        ? (err?.message || 'Le serveur répond, mais cette opération a rencontré une erreur temporaire.')
+        : diag.message;
+      renderChrome();
+      if (!silent) {
+        showNetworkRetryBanner(state.networkError, resolvedState);
+        if (manual) showToast(state.networkError, resolvedState === 'service_degraded' ? 'warning' : 'error');
+      }
       return;
     }
 
     if (mySeq < state.appliedRefreshSeq) return;
+    state.connectionState = 'server_ok';
 
     const me = meRes?.data;
     if (me) {
@@ -650,25 +783,36 @@ async function refreshAllData(opts = {}) {
       state.subscriptionStatus = me.subscriptionStatus || null;
     }
 
-    // 2. N'interroger QUE les modules autorisés par le rôle de l'utilisateur
-    const fetchTasks = {};
+    // 2. N'interroger QUE les modules autorisés, par lots maîtrisés (évite toute saturation réseau / cold-start)
+    const taskFactories = {};
     const queue = (key, allowed, url) => {
-      if (allowed) fetchTasks[key] = apiFetch(url, { ignoreUnauthorized: silent });
+      if (allowed) taskFactories[key] = () => apiFetch(url, { ignoreUnauthorized: true });
     };
 
-    queue('categories', can('catalog:read'), '/api/catalog/categories');
-    queue('products', can('catalog:read'), '/api/catalog/products');
-    queue('recipes', can('catalog:read'), '/api/catalog/recipes');
+    queue('categories', can(['catalog:read', 'recipes:read']), '/api/catalog/categories');
+    queue('products', can(['catalog:read', 'recipes:read']), '/api/catalog/products');
+    queue('posProducts', can(['catalog:read', 'pos:read', 'pos:write']), '/api/catalog/products?sellableOnly=true');
+    queue('recipes', can(['recipes:read', 'catalog:read']), '/api/catalog/recipes');
     queue('levels', can(['inventory:read', 'reports:read']), '/api/inventory/levels');
     queue('alerts', can(['inventory:read', 'reports:read']), '/api/inventory/alerts');
     queue('invSummary', can(['inventory:read', 'reports:read']), '/api/inventory/summary');
     queue('movements', can(['inventory:read', 'reports:read']), '/api/inventory/movements?limit=50');
     queue('suppliers', can(['purchases:read', 'reports:read']), '/api/purchases/suppliers');
     queue('purchases', can(['purchases:read', 'reports:read']), '/api/purchases?limit=30');
+    const dashPeriodParam = encodeURIComponent(state.dashboardPeriod || 'all');
+    const dashDateQuery =
+      state.dashboardPeriod === 'custom' && state.dashboardStartDate && state.dashboardEndDate
+        ? `&startDate=${encodeURIComponent(state.dashboardStartDate)}&endDate=${encodeURIComponent(state.dashboardEndDate)}`
+        : '';
+    queue(
+      'dashboardMetrics',
+      can(['dashboard:read', 'reports:read', 'pos:read', 'cash:read']),
+      `/api/sales/dashboard-metrics?period=${dashPeriodParam}${dashDateQuery}`
+    );
     queue('sales', can(['pos:read', 'reports:read', 'tables:read', 'cash:read']), '/api/sales?limit=50');
     queue('cashCurrent', can(['cash:read', 'reports:read']), '/api/cash/sessions/current');
     queue('cashSessions', can(['cash:read', 'reports:read']), '/api/cash/sessions?limit=20');
-    queue('expenses', can(['cash:read', 'reports:read']), '/api/cash/expenses?limit=50');
+    queue('expenses', can(['expenses:read', 'cash:read', 'reports:read']), '/api/cash/expenses?limit=50');
     queue('customers', can(['customers:read', 'customers:write']), '/api/customers');
     queue('subscriptionData', true, '/api/subscriptions/current');
     queue('qrTables', can(['tables:read', 'qr_orders:read']), '/api/qr/tables');
@@ -688,21 +832,22 @@ async function refreshAllData(opts = {}) {
       `/api/staff/activity?limit=80${state.staffActivityUserFilter ? `&userId=${encodeURIComponent(state.staffActivityUserFilter)}` : ''}`
     );
 
-    const keys = Object.keys(fetchTasks);
-    const settled = await Promise.allSettled(Object.values(fetchTasks));
+    const keys = Object.keys(taskFactories);
+    const settledByKey = await runTasksInBatches(taskFactories, 6);
 
     // Ignorer toute réponse obsolète si une mise à jour plus récente a déjà été appliquée
     if (mySeq < state.appliedRefreshSeq) return;
     state.appliedRefreshSeq = mySeq;
 
     state.networkError = null;
+    state.connectionState = 'server_ok';
     clearNetworkRetryBanner();
 
     const dataMap = {};
     let rejectedCount = 0;
-    keys.forEach((k, i) => {
-      if (settled[i]?.status === 'fulfilled') {
-        dataMap[k] = settled[i].value?.data;
+    keys.forEach((k) => {
+      if (settledByKey[k]?.status === 'fulfilled') {
+        dataMap[k] = settledByKey[k].value?.data;
       } else {
         rejectedCount++;
       }
@@ -713,6 +858,7 @@ async function refreshAllData(opts = {}) {
 
     state.categories = merge('categories', state.categories);
     state.products = merge('products', state.products);
+    state.posProducts = merge('posProducts', state.posProducts);
     state.recipes = merge('recipes', state.recipes);
     state.levels = merge('levels', state.levels);
     state.alerts = merge('alerts', state.alerts);
@@ -720,6 +866,7 @@ async function refreshAllData(opts = {}) {
     state.movements = merge('movements', state.movements);
     state.suppliers = merge('suppliers', state.suppliers);
     state.purchases = merge('purchases', state.purchases);
+    state.dashboardMetrics = merge('dashboardMetrics', state.dashboardMetrics);
     state.sales = merge('sales', state.sales);
     state.cashCurrent = merge('cashCurrent', state.cashCurrent);
     state.cashSessions = merge('cashSessions', state.cashSessions);
@@ -759,19 +906,15 @@ async function refreshAllData(opts = {}) {
       }
     }
 
-    if (can(['pos:read', 'pos:write'])) {
-      if (state.activeSale) {
-        try {
-          const detail = await apiFetch(`/api/sales/${state.activeSale.id}`);
-          if (mySeq >= state.appliedRefreshSeq) state.activeSale = detail.data;
-        } catch {
-          // conserver state.activeSale en cas d'erreur réseau transitoire, sauf 404
+    if (can(['pos:read', 'pos:write']) && state.activeSale) {
+      try {
+        const detail = await apiFetch(`/api/sales/${state.activeSale.id}`);
+        if (mySeq >= state.appliedRefreshSeq) {
+          state.activeSale = detail.data;
         }
-      } else {
-        const pending = (state.sales || []).find((s) => s.status === 'pending');
-        if (pending) {
-          const detail = await apiFetch(`/api/sales/${pending.id}`).catch(() => null);
-          if (detail && mySeq >= state.appliedRefreshSeq) state.activeSale = detail.data;
+      } catch (err) {
+        if (err?.status === 404 && mySeq >= state.appliedRefreshSeq) {
+          state.activeSale = null;
         }
       }
     }
@@ -785,8 +928,18 @@ async function refreshAllData(opts = {}) {
       }
     }
 
-    if (rejectedCount > 0 && rejectedCount === keys.length && !silent) {
-      showNetworkRetryBanner('Certaines données n’ont pas pu être actualisées. Vos données affichées sont préservées.');
+    if (rejectedCount > 0 && rejectedCount === keys.length && keys.length > 0 && !silent) {
+      const diag = await loadHealth();
+      const st = diag.ok ? 'service_degraded' : diag.state;
+      state.connectionState = st;
+      showNetworkRetryBanner(
+        diag.ok
+          ? 'Le serveur est accessible, mais certaines données n’ont pas pu être actualisées temporairement. Vos données affichées sont préservées.'
+          : diag.message,
+        st
+      );
+    } else if (manual) {
+      showToast('Connexion vérifiée et données synchronisées avec le serveur.', 'success');
     }
 
     renderChrome();
@@ -798,8 +951,10 @@ async function refreshAllData(opts = {}) {
     }
   } finally {
     state.isRefreshing = false;
+    if (manual) state.isManualRefreshing = false;
     if (refreshBtn && !silent) {
       refreshBtn.disabled = false;
+      refreshBtn.classList.remove('is-loading');
       if (prevRefreshHtml) refreshBtn.innerHTML = prevRefreshHtml;
     }
   }
@@ -885,16 +1040,194 @@ function renderRoute() {
 }
 
 // ---------------- 1. DASHBOARD ----------------
+const CATEGORY_ACCENT_PALETTE = [
+  '#ea580c',
+  '#0284c7',
+  '#059669',
+  '#7c3aed',
+  '#d97706',
+  '#db2777',
+  '#0d9488',
+  '#4f46e5',
+];
+
+function getCategoryAccentColor(categoryName, explicitColor) {
+  if (explicitColor && /^#[0-9a-fA-F]{6}$/.test(String(explicitColor).trim())) {
+    return String(explicitColor).trim();
+  }
+  const key = String(categoryName || 'Carte').trim().toLowerCase();
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  return CATEGORY_ACCENT_PALETTE[hash % CATEGORY_ACCENT_PALETTE.length];
+}
+
+function filterSalesByDashboardPeriod(sales, period) {
+  if (period === 'all') return sales;
+  const now = new Date();
+  let startMs = 0;
+  if (period === 'today') {
+    startMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  } else if (period === '7d') {
+    startMs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+  } else if (period === '30d') {
+    startMs = now.getTime() - 30 * 24 * 60 * 60 * 1000;
+  }
+  return sales.filter((s) => {
+    const dt = new Date(s.completed_at || s.created_at || 0).getTime();
+    return Number.isFinite(dt) && dt >= startMs;
+  });
+}
+
+function renderHorizontalBars(rows, cur) {
+  if (!rows.length) {
+    return '<p class="muted-text" style="margin:6px 0 0;">Aucune donnée sur cette période.</p>';
+  }
+  const maxVal = Math.max(...rows.map((r) => r.value), 1);
+  return `<div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+    ${rows
+      .map((r) => {
+        const pct = Math.max(4, Math.round((r.value / maxVal) * 100));
+        return `<div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
+            <span><strong>${esc(r.label)}</strong>${r.sub ? ` <span class="muted-text">(${esc(r.sub)})</span>` : ''}</span>
+            <span class="mono">${esc(fmtMoney(r.value, cur))}</span>
+          </div>
+          <div style="height:8px;background:#f1f5f9;border-radius:999px;overflow:hidden;">
+            <div style="width:${pct}%;height:100%;background:${esc(r.color || '#ea580c')};border-radius:999px;"></div>
+          </div>
+        </div>`;
+      })
+      .join('')}
+  </div>`;
+}
+
+function renderSvgTrendChart(series, cur, opts = {}) {
+  const pts = Array.isArray(series) ? series : [];
+  if (pts.length === 0 || pts.every((p) => Number(p.revenue || 0) === 0)) {
+    return `<div style="padding:18px 12px;text-align:center;background:#f8fafc;border-radius:10px;border:1px dashed #cbd5e1;margin-top:8px;">
+      <p class="muted-text" style="margin:0;font-size:12.5px;">Aucune vente finalisée sur cette période.</p>
+    </div>`;
+  }
+  const width = 520;
+  const height = 148;
+  const padX = 18;
+  const padTop = 16;
+  const padBot = 26;
+  const plotW = width - padX * 2;
+  const plotH = height - padTop - padBot;
+  const maxVal = Math.max(...pts.map((p) => Number(p.revenue || 0)), 1);
+  const accent = opts.color || '#ea580c';
+  const fillColor = opts.fill || 'rgba(234, 88, 12, 0.12)';
+
+  const coords = pts.map((p, idx) => {
+    const x = pts.length === 1 ? width / 2 : padX + (idx / (pts.length - 1)) * plotW;
+    const y = padTop + plotH - (Number(p.revenue || 0) / maxVal) * plotH;
+    return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, ...p };
+  });
+
+  const linePoints = coords.map((c) => `${c.x},${c.y}`).join(' ');
+  const areaPoints = `${coords[0].x},${padTop + plotH} ${linePoints} ${coords[coords.length - 1].x},${padTop + plotH}`;
+  const labelStep = pts.length > 10 ? Math.ceil(pts.length / 6) : 1;
+
+  return `<div style="margin-top:8px;">
+    <svg viewBox="0 0 ${width} ${height}" style="width:100%;height:auto;display:block;overflow:visible;" role="img" aria-label="${esc(opts.title || 'Évolution des ventes')}">
+      <line x1="${padX}" y1="${padTop + plotH}" x2="${width - padX}" y2="${padTop + plotH}" stroke="#e2e8f0" stroke-width="1" />
+      <line x1="${padX}" y1="${padTop}" x2="${width - padX}" y2="${padTop}" stroke="#f1f5f9" stroke-width="1" stroke-dasharray="3,3" />
+      <polygon points="${areaPoints}" fill="${fillColor}" />
+      <polyline points="${linePoints}" fill="none" stroke="${accent}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+      ${coords
+        .map((c, idx) => {
+          const showDot = pts.length <= 10 || Number(c.revenue || 0) > 0;
+          const showLbl = idx % labelStep === 0 || idx === coords.length - 1;
+          return `${showDot ? `<circle cx="${c.x}" cy="${c.y}" r="${pts.length <= 10 ? 3.5 : 2.6}" fill="#fff" stroke="${accent}" stroke-width="2"><title>${esc(c.label)} : ${esc(fmtMoney(c.revenue, cur))} (${c.tickets} ticket(s))</title></circle>` : ''}
+            ${showLbl ? `<text x="${c.x}" y="${height - 6}" text-anchor="middle" fill="#64748b" font-size="10" font-family="inherit">${esc(c.label)}</text>` : ''}`;
+        })
+        .join('')}
+    </svg>
+  </div>`;
+}
+
+async function reloadDashboardMetricsOnly() {
+  try {
+    const dashPeriodParam = encodeURIComponent(state.dashboardPeriod || 'all');
+    const dashDateQuery =
+      state.dashboardPeriod === 'custom' && state.dashboardStartDate && state.dashboardEndDate
+        ? `&startDate=${encodeURIComponent(state.dashboardStartDate)}&endDate=${encodeURIComponent(state.dashboardEndDate)}`
+        : '';
+    const res = await apiFetch(`/api/sales/dashboard-metrics?period=${dashPeriodParam}${dashDateQuery}`);
+    if (res?.data) {
+      state.dashboardMetrics = res.data;
+      if (state.route === 'dashboard') renderRoute();
+    }
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
 function renderDashboard() {
   const cur = CURRENCY();
-  const completedSales = state.sales.filter((s) => s.status === 'completed');
+  const period = state.dashboardPeriod || 'all';
+  const periodLabels = { today: 'Aujourd’hui', '7d': '7 jours', '30d': '30 jours', all: 'Tout', custom: 'Dates' };
+  const dm = state.dashboardMetrics;
+
+  const completedSalesAll = state.sales.filter((s) => s.status === 'completed');
+  const completedSalesFallback = filterSalesByDashboardPeriod(completedSalesAll, period === 'custom' ? 'all' : period);
   const pendingSales = state.sales.filter((s) => s.status === 'pending');
-  const totalSalesAmount = completedSales.reduce((acc, s) => acc + parseFloat(s.total_amount || 0), 0);
+
+  const periodRevenue = dm ? Number(dm.periodRevenue || 0) : completedSalesFallback.reduce((acc, s) => acc + parseFloat(s.total_amount || 0), 0);
+  const periodTickets = dm ? Number(dm.periodTickets || 0) : completedSalesFallback.length;
+  const avgBasket = dm ? Number(dm.averageBasket || 0) : (periodTickets > 0 ? periodRevenue / periodTickets : 0);
+
+  const todayRevenue = dm ? Number(dm.todayRevenue || 0) : filterSalesByDashboardPeriod(completedSalesAll, 'today').reduce((a, s) => a + parseFloat(s.total_amount || 0), 0);
+  const todayTickets = dm ? Number(dm.todayTickets || 0) : filterSalesByDashboardPeriod(completedSalesAll, 'today').length;
+  const yesterdayRevenue = dm ? Number(dm.yesterdayRevenue || 0) : 0;
+  const todayVsYesterdayPct = dm ? Number(dm.todayVsYesterdayPct || 0) : 0;
+  const cmpSign = todayVsYesterdayPct > 0 ? '+' : '';
+  const cmpColor = todayVsYesterdayPct > 0 ? '#059669' : todayVsYesterdayPct < 0 ? '#dc2626' : '#64748b';
+
   const cashBalance = state.cashCurrent ? state.cashCurrent.metrics?.theoreticalCashInDrawer : null;
   const activeFloorTables = getActiveFloorTables();
   const occupiedTablesCount = activeFloorTables.filter((t) =>
     pendingSales.some((s) => parseSaleMeta(s.notes).tableCode === t.code)
   ).length;
+
+  // Répartition réelle par mode de service sur la période sélectionnée
+  let serviceBars = [];
+  if (dm?.serviceBreakdown) {
+    const sb = dm.serviceBreakdown;
+    serviceBars = [
+      { label: 'Sur place', sub: `${sb.dine_in?.count || 0} ticket(s)`, value: Number(sb.dine_in?.revenue || 0), color: '#ea580c' },
+      { label: 'À emporter', sub: `${sb.takeaway?.count || 0} ticket(s)`, value: Number(sb.takeaway?.revenue || 0), color: '#0284c7' },
+      { label: 'Livraison', sub: `${sb.delivery?.count || 0} ticket(s)`, value: Number(sb.delivery?.revenue || 0), color: '#059669' },
+    ].filter((r) => r.value > 0);
+  } else {
+    const serviceTotals = { dine_in: { total: 0, count: 0 }, takeaway: { total: 0, count: 0 }, delivery: { total: 0, count: 0 } };
+    for (const s of completedSalesFallback) {
+      const mode = parseSaleMeta(s.notes).serviceMode || 'dine_in';
+      const key = serviceTotals[mode] ? mode : 'dine_in';
+      serviceTotals[key].total += parseFloat(s.total_amount || 0);
+      serviceTotals[key].count += 1;
+    }
+    serviceBars = [
+      { label: 'Sur place', sub: `${serviceTotals.dine_in.count} ticket(s)`, value: serviceTotals.dine_in.total, color: '#ea580c' },
+      { label: 'À emporter', sub: `${serviceTotals.takeaway.count} ticket(s)`, value: serviceTotals.takeaway.total, color: '#0284c7' },
+      { label: 'Livraison', sub: `${serviceTotals.delivery.count} ticket(s)`, value: serviceTotals.delivery.total, color: '#059669' },
+    ].filter((r) => r.value > 0);
+  }
+
+  // Répartition nette des encaissements réalisés (ventes validées uniquement, hors paiements en attente, remboursements déduits)
+  const pb = dm?.paymentBreakdown || state.cashCurrent?.zReport?.paymentBreakdown || {};
+  const paymentBars = [
+    { label: 'Espèces (net rendu)', value: Number(pb.especes || 0), color: '#059669' },
+    { label: 'Wave', value: Number(pb.wave || 0), color: '#0284c7' },
+    { label: 'Orange Money', value: Number(pb.orangeMoney || 0), color: '#f97316' },
+    { label: 'Carte bancaire', value: Number(pb.carteBancaire || 0), color: '#7c3aed' },
+    { label: 'Virement / Autres', value: Number(pb.autres ?? pb.virementChequeAutres ?? 0), color: '#d97706' },
+  ].filter((r) => r.value > 0);
+
+  const topProducts = dm?.topProducts || [];
 
   const companyKey = state.company?.id || 'default';
   const onboardingDismissed = localStorage.getItem(`restogest_onboarding_dismissed_${companyKey}`) === '1';
@@ -966,38 +1299,59 @@ function renderDashboard() {
 
   return `
     ${onboardingHtml}
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+      <span class="muted-text" style="font-size:13px;">Période analysée : <strong>${esc(periodLabels[period] || 'Tout')}</strong>${period === 'custom' && state.dashboardStartDate && state.dashboardEndDate ? ` (${esc(state.dashboardStartDate)} → ${esc(state.dashboardEndDate)})` : ''}</span>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div class="subtabs" style="margin:0;">
+          ${Object.entries(periodLabels)
+            .map(
+              ([k, lbl]) =>
+                `<button type="button" class="subtab ${period === k ? 'active' : ''}" data-dash-period="${esc(k)}">${esc(lbl)}</button>`
+            )
+            .join('')}
+        </div>
+        ${period === 'custom'
+          ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <input id="dash-date-start" type="date" class="input-inline" style="width:auto;min-height:36px;padding:4px 8px;" value="${esc(state.dashboardStartDate)}" />
+              <span class="muted-text">→</span>
+              <input id="dash-date-end" type="date" class="input-inline" style="width:auto;min-height:36px;padding:4px 8px;" value="${esc(state.dashboardEndDate)}" />
+              <button id="btn-dash-apply-dates" type="button" class="btn btn-primary btn-sm">Filtrer</button>
+            </div>`
+          : ''}
+      </div>
+    </div>
     <div class="kpi-grid">
       <div class="card kpi-card">
         <div class="kpi-top">
-          <span class="kpi-label">Caisse Active</span>
-          <span class="kpi-icon ${cashBalance !== null ? 'is-green' : 'is-red'}">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/></svg>
+          <span class="kpi-label">CA Aujourd’hui (${todayTickets})</span>
+          <span class="kpi-icon is-orange">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
           </span>
         </div>
-        <div class="kpi-value">${cashBalance !== null ? esc(fmtMoney(cashBalance, cur)) : 'Fermée'}</div>
-        <div class="kpi-foot">${state.cashCurrent ? `Fond initial : ${esc(fmtMoney(state.cashCurrent.openingAmount, cur))}` : 'Ouvrez une session pour encaisser'}</div>
+        <div class="kpi-value">${esc(fmtMoney(todayRevenue, cur))}</div>
+        <div class="kpi-foot"><span style="font-weight:700;color:${cmpColor};">${cmpSign}${todayVsYesterdayPct}%</span> vs veille (${esc(fmtMoney(yesterdayRevenue, cur))})</div>
       </div>
 
       <div class="card kpi-card">
         <div class="kpi-top">
-          <span class="kpi-label">Chiffre d'affaires (${completedSales.length})</span>
-          <span class="kpi-icon is-orange">
+          <span class="kpi-label">CA ${esc(periodLabels[period] || 'Période')} (${periodTickets})</span>
+          <span class="kpi-icon is-green">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/></svg>
           </span>
         </div>
-        <div class="kpi-value">${esc(fmtMoney(totalSalesAmount, cur))}</div>
-        <div class="kpi-foot">${pendingSales.length} commande(s) ouverte(s) • ${occupiedTablesCount} table(s)</div>
+        <div class="kpi-value">${esc(fmtMoney(periodRevenue, cur))}</div>
+        <div class="kpi-foot">Panier moyen : <strong>${esc(fmtMoney(avgBasket, cur))}</strong> • ${pendingSales.length} en cours</div>
       </div>
 
       <div class="card kpi-card">
         <div class="kpi-top">
-          <span class="kpi-label">Valorisation Stock (PMP)</span>
-          <span class="kpi-icon is-blue">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/></svg>
+          <span class="kpi-label">Caisse &amp; Valorisation PMP</span>
+          <span class="kpi-icon ${cashBalance !== null ? 'is-blue' : 'is-red'}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/></svg>
           </span>
         </div>
-        <div class="kpi-value">${esc(fmtMoney(state.invSummary?.total_inventory_valuation || 0, cur))}</div>
-        <div class="kpi-foot">${state.invSummary?.tracked_products_count || 0} article(s) suivis</div>
+        <div class="kpi-value">${cashBalance !== null ? 'Caisse ouverte' : 'Caisse fermée'}</div>
+        <div class="kpi-foot">Stock PMP : ${esc(fmtMoney(state.invSummary?.total_inventory_valuation || 0, cur))}</div>
       </div>
 
       <div class="card kpi-card">
@@ -1009,6 +1363,24 @@ function renderDashboard() {
         </div>
         <div class="kpi-value">${state.alerts.length}</div>
         <div class="kpi-foot">${state.invSummary?.out_of_stock_count || 0} rupture(s) critique(s)</div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <div class="section-head">
+          <h3>Courbe des ventes — 7 derniers jours</h3>
+          <strong class="mono" style="font-size:13px;color:var(--primary);">${esc(fmtMoney(dm?.total7d || 0, cur))}</strong>
+        </div>
+        ${renderSvgTrendChart(dm?.series7d || [], cur, { title: 'Ventes sur 7 jours', color: '#ea580c', fill: 'rgba(234, 88, 12, 0.12)' })}
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <h3>Évolution des ventes — 30 jours</h3>
+          <strong class="mono" style="font-size:13px;color:#0284c7;">${esc(fmtMoney(dm?.total30d || 0, cur))}</strong>
+        </div>
+        ${renderSvgTrendChart(dm?.series30d || [], cur, { title: 'Évolution sur 30 jours', color: '#0284c7', fill: 'rgba(2, 132, 199, 0.11)' })}
       </div>
     </div>
 
@@ -1024,6 +1396,42 @@ function renderDashboard() {
         <button class="btn btn-outline" data-jump="cash" type="button">${state.cashCurrent ? 'Rapport Z &amp; Clôture' : 'Ouvrir Caisse'}</button>
         <button class="btn btn-outline" data-jump="subscription" type="button">Licence (${esc(cur)})</button>
       </div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <div class="section-head">
+          <h3>Top 5 des produits les plus vendus</h3>
+          <span class="muted-text" style="font-size:12px;">${esc(periodLabels[period] || 'Tout')}</span>
+        </div>
+        ${topProducts.length === 0
+          ? '<p class="muted-text" style="margin:6px 0 0;">Aucune vente produit enregistrée sur cette période.</p>'
+          : renderHorizontalBars(
+              topProducts.map((tp, idx) => ({
+                label: `${idx + 1}. ${tp.productName}`,
+                sub: `${fmtQty(tp.quantitySold)} ${tp.unit || 'vendu(s)'}`,
+                value: tp.revenue,
+                color: CATEGORY_ACCENT_PALETTE[idx % CATEGORY_ACCENT_PALETTE.length],
+              })),
+              cur
+            )}
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <h3>Encaissements réalisés par moyen</h3>
+          <button class="btn btn-outline btn-sm" data-jump="cash" type="button">Caisse</button>
+        </div>
+        ${renderHorizontalBars(paymentBars, cur)}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-head">
+        <h3>Répartition des ventes par mode de service</h3>
+        <span class="muted-text" style="font-size:12px;">${esc(periodLabels[period] || 'Tout')}</span>
+      </div>
+      ${renderHorizontalBars(serviceBars, cur)}
     </div>
 
     <div class="two-col">
@@ -1065,7 +1473,14 @@ function renderDashboard() {
             <thead><tr><th>Facture</th><th>Service / Table</th><th>Montant</th><th>Statut</th></tr></thead>
             <tbody>
               ${state.sales.length === 0
-      ? '<tr><td colspan="4" class="muted-text">Aucune commande enregistrée. Ouvrez la caisse et créez votre premier ticket dans « Caisse &amp; POS ».</td></tr>'
+      ? `<tr><td colspan="4">${renderIllustratedEmptyState({
+          kind: 'pos_cart',
+          title: 'Aucune vente enregistrée pour le moment',
+          subtitle: 'Ouvrez une session de caisse puis encaissez votre premier ticket en POS.',
+          ctaJump: state.cashCurrent ? 'pos' : 'cash',
+          ctaLabel: state.cashCurrent ? 'Ouvrir la caisse POS' : 'Ouvrir une session de caisse',
+          compact: true,
+        })}</td></tr>`
       : state.sales
         .slice(0, 6)
         .map((s) => {
@@ -1088,6 +1503,30 @@ function renderDashboard() {
 }
 
 function bindDashboard() {
+  document.querySelectorAll('[data-dash-period]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const nextPeriod = btn.dataset.dashPeriod || 'all';
+      state.dashboardPeriod = nextPeriod;
+      if (nextPeriod === 'custom' && (!state.dashboardStartDate || !state.dashboardEndDate)) {
+        const todayIso = new Date().toISOString().slice(0, 10);
+        state.dashboardStartDate = state.dashboardStartDate || todayIso;
+        state.dashboardEndDate = state.dashboardEndDate || todayIso;
+      }
+      renderRoute();
+      await reloadDashboardMetricsOnly();
+    });
+  });
+  document.getElementById('btn-dash-apply-dates')?.addEventListener('click', async () => {
+    const s = document.getElementById('dash-date-start')?.value || '';
+    const e = document.getElementById('dash-date-end')?.value || '';
+    if (!s || !e || s > e) {
+      showToast('Veuillez choisir une plage de dates valide (Début <= Fin).', 'warning');
+      return;
+    }
+    state.dashboardStartDate = s;
+    state.dashboardEndDate = e;
+    await reloadDashboardMetricsOnly();
+  });
   document.querySelectorAll('[data-jump]').forEach((btn) => {
     btn.addEventListener('click', () => setRoute(btn.dataset.jump));
   });
@@ -1286,22 +1725,187 @@ function bindTables() {
 }
 
 // ---------------- 2. POS, LIVRAISON & WHATSAPP ----------------
+function fmtTrackingLabel(mode) {
+  const map = {
+    direct: 'Stock direct',
+    recipe_on_sale: 'Par fiche recette',
+    none: 'Sans suivi stock',
+  };
+  return map[mode] || mode || '—';
+}
+
+function fmtMovementTypeLabel(type) {
+  const map = {
+    purchase_in: 'Entrée achat',
+    sale_out: 'Sortie vente',
+    recipe_out: 'Sortie recette',
+    cancel_in: 'Retour annulation',
+    loss: 'Perte / Casse',
+    adjustment: 'Ajustement stock',
+    production_in: 'Entrée production',
+  };
+  return map[type] || type || '—';
+}
+
+function fmtSourceTypeLabel(source) {
+  const map = {
+    sale: 'Vente POS',
+    purchase: 'Achat fournisseur',
+    manual: 'Ajustement manuel',
+    cancel: 'Annulation',
+  };
+  return map[source] || source || '—';
+}
+
+/**
+ * Redimensionne et compresse une photo sélectionnée côté client (max 480px, JPEG)
+ * afin d'assurer un chargement instantané sur réseau mobile.
+ */
+async function compressProductImageFile(file) {
+  if (!file) return null;
+  const mime = String(file.type || '').toLowerCase();
+  if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mime)) {
+    throw new Error('Format image non supporté. Choisissez une image JPG, PNG ou WebP.');
+  }
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Impossible de lire le fichier image sélectionné.'));
+    reader.readAsDataURL(file);
+  });
+
+  if (typeof Image === 'undefined') {
+    if (dataUrl.length > 700000) throw new Error('Image trop volumineuse (max 500 Ko).');
+    return dataUrl;
+  }
+
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxSide = 480;
+        let w = img.naturalWidth || img.width || 480;
+        let h = img.naturalHeight || img.height || 480;
+        if (w > maxSide || h > maxSide) {
+          if (w >= h) {
+            h = Math.max(1, Math.round((h * maxSide) / w));
+            w = maxSide;
+          } else {
+            w = Math.max(1, Math.round((w * maxSide) / h));
+            h = maxSide;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        let compressed = canvas.toDataURL('image/jpeg', 0.8);
+        if (compressed.length > 260000) {
+          compressed = canvas.toDataURL('image/jpeg', 0.65);
+        }
+        if (compressed.length > 700000) {
+          reject(new Error('Image encore trop volumineuse après compression (max 500 Ko).'));
+          return;
+        }
+        resolve(compressed);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = () => reject(new Error('Le fichier sélectionné n’est pas une image valide.'));
+    img.src = dataUrl;
+  });
+}
+
+function getSellablePosProducts() {
+  if (Array.isArray(state.posProducts) && state.posProducts.length > 0) {
+    return state.posProducts;
+  }
+  return (state.products || []).filter(
+    (p) =>
+      p.is_active !== false &&
+      ['finished_good', 'service'].includes(p.product_type) &&
+      parseFloat(p.selling_price || 0) > 0
+  );
+}
+
+function getQuickCashDenominations(cur) {
+  return cur === 'GNF'
+    ? [20000, 50000, 100000, 200000]
+    : [1000, 2000, 5000, 10000];
+}
+
+function getActivePosContext() {
+  const sale = state.activeSale;
+  if (sale) {
+    const meta = parseSaleMeta(sale.notes);
+    return {
+      isDraft: false,
+      sale,
+      status: sale.status,
+      meta,
+      items: sale.items || [],
+      payments: sale.payments || [],
+      summary: computeSaleSummary(sale),
+    };
+  }
+  const d = state.draftCart || createEmptyDraftCart();
+  const meta = {
+    serviceMode: d.serviceMode || 'dine_in',
+    tableCode: d.tableCode || '',
+    tableName: d.tableName || '',
+    tableState: d.tableState || 'occupied',
+    customerName: d.customerName || '',
+    customerPhone: d.customerPhone || '',
+    deliveryZone: d.deliveryZone || '',
+    deliveryFee: Number(d.deliveryFee || 0),
+    courierName: d.courierName || '',
+    freeNote: '',
+  };
+  return {
+    isDraft: true,
+    sale: null,
+    status: 'pending',
+    meta,
+    items: d.items || [],
+    payments: [],
+    summary: computeSaleSummary({
+      items: d.items || [],
+      discountAmount: d.discountAmount || 0,
+      delivery_fee: meta.serviceMode === 'delivery' ? meta.deliveryFee : 0,
+      notes: serializeSaleMeta(meta),
+      paidAmount: 0,
+    }),
+  };
+}
+
 function computeSaleSummary(sale) {
   const items = sale?.items || [];
+  const meta = sale?.notes ? parseSaleMeta(sale.notes) : {};
   const subtotal = items.reduce((sum, it) => sum + parseFloat(it.subtotal || 0), 0);
-  const discount = parseFloat(sale?.discount_amount || 0);
+  const discount = Math.max(0, parseFloat(sale?.discount_amount ?? sale?.discountAmount ?? 0) || 0);
+  const rawDelivery = parseFloat(sale?.delivery_fee ?? meta.deliveryFee ?? 0) || 0;
+  const deliveryFee = Math.max(0, rawDelivery);
   const taxRate = parseFloat(state.company?.default_tax_rate || 0);
   const taxable = Math.max(0, subtotal - discount);
   const tax = Math.round(taxable * taxRate) / 100;
-  const total = Math.round((taxable + tax) * 100) / 100;
+  const total = Math.round((taxable + tax + deliveryFee) * 100) / 100;
   const paid = parseFloat(sale?.paidAmount || 0);
   const remaining = Math.max(0, Math.round((total - paid) * 100) / 100);
-  return { subtotal, discount, taxRate, tax, total, paid, remaining };
+  return { subtotal, discount, deliveryFee, taxRate, tax, total, paid, remaining };
 }
 
 function buildWhatsAppReceiptText(payload) {
   const cur = payload.currency || CURRENCY();
   const meta = parseSaleMeta(payload.notes);
+  const deliveryFee = parseFloat(payload.deliveryFee ?? meta.deliveryFee ?? 0) || 0;
   const lines = [
     `*${payload.companyName || 'MyRestoGest'}*`,
     `Facture : *${payload.invoiceNumber}*`,
@@ -1317,15 +1921,21 @@ function buildWhatsAppReceiptText(payload) {
   for (const it of payload.items || []) {
     lines.push(`• ${fmtQty(it.quantity)}x ${it.productName} : ${fmtMoney(it.subtotal, cur)}`);
   }
-  if (meta.serviceMode === 'delivery' && meta.deliveryFee > 0) {
-    lines.push(`Frais livraison (info) : ${fmtMoney(meta.deliveryFee, cur)}`);
+  if (deliveryFee > 0) {
+    lines.push(`Frais de livraison : ${fmtMoney(deliveryFee, cur)}`);
   }
   lines.push('-------------------------');
   if (payload.discount > 0) lines.push(`Remise : -${fmtMoney(payload.discount, cur)}`);
   lines.push(`*TOTAL : ${fmtMoney(payload.total, cur)}*`);
   if ((payload.payments || []).length > 0) {
     const payText = payload.payments
-      .map((p) => `${methodLabel(p.payment_method || p.method, p.reference)} (${fmtMoney(p.amount, cur)})`)
+      .map((p) => {
+        const ch = parseFloat(p.change_amount ?? p.changeAmount ?? 0);
+        const amtStr = fmtMoney(p.amount, cur);
+        return ch > 0
+          ? `${methodLabel(p.payment_method || p.method, p.reference)} (${amtStr}, rendu ${fmtMoney(ch, cur)})`
+          : `${methodLabel(p.payment_method || p.method, p.reference)} (${amtStr})`;
+      })
       .join(', ');
     lines.push(`Règlement : ${payText}`);
   }
@@ -1350,6 +1960,7 @@ async function openWhatsAppSaleModal(saleId) {
         subtotal: it.subtotal,
       })),
       discount: summary.discount,
+      deliveryFee: summary.deliveryFee,
       total: summary.total,
       payments: s.payments || [],
     });
@@ -1394,9 +2005,47 @@ async function openWhatsAppSaleModal(saleId) {
   }
 }
 
+function evaluateChangeBannerState(remaining, rawTendered, payChannel, cur) {
+  const tendered = parseFloat(rawTendered);
+  if (remaining <= 0) {
+    return { cls: 'is-change', html: '<span>Ticket intégralement réglé</span><strong>Prêt à finaliser</strong>' };
+  }
+  if (!Number.isFinite(tendered) || tendered <= 0) {
+    return { cls: 'is-short', html: `<span>Reste à encaisser</span><strong>${esc(fmtMoney(remaining, cur))}</strong>` };
+  }
+  const diff = Math.round((tendered - remaining) * 100) / 100;
+  if (payChannel === 'cash') {
+    if (diff >= 0) {
+      return {
+        cls: 'is-change',
+        html: `<span>Monnaie à rendre</span><strong class="mono">${esc(fmtMoney(diff, cur))}</strong>`,
+      };
+    }
+    return {
+      cls: 'is-short',
+      html: `<span>Il manque</span><strong class="mono">${esc(fmtMoney(Math.abs(diff), cur))}</strong>`,
+    };
+  }
+  if (diff > 0.01) {
+    return {
+      cls: 'is-invalid',
+      html: '<span>Rendu monnaie réservé aux espèces</span><strong class="mono">Ajuster montant</strong>',
+    };
+  }
+  if (diff < -0.01) {
+    return {
+      cls: 'is-short',
+      html: `<span>Il manque</span><strong class="mono">${esc(fmtMoney(Math.abs(diff), cur))}</strong>`,
+    };
+  }
+  return { cls: 'is-change', html: `<span>Montant exact</span><strong class="mono">${esc(fmtMoney(remaining, cur))}</strong>` };
+}
+
 function renderPos() {
   const cur = CURRENCY();
-  const filteredProducts = state.products.filter((p) => {
+  const posProducts = getSellablePosProducts();
+  const posCategories = state.categories.filter((c) => posProducts.some((p) => p.category_id === c.id));
+  const filteredProducts = posProducts.filter((p) => {
     const matchSearch =
       !state.posFilter.search ||
       p.name.toLowerCase().includes(state.posFilter.search.toLowerCase());
@@ -1404,27 +2053,37 @@ function renderPos() {
     return matchSearch && matchCat;
   });
 
-  const sale = state.activeSale;
-  const meta = parseSaleMeta(sale?.notes);
-  const summary = computeSaleSummary(sale);
+  const ctx = getActivePosContext();
+  const sale = ctx.sale;
+  const meta = ctx.meta;
+  const summary = ctx.summary;
+  const items = ctx.items;
   const qtyByProduct = new Map();
-  for (const it of sale?.items || []) {
+  for (const it of items) {
     qtyByProduct.set(it.product_id, (qtyByProduct.get(it.product_id) || 0) + parseFloat(it.quantity || 0));
   }
-  const totalCartItems = (sale?.items || []).reduce((s, it) => s + parseFloat(it.quantity || 0), 0);
+  const totalCartItems = items.reduce((s, it) => s + parseFloat(it.quantity || 0), 0);
+  const denoms = getQuickCashDenominations(cur);
+  const defaultTenderedVal =
+    state.posTenderedOverride !== null && state.posTenderedOverride !== undefined
+      ? state.posTenderedOverride
+      : summary.remaining > 0
+        ? summary.remaining
+        : '';
+  const bannerState = evaluateChangeBannerState(summary.remaining, defaultTenderedVal, state.payChannel, cur);
 
   return `
     <div class="pos-grid">
       <div class="pos-left">
         <div class="card">
           <div class="section-head">
-            <h3>Carte &amp; Produits</h3>
+            <h3>Carte &amp; Produits vendables</h3>
             <input id="pos-search" class="input-inline" type="search" placeholder="Rechercher un plat, boisson..." value="${esc(state.posFilter.search)}" style="max-width:260px;" />
           </div>
 
           <div class="category-strip">
-            <button type="button" class="cat-chip ${!state.posFilter.categoryId ? 'active' : ''}" data-pos-cat="">Tous (${state.products.length})</button>
-            ${state.categories
+            <button type="button" class="cat-chip ${!state.posFilter.categoryId ? 'active' : ''}" data-pos-cat="">Tous (${posProducts.length})</button>
+            ${posCategories
       .map(
         (c) => `<button type="button" class="cat-chip ${state.posFilter.categoryId === c.id ? 'active' : ''}" data-pos-cat="${esc(c.id)}">${esc(c.name)}</button>`
       )
@@ -1432,7 +2091,7 @@ function renderPos() {
           </div>
 
           ${filteredProducts.length === 0
-      ? '<p class="muted-text">Aucun produit trouvé. Ajoutez des articles depuis Catalogue.</p>'
+      ? '<p class="muted-text">Aucun produit vendable trouvé. Seuls les plats, pâtisseries, boissons et services actifs avec prix > 0 s’affichent en caisse.</p>'
       : `<div class="product-grid">
                   ${filteredProducts
         .map((p) => {
@@ -1449,8 +2108,10 @@ function renderPos() {
               : p.inventory_tracking === 'recipe_on_sale'
                 ? 'Recette'
                 : `${fmtQty(p.current_stock)} ${p.unit}`;
-          return `<button class="product-tile ${tileCls}" type="button" data-pos-add="${esc(p.id)}">
+          const accentColor = getCategoryAccentColor(p.category_name, p.category_color);
+          return `<button class="product-tile ${tileCls}" type="button" data-pos-add="${esc(p.id)}" style="border-top:3px solid ${esc(accentColor)};">
                         ${inCartQty > 0 ? `<span class="product-tile-badge">${esc(fmtQty(inCartQty))}</span>` : ''}
+                        ${p.image_url ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" style="width:100%;height:74px;object-fit:cover;border-radius:6px;margin-bottom:6px;" />` : ''}
                         <span class="product-tile-name">${esc(p.name)}</span>
                         <div>
                           <div class="product-tile-price">${esc(fmtMoney(p.selling_price, cur))}</div>
@@ -1466,10 +2127,10 @@ function renderPos() {
     }
         </div>
 
-        ${sale && totalCartItems > 0
+        ${totalCartItems > 0
       ? `<div class="mobile-pos-jump">
                 <button id="btn-mobile-jump-ticket" type="button" class="btn btn-primary btn-full" style="box-shadow: var(--shadow-md);">
-                  Voir ticket (${esc(fmtQty(totalCartItems))} art.) • ${esc(fmtMoney(summary.total, cur))}
+                  Voir panier (${esc(fmtQty(totalCartItems))} art.) • ${esc(fmtMoney(summary.total, cur))}
                 </button>
               </div>`
       : ''
@@ -1478,7 +2139,7 @@ function renderPos() {
         <div class="card">
           <div class="section-head">
             <h3>Commandes récentes</h3>
-            <button id="btn-new-sale" type="button" class="btn btn-outline btn-sm">+ Nouveau ticket</button>
+            <button id="btn-new-sale" type="button" class="btn btn-outline btn-sm">+ Nouveau panier</button>
           </div>
           <div class="table-wrap">
             <table class="responsive-table">
@@ -1490,14 +2151,15 @@ function renderPos() {
         .slice(0, 15)
         .map((s) => {
           const sMeta = parseSaleMeta(s.notes);
+          const sTotal = parseFloat(s.total_amount || 0) > 0 ? s.total_amount : s.subtotal || 0;
           return `<tr>
                             <td data-label="Facture" class="mono"><strong>${esc(s.invoice_number)}</strong></td>
                             <td data-label="Service">${esc(serviceModeSummary(sMeta))}</td>
-                            <td data-label="Total" class="mono">${esc(fmtMoney(s.total_amount, cur))}</td>
+                            <td data-label="Total" class="mono">${esc(fmtMoney(sTotal, cur))}</td>
                             <td data-label="Statut">${statusBadge(s.status)}</td>
                             <td data-label="Actions">
                               <div class="toolbar" style="justify-content:flex-end;">
-                                <button class="btn btn-outline btn-sm" data-select-sale="${esc(s.id)}" type="button">Ouvrir</button>
+                                <button class="btn btn-outline btn-sm" data-select-sale="${esc(s.id)}" type="button">${s.status === 'pending' ? 'Reprendre' : 'Ouvrir'}</button>
                                 <button class="btn btn-whatsapp btn-sm" data-wa-sale="${esc(s.id)}" type="button">WhatsApp</button>
                                 ${s.status === 'completed'
               ? `<button class="btn btn-outline btn-sm" data-receipt-sale="${esc(s.id)}" type="button">Ticket</button>`
@@ -1520,15 +2182,40 @@ function renderPos() {
       </div>
 
       <div id="pos-ticket-card" class="card ticket-panel">
+        ${state.lastPosReceipt
+      ? `<div class="pos-express-receipt-banner">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                <div>
+                  <strong>✓ Encaissement validé • ${esc(state.lastPosReceipt.receiptHeader?.invoiceNumber || '')}</strong>
+                  <div style="font-size:12px;margin-top:3px;">
+                    Net encaissé : <strong class="mono">${esc(fmtMoney(state.lastPosReceipt.totals?.totalAmount || 0, cur))}</strong>
+                    ${Number(state.lastPosReceipt.totals?.changeAmount || 0) > 0
+          ? ` • Monnaie rendue : <strong class="mono">${esc(fmtMoney(state.lastPosReceipt.totals.changeAmount, cur))}</strong>`
+          : ''
+        }
+                  </div>
+                </div>
+                <button id="btn-pos-clear-receipt" type="button" class="btn btn-outline btn-sm" aria-label="Fermer">✕</button>
+              </div>
+              <div class="toolbar" style="margin-top:8px;">
+                <button type="button" class="btn btn-outline btn-sm" data-receipt-sale="${esc(state.lastPosReceipt.saleId)}">🖨️ Reçu</button>
+                <button type="button" class="btn btn-whatsapp btn-sm" data-wa-sale="${esc(state.lastPosReceipt.saleId)}">WhatsApp</button>
+              </div>
+            </div>`
+      : ''
+    }
+
         <div class="section-head" style="margin-bottom:0;">
           <div>
-            <h3>${sale ? `Ticket ${esc(sale.invoice_number)}` : 'Ticket POS'}</h3>
-            <span class="muted-text">${sale ? `${statusBadge(sale.status)} • ${esc(serviceModeSummary(meta))}` : 'Touchez un article'}</span>
+            <h3>${sale ? `Ticket ${esc(sale.invoice_number)}` : 'Caisse Express'}</h3>
+            <span class="muted-text">${sale ? `${statusBadge(sale.status)} • ${esc(serviceModeSummary(meta))}` : esc(serviceModeSummary(meta))}</span>
           </div>
           <div class="toolbar">
             ${sale
       ? `<button class="btn btn-whatsapp btn-sm" data-wa-sale="${esc(sale.id)}" type="button">WhatsApp</button>`
-      : ''
+      : items.length > 0
+        ? `<button id="btn-clear-draft-cart" class="btn btn-outline btn-sm" type="button">Vider</button>`
+        : ''
     }
             ${sale && sale.status === 'completed'
       ? `<button class="btn btn-outline btn-sm" data-receipt-sale="${esc(sale.id)}" type="button">Reçu</button>`
@@ -1545,167 +2232,313 @@ function renderPos() {
       : ''
     }
 
-        ${!sale
-      ? '<p class="muted-text">Touchez un produit sur la carte ou ouvrez une table depuis le Plan de Salle.</p>'
-      : `
-              ${sale.status === 'pending'
-        ? `<div class="delivery-box">
-                      <div class="service-mode-pills">
-                        <button type="button" class="service-pill ${meta.serviceMode === 'dine_in' ? 'active' : ''}" data-service-mode="dine_in">Sur place</button>
-                        <button type="button" class="service-pill ${meta.serviceMode === 'takeaway' ? 'active' : ''}" data-service-mode="takeaway">À emporter</button>
-                        <button type="button" class="service-pill ${meta.serviceMode === 'delivery' ? 'active' : ''}" data-service-mode="delivery">Livraison</button>
-                      </div>
+        ${ctx.status === 'pending'
+      ? `<div class="delivery-box">
+              <div class="service-mode-pills">
+                <button type="button" class="service-pill ${meta.serviceMode === 'dine_in' ? 'active' : ''}" data-service-mode="dine_in">Sur place</button>
+                <button type="button" class="service-pill ${meta.serviceMode === 'takeaway' ? 'active' : ''}" data-service-mode="takeaway">À emporter</button>
+                <button type="button" class="service-pill ${meta.serviceMode === 'delivery' ? 'active' : ''}" data-service-mode="delivery">Livraison</button>
+              </div>
 
-                      ${meta.serviceMode === 'dine_in'
+              ${meta.serviceMode === 'dine_in'
           ? `<div class="field-row">
-                              <div class="field">
-                                <label>Table attribuée</label>
-                                <select id="pos-table-select">
-                                  <option value="">Comptoir / Libre</option>
-                                  ${getActiveFloorTables().map(
+                      <div class="field">
+                        <label>Table attribuée</label>
+                        <select id="pos-table-select">
+                          <option value="">Comptoir / Libre</option>
+                          ${getActiveFloorTables().map(
             (t) =>
               `<option value="${esc(t.code)}" ${meta.tableCode === t.code ? 'selected' : ''}>${esc(t.name)} (${esc(t.zone)})</option>`
           ).join('')}
-                                </select>
-                              </div>
-                              <div class="field">
-                                <label>Statut table</label>
-                                <select id="pos-table-state">
-                                  <option value="occupied" ${meta.tableState !== 'bill_requested' ? 'selected' : ''}>Occupée</option>
-                                  <option value="bill_requested" ${meta.tableState === 'bill_requested' ? 'selected' : ''}>Addition en cours</option>
-                                </select>
-                              </div>
-                            </div>`
-          : `<form id="pos-delivery-form" class="form-stack" style="gap:8px;">
-                              <div class="field-row">
-                                <div class="field">
-                                  <label>Client</label>
-                                  <input id="deliv-name" class="input-inline" placeholder="Nom client" value="${esc(meta.customerName)}" />
-                                </div>
-                                <div class="field">
-                                  <label>Tél WhatsApp (+221 / +224)</label>
-                                  <input id="deliv-phone" class="input-inline" placeholder="+221 77 000 00 00" value="${esc(meta.customerPhone)}" />
-                                </div>
-                              </div>
-                              ${meta.serviceMode === 'delivery'
-            ? `<div class="field-row">
-                                      <div class="field">
-                                        <label>Zone / Quartier</label>
-                                        <input id="deliv-zone" class="input-inline" placeholder="Ex: Almadies / Kaloum" value="${esc(meta.deliveryZone)}" />
-                                      </div>
-                                      <div class="field">
-                                        <label>Frais livraison (${esc(cur)})</label>
-                                        <input id="deliv-fee" class="input-inline" type="number" min="0" step="100" value="${esc(meta.deliveryFee || 0)}" />
-                                      </div>
-                                    </div>
-                                    <div class="field">
-                                      <label>Livreur assigné</label>
-                                      <input id="deliv-courier" class="input-inline" placeholder="Ex: Moussa (Moto 2)" value="${esc(meta.courierName)}" />
-                                    </div>`
-            : ''
-          }
-                              <div class="toolbar">
-                                <button type="submit" class="btn btn-outline btn-sm">Enregistrer infos</button>
-                                ${meta.serviceMode === 'delivery'
-            ? `<button id="btn-add-deliv-fee" type="button" class="btn btn-amber btn-sm">+ Ajouter frais au ticket</button>`
-            : ''
-          }
-                              </div>
-                            </form>`
-        }
-                    </div>`
-        : ''
-      }
-
-              <div>
-                ${(sale.items || []).length === 0
-        ? '<p class="muted-text">Ticket vide — touchez un produit pour l\'ajouter.</p>'
-        : sale.items
-          .map(
-            (it) => `<div class="ticket-item">
-                            <div class="ticket-item-info">
-                              <div class="ticket-item-name">${esc(it.product_name)}</div>
-                              <div class="muted-text mono">${esc(fmtMoney(it.unit_price, cur))} / ${esc(it.unit)}</div>
-                            </div>
-                            <div class="toolbar">
-                              ${sale.status === 'pending'
-                ? `<div class="qty-stepper">
-                                      <button type="button" class="qty-btn" data-step-item="${esc(it.id)}" data-prod="${esc(it.product_id)}" data-qty="${esc(it.quantity)}" data-price="${esc(it.unit_price)}" data-delta="-1">−</button>
-                                      <span class="qty-val">${esc(fmtQty(it.quantity))}</span>
-                                      <button type="button" class="qty-btn" data-step-item="${esc(it.id)}" data-prod="${esc(it.product_id)}" data-qty="${esc(it.quantity)}" data-price="${esc(it.unit_price)}" data-delta="1">+</button>
-                                    </div>`
-                : `<span class="mono">x${esc(fmtQty(it.quantity))}</span>`
-              }
-                              <span class="mono" style="min-width:74px;text-align:right;"><strong>${esc(fmtMoney(it.subtotal, cur))}</strong></span>
-                              ${sale.status === 'pending'
-                ? `<button class="btn btn-danger btn-sm" data-del-sale-item="${esc(it.id)}" type="button" aria-label="Retirer">&times;</button>`
-                : ''
-              }
-                            </div>
-                          </div>`
-          )
-          .join('')
-      }
-              </div>
-
-              ${sale.status === 'pending'
-        ? `<form id="sale-discount-form" class="toolbar">
-                      <input id="sale-discount-input" class="input-inline" type="number" step="0.01" min="0" value="${esc(summary.discount)}" placeholder="Remise" style="flex:1;" />
-                      <button type="submit" class="btn btn-outline">Appliquer remise</button>
-                    </form>`
-        : ''
-      }
-
-              <div class="summary-lines">
-                <div class="summary-line"><span>Sous-total</span><span class="mono">${esc(fmtMoney(summary.subtotal, cur))}</span></div>
-                <div class="summary-line"><span>Remise</span><span class="mono">- ${esc(fmtMoney(summary.discount, cur))}</span></div>
-                <div class="summary-line"><span>TVA (${summary.taxRate}%)</span><span class="mono">${esc(fmtMoney(summary.tax, cur))}</span></div>
-                <div class="summary-line summary-total"><span>Total à payer</span><span class="mono">${esc(fmtMoney(summary.total, cur))}</span></div>
-                <div class="summary-line"><span>Encaissé</span><span class="mono" style="color:var(--success)">${esc(fmtMoney(summary.paid, cur))}</span></div>
-                <div class="summary-line"><span>Reste dû</span><span class="mono" style="color:var(--primary)"><strong>${esc(fmtMoney(summary.remaining, cur))}</strong></span></div>
-              </div>
-
-              ${(sale.payments || []).length > 0
-        ? `<div class="muted-text" style="font-size:12px;">
-                      <strong>Règlements :</strong>
-                      ${sale.payments
-          .map((p) => `<div>• ${esc(methodLabel(p.payment_method, p.reference))} : <span class="mono">${esc(fmtMoney(p.amount, cur))}</span></div>`)
-          .join('')}
-                    </div>`
-        : ''
-      }
-
-              ${sale.status === 'pending'
-        ? `<form id="sale-payment-form" class="form-stack">
+                        </select>
+                      </div>
                       <div class="field">
-                        <label>Mode de règlement (Sénégal / Guinée)</label>
-                        <div class="method-pills">
-                          ${PAYMENT_CHANNELS.map(
-          (ch) =>
-            `<button type="button" class="method-pill ${state.payChannel === ch.id ? 'active' : ''}" data-pay-channel="${ch.id}">${esc(ch.label)}</button>`
-        ).join('')}
+                        <label>Statut table</label>
+                        <select id="pos-table-state">
+                          <option value="occupied" ${meta.tableState !== 'bill_requested' ? 'selected' : ''}>Occupée</option>
+                          <option value="bill_requested" ${meta.tableState === 'bill_requested' ? 'selected' : ''}>Addition en cours</option>
+                        </select>
+                      </div>
+                    </div>`
+          : `<form id="pos-delivery-form" class="form-stack" style="gap:8px;">
+                      <div class="field-row">
+                        <div class="field">
+                          <label>Client</label>
+                          <input id="deliv-name" class="input-inline" placeholder="Nom client" value="${esc(meta.customerName)}" />
+                        </div>
+                        <div class="field">
+                          <label>Tél WhatsApp (+221 / +224)</label>
+                          <input id="deliv-phone" class="input-inline" placeholder="+221 77 000 00 00" value="${esc(meta.customerPhone)}" />
                         </div>
                       </div>
-                      <div class="field">
-                        <label>Montant encaissé (${esc(cur)})</label>
-                        <input id="pay-amount" type="number" step="0.01" min="0.01" required value="${summary.remaining > 0 ? summary.remaining : ''}" />
-                      </div>
-                      <div class="field-row">
-                        <button type="submit" class="btn btn-amber">Encaisser paiement</button>
-                        <button id="btn-complete-sale" type="button" class="btn btn-success" ${(sale.items || []).length === 0 ? 'disabled' : ''}>
-                          Finaliser &amp; Déstocker
-                        </button>
-                      </div>
+                      ${meta.serviceMode === 'delivery'
+            ? `<div class="field-row">
+                              <div class="field">
+                                <label>Zone / Quartier</label>
+                                <input id="deliv-zone" class="input-inline" placeholder="Ex: Almadies / Kaloum" value="${esc(meta.deliveryZone)}" />
+                              </div>
+                              <div class="field">
+                                <label>Frais livraison inclus (${esc(cur)})</label>
+                                <input id="deliv-fee" class="input-inline" type="number" min="0" step="100" value="${esc(summary.deliveryFee)}" />
+                              </div>
+                            </div>
+                            <div class="field">
+                              <label>Livreur assigné</label>
+                              <input id="deliv-courier" class="input-inline" placeholder="Ex: Moussa (Moto 2)" value="${esc(meta.courierName)}" />
+                            </div>`
+            : ''
+          }
+                      ${sale
+            ? `<div class="toolbar">
+                              <button type="submit" class="btn btn-outline btn-sm">Enregistrer infos</button>
+                            </div>`
+            : ''
+          }
                     </form>`
-        : `<button type="button" class="btn btn-whatsapp btn-full" data-wa-sale="${esc(sale.id)}">
-                      Générer Récap WhatsApp
-                    </button>`
-      }
-            `
+        }
+            </div>`
+      : ''
+    }
+
+        <div>
+          ${items.length === 0
+      ? renderIllustratedEmptyState({
+          kind: 'pos_cart',
+          title: 'Panier prêt pour l’encaissement',
+          subtitle: 'Touchez un plat, une pâtisserie ou une boisson à gauche pour l’ajouter.',
+          compact: true,
+        })
+      : items
+        .map(
+          (it, idx) => `<div class="ticket-item">
+                          <div class="ticket-item-info">
+                            <div class="ticket-item-name">${esc(it.product_name)}</div>
+                            <div class="muted-text mono">${esc(fmtMoney(it.unit_price, cur))} / ${esc(it.unit)}</div>
+                          </div>
+                          <div class="toolbar">
+                            ${ctx.status === 'pending'
+              ? `<div class="qty-stepper">
+                                    <button type="button" class="qty-btn" data-step-item="${esc(it.id || String(idx))}" data-prod="${esc(it.product_id)}" data-qty="${esc(it.quantity)}" data-price="${esc(it.unit_price)}" data-delta="-1">−</button>
+                                    <span class="qty-val">${esc(fmtQty(it.quantity))}</span>
+                                    <button type="button" class="qty-btn" data-step-item="${esc(it.id || String(idx))}" data-prod="${esc(it.product_id)}" data-qty="${esc(it.quantity)}" data-price="${esc(it.unit_price)}" data-delta="1">+</button>
+                                  </div>`
+              : `<span class="mono">x${esc(fmtQty(it.quantity))}</span>`
+            }
+                            <span class="mono" style="min-width:74px;text-align:right;"><strong>${esc(fmtMoney(it.subtotal, cur))}</strong></span>
+                            ${ctx.status === 'pending'
+              ? `<button class="btn btn-danger btn-sm" data-del-sale-item="${esc(it.id || '')}" data-prod-id="${esc(it.product_id)}" type="button" aria-label="Retirer">&times;</button>`
+              : ''
+            }
+                          </div>
+                        </div>`
+        )
+        .join('')
+    }
+        </div>
+
+        ${ctx.status === 'pending' && items.length > 0
+      ? `<form id="sale-discount-form" class="toolbar">
+                <input id="sale-discount-input" class="input-inline" type="number" step="0.01" min="0" value="${esc(summary.discount)}" placeholder="Remise" style="flex:1;" />
+                <button type="submit" class="btn btn-outline">Appliquer remise</button>
+              </form>`
+      : ''
+    }
+
+        <div class="summary-lines">
+          <div class="summary-line"><span>Sous-total articles</span><span id="pos-sum-subtotal" class="mono">${esc(fmtMoney(summary.subtotal, cur))}</span></div>
+          ${summary.deliveryFee > 0 || meta.serviceMode === 'delivery'
+      ? `<div class="summary-line"><span>Frais de livraison</span><span id="pos-sum-delivery" class="mono">${esc(fmtMoney(summary.deliveryFee, cur))}</span></div>`
+      : `<span id="pos-sum-delivery" style="display:none;"></span>`
+    }
+          <div class="summary-line"><span>Remise</span><span id="pos-sum-discount" class="mono">- ${esc(fmtMoney(summary.discount, cur))}</span></div>
+          <div class="summary-line"><span>TVA (${summary.taxRate}%)</span><span id="pos-sum-tax" class="mono">${esc(fmtMoney(summary.tax, cur))}</span></div>
+          <div class="summary-line summary-total"><span>Total à payer</span><span id="pos-sum-total" class="mono">${esc(fmtMoney(summary.total, cur))}</span></div>
+          ${summary.paid > 0
+      ? `<div class="summary-line"><span>Déjà encaissé</span><span class="mono" style="color:var(--success)">${esc(fmtMoney(summary.paid, cur))}</span></div>`
+      : ''
+    }
+          <div class="summary-line"><span>Reste à payer</span><span id="pos-sum-remaining" class="mono" style="color:var(--primary)"><strong>${esc(fmtMoney(summary.remaining, cur))}</strong></span></div>
+        </div>
+
+        ${(ctx.payments || []).length > 0
+      ? `<div class="muted-text" style="font-size:12px;">
+                <strong>Règlements enregistrés :</strong>
+                ${ctx.payments
+        .map(
+          (p) => `<div class="payment-line-row">
+                        <span>• ${esc(methodLabel(p.payment_method, p.reference))} : <strong class="mono">${esc(fmtMoney(p.amount, cur))}</strong>${Number(p.change_amount || 0) > 0 ? ` <span class="muted-text">(reçu ${esc(fmtMoney(p.tendered_amount || p.amount, cur))}, rendu ${esc(fmtMoney(p.change_amount, cur))})</span>` : ''}</span>
+                        ${ctx.status === 'pending' && p.id
+              ? `<button type="button" class="btn btn-danger btn-sm" data-del-sale-payment="${esc(p.id)}" title="Retirer ce paiement non finalisé">× Retirer</button>`
+              : ''
+            }
+                      </div>`
+        )
+        .join('')}
+              </div>`
+      : ''
+    }
+
+        ${ctx.status === 'pending'
+      ? `<form id="sale-payment-form" class="form-stack">
+                <div class="field">
+                  <label>Mode de règlement (Sénégal / Guinée)</label>
+                  <div class="method-pills">
+                    ${PAYMENT_CHANNELS.map(
+        (ch) =>
+          `<button type="button" class="method-pill ${state.payChannel === ch.id ? 'active' : ''}" data-pay-channel="${ch.id}">${esc(ch.label)}</button>`
+      ).join('')}
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>Montant remis / encaissé (${esc(cur)})</label>
+                  <div class="quick-cash-row" style="margin-bottom:6px;">
+                    <button type="button" class="quick-cash-btn is-exact" data-quick-cash="exact" ${summary.remaining <= 0 ? 'disabled' : ''}>Exact</button>
+                    ${denoms
+        .map(
+          (amt) =>
+            `<button type="button" class="quick-cash-btn" data-quick-cash="${amt}">${esc(fmtMoney(amt, cur))}</button>`
+        )
+        .join('')}
+                  </div>
+                  <input id="pay-amount" type="number" step="0.01" min="0.01" required value="${esc(defaultTenderedVal)}" ${items.length === 0 ? 'disabled' : ''} />
+                </div>
+
+                <div id="pos-change-banner" class="pos-change-banner ${bannerState.cls}">
+                  ${bannerState.html}
+                </div>
+
+                <button id="btn-express-checkout" type="submit" class="btn btn-success btn-full" ${items.length === 0 || state.isPosSubmitting ? 'disabled' : ''}>
+                  ${state.isPosSubmitting ? 'Validation en cours...' : 'Encaisser et finaliser'}
+                </button>
+
+                ${sale && summary.remaining > 0
+          ? `<button id="btn-partial-payment" type="button" class="btn btn-amber btn-full" ${items.length === 0 || state.isPosSubmitting ? 'disabled' : ''}>
+                        Encaisser en acompte partiel
+                      </button>`
+          : !sale && items.length > 0
+            ? `<button id="btn-save-pending-sale" type="button" class="btn btn-outline btn-full" ${state.isPosSubmitting ? 'disabled' : ''}>
+                          Mettre en attente (Table / À payer plus tard)
+                        </button>`
+            : ''
+        }
+              </form>`
+      : `<button type="button" class="btn btn-whatsapp btn-full" data-wa-sale="${esc(sale.id)}">
+                Générer Récap WhatsApp
+              </button>`
     }
       </div>
     </div>
   `;
+}
+
+function buildThermalReceiptHtml(r, widthMm = 80) {
+  const cur = r.company.currency || CURRENCY();
+  const meta = parseSaleMeta(r.receiptHeader.notes);
+  const w = widthMm === 58 ? 58 : 80;
+  return `<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<title>Ticket ${esc(r.receiptHeader.invoiceNumber)}</title>
+<style>
+  @page { size: ${w}mm auto; margin: 2mm; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #fff; color: #000; }
+  body {
+    width: ${w - 4}mm;
+    margin: 0 auto;
+    padding: 1mm 0;
+    font-family: 'Courier New', Courier, monospace;
+    font-size: ${w === 58 ? '9.8px' : '11.5px'};
+    line-height: 1.35;
+    color: #000;
+    word-break: break-word;
+  }
+  .c { text-align: center; }
+  .b { font-weight: 700; }
+  .sep { border-top: 1px dashed #000; margin: 5px 0; }
+  .item { margin: 3px 0; }
+  .item-name { font-weight: 600; }
+  .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 4px; margin: 2px 0; }
+  .row span:last-child { white-space: nowrap; text-align: right; }
+  .sub { font-size: ${w === 58 ? '9px' : '10.5px'}; color: #222; }
+  .total { font-size: ${w === 58 ? '11.5px' : '13.5px'}; font-weight: 700; margin-top: 4px; }
+</style>
+</head>
+<body>
+  <div class="c b" style="font-size:${w === 58 ? '11.5px' : '13.5px'};">${esc(r.company.name)}</div>
+  <div class="c">Ticket : ${esc(r.receiptHeader.invoiceNumber)}</div>
+  <div class="c">Service : ${esc(serviceModeSummary(meta))}</div>
+  <div class="c">${esc(fmtDate(r.receiptHeader.date))}</div>
+  <div class="c">Serveur : ${esc(r.receiptHeader.serverName || 'Équipe')}</div>
+  <div class="sep"></div>
+  ${r.items
+    .map((it) => {
+      const unitP = it.unitPrice !== undefined ? it.unitPrice : (Number(it.subtotal || 0) / Math.max(Number(it.quantity || 1), 1));
+      return `<div class="item">
+        <div class="item-name">${esc(it.productName)}</div>
+        <div class="row sub"><span>${esc(fmtQty(it.quantity))} × ${esc(fmtMoney(unitP, cur))}</span><span>${esc(fmtMoney(it.subtotal, cur))}</span></div>
+      </div>`;
+    })
+    .join('')}
+  <div class="sep"></div>
+  <div class="row"><span>Sous-total</span><span>${esc(fmtMoney(r.totals.subtotal, cur))}</span></div>
+  ${Number(r.totals.deliveryFee || 0) > 0 ? `<div class="row"><span>Frais livraison</span><span>${esc(fmtMoney(r.totals.deliveryFee, cur))}</span></div>` : ''}
+  ${Number(r.totals.discountAmount || 0) > 0 ? `<div class="row"><span>Remise</span><span>-${esc(fmtMoney(r.totals.discountAmount, cur))}</span></div>` : ''}
+  <div class="row"><span>TVA (${esc(r.company.taxRate)}%)</span><span>${esc(fmtMoney(r.totals.taxAmount, cur))}</span></div>
+  <div class="row total"><span>TOTAL NET</span><span>${esc(fmtMoney(r.totals.totalAmount, cur))}</span></div>
+  <div class="sep"></div>
+  <div class="b">Règlements :</div>
+  ${r.payments
+    .map(
+      (p) => `<div class="row"><span>${esc(methodLabel(p.method, p.reference))}</span><span>${esc(fmtMoney(p.amount, cur))}</span></div>`
+    )
+    .join('')}
+  ${
+    Number(r.totals.changeAmount || 0) > 0
+      ? `<div class="row"><span>Montant remis</span><span>${esc(fmtMoney(r.totals.tenderedAmount, cur))}</span></div>
+         <div class="row b"><span>Monnaie rendue</span><span>${esc(fmtMoney(r.totals.changeAmount, cur))}</span></div>`
+      : ''
+  }
+  <div class="sep"></div>
+  <div class="c">Merci pour votre visite !</div>
+</body>
+</html>`;
+}
+
+if (typeof window !== 'undefined') {
+  window.__buildThermalReceiptHtml = buildThermalReceiptHtml;
+}
+
+function printThermalReceipt(r, widthMm = 80) {
+  const html = buildThermalReceiptHtml(r, widthMm);
+
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  document.body.appendChild(iframe);
+  const doc = iframe.contentWindow?.document;
+  if (!doc) {
+    iframe.remove();
+    window.print();
+    return;
+  }
+  doc.open();
+  doc.write(html);
+  doc.close();
+  setTimeout(() => {
+    try {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+    } finally {
+      setTimeout(() => iframe.remove(), 1500);
+    }
+  }, 150);
 }
 
 async function openQuickReceipt(saleId) {
@@ -1737,6 +2570,10 @@ async function openQuickReceipt(saleId) {
         .join('')}
           <hr/>
           <div style="display:flex;justify-content:space-between;"><span>Sous-total</span><span>${esc(fmtMoney(r.totals.subtotal, cur))}</span></div>
+          ${Number(r.totals.deliveryFee || 0) > 0
+        ? `<div style="display:flex;justify-content:space-between;"><span>Frais de livraison</span><span>${esc(fmtMoney(r.totals.deliveryFee, cur))}</span></div>`
+        : ''
+      }
           <div style="display:flex;justify-content:space-between;"><span>Remise</span><span>-${esc(fmtMoney(r.totals.discountAmount, cur))}</span></div>
           <div style="display:flex;justify-content:space-between;"><span>TVA (${esc(r.company.taxRate)}%)</span><span>${esc(fmtMoney(r.totals.taxAmount, cur))}</span></div>
           <div style="display:flex;justify-content:space-between;font-weight:700;font-size:14px;margin-top:6px;"><span>TOTAL</span><span>${esc(fmtMoney(r.totals.totalAmount, cur))}</span></div>
@@ -1750,10 +2587,16 @@ async function openQuickReceipt(saleId) {
               </div>`
         )
         .join('')}
+          ${Number(r.totals.changeAmount || 0) > 0
+        ? `<div style="display:flex;justify-content:space-between;margin-top:4px;"><span>Remis espèces</span><span>${esc(fmtMoney(r.totals.tenderedAmount, cur))}</span></div>
+               <div style="display:flex;justify-content:space-between;font-weight:600;color:#059669;"><span>Monnaie rendue</span><span>${esc(fmtMoney(r.totals.changeAmount, cur))}</span></div>`
+        : ''
+      }
         </div>
         <div class="toolbar" style="margin-top:14px;justify-content:flex-end;">
           <button id="btn-receipt-whatsapp" type="button" class="btn btn-whatsapp">Générer Récap WhatsApp</button>
-          <button type="button" class="btn btn-primary" onclick="window.print()">Imprimer</button>
+          <button id="btn-print-58mm" type="button" class="btn btn-outline">Imprimer 58mm</button>
+          <button id="btn-print-80mm" type="button" class="btn btn-primary">Imprimer 80mm</button>
         </div>
       `
     );
@@ -1761,45 +2604,78 @@ async function openQuickReceipt(saleId) {
     document.getElementById('btn-receipt-whatsapp')?.addEventListener('click', () => {
       openWhatsAppSaleModal(saleId);
     });
+    document.getElementById('btn-print-58mm')?.addEventListener('click', () => {
+      printThermalReceipt(r, 58);
+    });
+    document.getElementById('btn-print-80mm')?.addEventListener('click', () => {
+      printThermalReceipt(r, 80);
+    });
   } catch (err) {
     showToast(err.message, 'error');
   }
 }
 
-async function ensureDeliveryFeeProduct() {
-  let prod = state.products.find((p) => p.name.toLowerCase() === 'frais de livraison');
-  if (!prod) {
-    const created = await apiFetch('/api/catalog/products', {
-      method: 'POST',
-      body: {
-        name: 'Frais de Livraison',
-        productType: 'service',
-        inventoryTracking: 'none',
-        unit: 'course',
-        sellingPrice: 1500,
-        costPrice: 0,
-        minStockAlert: 0,
-      },
-    });
-    prod = created.data;
-  }
-  return prod;
-}
-
 function bindPos() {
+  const cur = CURRENCY();
+
+  const readCurrentDeliveryFields = (baseMeta) => ({
+    ...baseMeta,
+    customerName: document.getElementById('deliv-name')?.value ?? baseMeta.customerName ?? '',
+    customerPhone: document.getElementById('deliv-phone')?.value ?? baseMeta.customerPhone ?? '',
+    deliveryZone: document.getElementById('deliv-zone')?.value ?? baseMeta.deliveryZone ?? '',
+    deliveryFee:
+      baseMeta.serviceMode === 'delivery'
+        ? Math.max(0, parseFloat(document.getElementById('deliv-fee')?.value ?? baseMeta.deliveryFee ?? 0) || 0)
+        : 0,
+    courierName: document.getElementById('deliv-courier')?.value ?? baseMeta.courierName ?? '',
+  });
+
+  const refreshPosLiveSummaryDom = () => {
+    const ctx = getActivePosContext();
+    const s = ctx.summary;
+    const elSub = document.getElementById('pos-sum-subtotal');
+    const elDel = document.getElementById('pos-sum-delivery');
+    const elDisc = document.getElementById('pos-sum-discount');
+    const elTax = document.getElementById('pos-sum-tax');
+    const elTot = document.getElementById('pos-sum-total');
+    const elRem = document.getElementById('pos-sum-remaining');
+    if (elSub) elSub.textContent = fmtMoney(s.subtotal, cur);
+    if (elDel) elDel.textContent = fmtMoney(s.deliveryFee, cur);
+    if (elDisc) elDisc.textContent = `- ${fmtMoney(s.discount, cur)}`;
+    if (elTax) elTax.textContent = fmtMoney(s.tax, cur);
+    if (elTot) elTot.textContent = fmtMoney(s.total, cur);
+    if (elRem) elRem.innerHTML = `<strong>${esc(fmtMoney(s.remaining, cur))}</strong>`;
+
+    const payInput = document.getElementById('pay-amount');
+    if (payInput && state.posTenderedOverride === null) {
+      payInput.value = s.remaining > 0 ? String(s.remaining) : '';
+    }
+    const bannerEl = document.getElementById('pos-change-banner');
+    if (bannerEl) {
+      const b = evaluateChangeBannerState(s.remaining, payInput?.value ?? s.remaining, state.payChannel, cur);
+      bannerEl.className = `pos-change-banner ${b.cls}`;
+      bannerEl.innerHTML = b.html;
+    }
+  };
+
   document.getElementById('pos-search')?.addEventListener('input', (e) => {
+    const cursorPos = e.target.selectionStart ?? e.target.value.length;
     state.posFilter.search = e.target.value;
     renderRoute();
     const el = document.getElementById('pos-search');
     if (el) {
       el.focus();
-      el.setSelectionRange(el.value.length, el.value.length);
+      try {
+        el.setSelectionRange(cursorPos, cursorPos);
+      } catch {
+        // ignore
+      }
     }
   });
 
   document.querySelectorAll('[data-pos-cat]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.posFilter.categoryId = btn.dataset.posCat;
+      state.posFilter.categoryId = btn.dataset.posCat || '';
       renderRoute();
     });
   });
@@ -1810,31 +2686,54 @@ function bindPos() {
 
   document.getElementById('btn-pos-open-cash')?.addEventListener('click', () => setRoute('cash'));
 
-  document.getElementById('btn-new-sale')?.addEventListener('click', async () => {
-    try {
-      const res = await apiFetch('/api/sales', { method: 'POST', body: {} });
-      state.activeSale = { ...res.data, paidAmount: 0, items: [], payments: [] };
-      showToast(`Ticket ${res.data.invoice_number} créé`, 'success');
-      await refreshAllData();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
+  document.getElementById('btn-pos-clear-receipt')?.addEventListener('click', () => {
+    state.lastPosReceipt = null;
+    renderRoute();
+  });
+
+  document.getElementById('btn-clear-draft-cart')?.addEventListener('click', () => {
+    state.draftCart = createEmptyDraftCart();
+    state.posTenderedOverride = null;
+    renderRoute();
+  });
+
+  document.getElementById('btn-new-sale')?.addEventListener('click', () => {
+    state.activeSale = null;
+    state.draftCart = createEmptyDraftCart();
+    state.posTenderedOverride = null;
+    state.lastPosReceipt = null;
+    renderRoute();
+    showToast('Nouveau panier comptoir prêt', 'info');
   });
 
   document.querySelectorAll('[data-service-mode]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      if (!state.activeSale) return;
+      const nextMode = btn.dataset.serviceMode;
+      state.posTenderedOverride = null;
+      if (!state.activeSale) {
+        const curMeta = getActivePosContext().meta;
+        state.draftCart = {
+          ...state.draftCart,
+          ...readCurrentDeliveryFields(curMeta),
+          serviceMode: nextMode,
+          deliveryFee: nextMode === 'delivery' ? (curMeta.deliveryFee || 0) : 0,
+          ...(nextMode !== 'dine_in' ? { tableCode: '', tableName: '' } : {}),
+        };
+        renderRoute();
+        return;
+      }
       try {
         const curMeta = parseSaleMeta(state.activeSale.notes);
-        const nextMode = btn.dataset.serviceMode;
+        const nextFee = nextMode === 'delivery' ? (parseFloat(state.activeSale.delivery_fee || curMeta.deliveryFee || 0) || 0) : 0;
         const nextMeta = {
           ...curMeta,
           serviceMode: nextMode,
+          deliveryFee: nextFee,
           ...(nextMode !== 'dine_in' ? { tableCode: '', tableName: '' } : {}),
         };
         await apiFetch(`/api/sales/${state.activeSale.id}`, {
           method: 'PUT',
-          body: { notes: serializeSaleMeta(nextMeta) },
+          body: { notes: serializeSaleMeta(nextMeta), deliveryFee: nextFee },
         });
         await refreshAllData();
       } catch (err) {
@@ -1844,11 +2743,18 @@ function bindPos() {
   });
 
   const saveTableSelection = async () => {
-    if (!state.activeSale) return;
+    const code = document.getElementById('pos-table-select')?.value || '';
+    const tState = document.getElementById('pos-table-state')?.value || 'occupied';
+    const table = getActiveFloorTables().find((t) => t.code === code);
+    if (!state.activeSale) {
+      state.draftCart.serviceMode = 'dine_in';
+      state.draftCart.tableCode = code;
+      state.draftCart.tableName = table ? table.name : '';
+      state.draftCart.tableState = tState;
+      renderRoute();
+      return;
+    }
     try {
-      const code = document.getElementById('pos-table-select')?.value || '';
-      const tState = document.getElementById('pos-table-state')?.value || 'occupied';
-      const table = getActiveFloorTables().find((t) => t.code === code);
       const curMeta = parseSaleMeta(state.activeSale.notes);
       await apiFetch(`/api/sales/${state.activeSale.id}`, {
         method: 'PUT',
@@ -1872,58 +2778,67 @@ function bindPos() {
   document.getElementById('pos-table-select')?.addEventListener('change', saveTableSelection);
   document.getElementById('pos-table-state')?.addEventListener('change', saveTableSelection);
 
-  document.getElementById('pos-delivery-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
+  const delivFeeInput = document.getElementById('deliv-fee');
+  delivFeeInput?.addEventListener('input', () => {
+    const val = Math.max(0, parseFloat(delivFeeInput.value || '0') || 0);
+    if (!state.activeSale) {
+      state.draftCart.deliveryFee = val;
+    } else {
+      state.activeSale.delivery_fee = val;
+      const curMeta = parseSaleMeta(state.activeSale.notes);
+      state.activeSale.notes = serializeSaleMeta({ ...curMeta, deliveryFee: val });
+    }
+    refreshPosLiveSummaryDom();
+  });
+
+  const persistDeliveryFieldsOnActiveSale = async (silentToast = false) => {
+    if (!state.activeSale) {
+      state.draftCart = {
+        ...state.draftCart,
+        ...readCurrentDeliveryFields(getActivePosContext().meta),
+      };
+      refreshPosLiveSummaryDom();
+      return;
+    }
+    const curMeta = parseSaleMeta(state.activeSale.notes);
+    const nextMeta = readCurrentDeliveryFields(curMeta);
+    await apiFetch(`/api/sales/${state.activeSale.id}`, {
+      method: 'PUT',
+      body: {
+        notes: serializeSaleMeta(nextMeta),
+        deliveryFee: nextMeta.deliveryFee,
+      },
+    });
+    if (!silentToast) {
+      showToast('Informations client / livraison enregistrées', 'success');
+    }
+  };
+
+  delivFeeInput?.addEventListener('change', async () => {
     if (!state.activeSale) return;
     try {
-      const curMeta = parseSaleMeta(state.activeSale.notes);
-      const nextMeta = {
-        ...curMeta,
-        customerName: document.getElementById('deliv-name')?.value || '',
-        customerPhone: document.getElementById('deliv-phone')?.value || '',
-        deliveryZone: document.getElementById('deliv-zone')?.value || '',
-        deliveryFee: parseFloat(document.getElementById('deliv-fee')?.value || '0') || 0,
-        courierName: document.getElementById('deliv-courier')?.value || '',
-      };
-      await apiFetch(`/api/sales/${state.activeSale.id}`, {
-        method: 'PUT',
-        body: { notes: serializeSaleMeta(nextMeta) },
-      });
-      showToast('Informations client / livraison enregistrées', 'success');
+      await persistDeliveryFieldsOnActiveSale(true);
       await refreshAllData();
     } catch (err) {
       showToast(err.message, 'error');
     }
   });
 
-  document.getElementById('btn-add-deliv-fee')?.addEventListener('click', async () => {
-    if (!state.activeSale) return;
-    try {
-      const fee = parseFloat(document.getElementById('deliv-fee')?.value || '0');
-      if (!fee || fee <= 0) {
-        showToast('Saisissez des frais de livraison supérieurs à 0', 'warning');
-        return;
+  ['deliv-name', 'deliv-phone', 'deliv-zone', 'deliv-courier'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('change', () => {
+      if (!state.activeSale) {
+        state.draftCart = {
+          ...state.draftCart,
+          ...readCurrentDeliveryFields(getActivePosContext().meta),
+        };
       }
-      const curMeta = parseSaleMeta(state.activeSale.notes);
-      await apiFetch(`/api/sales/${state.activeSale.id}`, {
-        method: 'PUT',
-        body: {
-          notes: serializeSaleMeta({
-            ...curMeta,
-            customerName: document.getElementById('deliv-name')?.value || curMeta.customerName,
-            customerPhone: document.getElementById('deliv-phone')?.value || curMeta.customerPhone,
-            deliveryZone: document.getElementById('deliv-zone')?.value || curMeta.deliveryZone,
-            deliveryFee: fee,
-            courierName: document.getElementById('deliv-courier')?.value || curMeta.courierName,
-          }),
-        },
-      });
-      const feeProd = await ensureDeliveryFeeProduct();
-      await apiFetch(`/api/sales/${state.activeSale.id}/items`, {
-        method: 'POST',
-        body: { productId: feeProd.id, quantity: 1, unitPrice: fee },
-      });
-      showToast(`Frais de livraison (${fmtMoney(fee, CURRENCY())}) ajoutés au ticket`, 'success');
+    });
+  });
+
+  document.getElementById('pos-delivery-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await persistDeliveryFieldsOnActiveSale(false);
       await refreshAllData();
     } catch (err) {
       showToast(err.message, 'error');
@@ -1932,12 +2847,34 @@ function bindPos() {
 
   document.querySelectorAll('[data-pos-add]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      try {
-        if (!state.activeSale || state.activeSale.status !== 'pending') {
-          const created = await apiFetch('/api/sales', { method: 'POST', body: {} });
-          state.activeSale = { ...created.data, items: [], payments: [], paidAmount: 0 };
+      const prodId = btn.dataset.posAdd;
+      const prod = getSellablePosProducts().find((p) => p.id === prodId);
+      if (!prod) return;
+      state.posTenderedOverride = null;
+
+      if (!state.activeSale || state.activeSale.status !== 'pending') {
+        state.activeSale = null;
+        const existing = (state.draftCart.items || []).find((it) => it.product_id === prodId);
+        const unitPrice = parseFloat(prod.selling_price || 0);
+        if (existing) {
+          existing.quantity = Math.round((parseFloat(existing.quantity) + 1) * 1000) / 1000;
+          existing.subtotal = Math.round(existing.quantity * unitPrice * 100) / 100;
+        } else {
+          state.draftCart.items.push({
+            id: `draft-${prod.id}`,
+            product_id: prod.id,
+            product_name: prod.name,
+            unit: prod.unit,
+            unit_price: unitPrice,
+            quantity: 1,
+            subtotal: unitPrice,
+          });
         }
-        const prodId = btn.dataset.posAdd;
+        renderRoute();
+        return;
+      }
+
+      try {
         const existing = (state.activeSale.items || []).find((it) => it.product_id === prodId);
         if (existing) {
           const nextQty = Math.round((parseFloat(existing.quantity) + 1) * 1000) / 1000;
@@ -1961,14 +2898,30 @@ function bindPos() {
 
   document.querySelectorAll('[data-step-item]').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      const prodId = btn.dataset.prod;
+      const curQty = parseFloat(btn.dataset.qty);
+      const unitPrice = parseFloat(btn.dataset.price);
+      const delta = parseFloat(btn.dataset.delta);
+      const nextQty = Math.round((curQty + delta) * 1000) / 1000;
+      state.posTenderedOverride = null;
+
+      if (!state.activeSale) {
+        const list = state.draftCart.items || [];
+        const idx = list.findIndex((it) => it.product_id === prodId);
+        if (idx >= 0) {
+          if (nextQty <= 0) {
+            list.splice(idx, 1);
+          } else {
+            list[idx].quantity = nextQty;
+            list[idx].subtotal = Math.round(nextQty * unitPrice * 100) / 100;
+          }
+        }
+        renderRoute();
+        return;
+      }
+
       try {
         const itemId = btn.dataset.stepItem;
-        const prodId = btn.dataset.prod;
-        const curQty = parseFloat(btn.dataset.qty);
-        const unitPrice = parseFloat(btn.dataset.price);
-        const delta = parseFloat(btn.dataset.delta);
-        const nextQty = Math.round((curQty + delta) * 1000) / 1000;
-
         await apiFetch(`/api/sales/${state.activeSale.id}/items/${itemId}`, { method: 'DELETE' });
         if (nextQty > 0) {
           await apiFetch(`/api/sales/${state.activeSale.id}/items`, {
@@ -1988,6 +2941,7 @@ function bindPos() {
       try {
         const res = await apiFetch(`/api/sales/${btn.dataset.selectSale}`);
         state.activeSale = res.data;
+        state.posTenderedOverride = null;
         renderRoute();
         document.getElementById('pos-ticket-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       } catch (err) {
@@ -1998,10 +2952,33 @@ function bindPos() {
 
   document.querySelectorAll('[data-del-sale-item]').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      state.posTenderedOverride = null;
+      if (!state.activeSale) {
+        const prodId = btn.dataset.prodId;
+        state.draftCart.items = (state.draftCart.items || []).filter((it) => it.product_id !== prodId);
+        renderRoute();
+        return;
+      }
       try {
         await apiFetch(`/api/sales/${state.activeSale.id}/items/${btn.dataset.delSaleItem}`, {
           method: 'DELETE',
         });
+        await refreshAllData();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-del-sale-payment]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!state.activeSale) return;
+      try {
+        await apiFetch(`/api/sales/${state.activeSale.id}/payments/${btn.dataset.delSalePayment}`, {
+          method: 'DELETE',
+        });
+        state.posTenderedOverride = null;
+        showToast('Paiement retiré du ticket en attente', 'info');
         await refreshAllData();
       } catch (err) {
         showToast(err.message, 'error');
@@ -2015,13 +2992,55 @@ function bindPos() {
       document.querySelectorAll('[data-pay-channel]').forEach((b) => {
         b.classList.toggle('active', b.dataset.payChannel === state.payChannel);
       });
+      if (state.payChannel !== 'cash') {
+        const ctx = getActivePosContext();
+        state.posTenderedOverride = null;
+        const payInp = document.getElementById('pay-amount');
+        if (payInp && ctx.summary.remaining > 0) {
+          payInp.value = String(ctx.summary.remaining);
+        }
+      }
+      refreshPosLiveSummaryDom();
+    });
+  });
+
+  const payAmountInput = document.getElementById('pay-amount');
+  payAmountInput?.addEventListener('input', () => {
+    state.posTenderedOverride = payAmountInput.value === '' ? null : payAmountInput.value;
+    refreshPosLiveSummaryDom();
+  });
+
+  document.querySelectorAll('[data-quick-cash]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ctx = getActivePosContext();
+      const raw = btn.dataset.quickCash;
+      if (raw === 'exact') {
+        state.posTenderedOverride = ctx.summary.remaining;
+        if (payAmountInput) payAmountInput.value = String(ctx.summary.remaining);
+      } else {
+        state.payChannel = 'cash';
+        document.querySelectorAll('[data-pay-channel]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.payChannel === 'cash');
+        });
+        const num = parseFloat(raw);
+        state.posTenderedOverride = num;
+        if (payAmountInput) payAmountInput.value = String(num);
+      }
+      refreshPosLiveSummaryDom();
     });
   });
 
   document.getElementById('sale-discount-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const discountAmount = Math.max(0, parseFloat(document.getElementById('sale-discount-input').value || '0') || 0);
+    state.posTenderedOverride = null;
+    if (!state.activeSale) {
+      state.draftCart.discountAmount = discountAmount;
+      showToast('Remise appliquée au panier', 'success');
+      renderRoute();
+      return;
+    }
     try {
-      const discountAmount = parseFloat(document.getElementById('sale-discount-input').value || '0');
       await apiFetch(`/api/sales/${state.activeSale.id}`, {
         method: 'PUT',
         body: { discountAmount },
@@ -2033,31 +3052,176 @@ function bindPos() {
     }
   });
 
-  document.getElementById('sale-payment-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
+  document.getElementById('btn-save-pending-sale')?.addEventListener('click', async () => {
+    if (state.isPosSubmitting) return;
+    const ctx = getActivePosContext();
+    if (ctx.items.length === 0) return;
+    state.isPosSubmitting = true;
+    renderRoute();
     try {
-      const amount = parseFloat(document.getElementById('pay-amount').value);
-      const ch = PAYMENT_CHANNELS.find((c) => c.id === state.payChannel) || PAYMENT_CHANNELS[0];
-      await apiFetch(`/api/sales/${state.activeSale.id}/payments`, {
+      const latestMeta = readCurrentDeliveryFields(ctx.meta);
+      const created = await apiFetch('/api/sales', {
         method: 'POST',
-        body: { amount, paymentMethod: ch.apiMethod, reference: ch.ref },
+        body: {
+          notes: serializeSaleMeta(latestMeta),
+          discountAmount: ctx.summary.discount,
+          deliveryFee: latestMeta.serviceMode === 'delivery' ? latestMeta.deliveryFee : 0,
+        },
       });
-      showToast(`Paiement ${ch.label} enregistré`, 'success');
+      const saleId = created.data.id;
+      for (const it of ctx.items) {
+        await apiFetch(`/api/sales/${saleId}/items`, {
+          method: 'POST',
+          body: { productId: it.product_id, quantity: it.quantity, unitPrice: it.unit_price },
+        });
+      }
+      const detail = await apiFetch(`/api/sales/${saleId}`);
+      state.activeSale = detail.data;
+      state.draftCart = createEmptyDraftCart();
+      state.posTenderedOverride = null;
+      showToast(`Ticket ${created.data.invoice_number} enregistré en attente`, 'success');
       await refreshAllData();
     } catch (err) {
       showToast(err.message, 'error');
+    } finally {
+      state.isPosSubmitting = false;
+      renderRoute();
     }
   });
 
-  document.getElementById('btn-complete-sale')?.addEventListener('click', async () => {
+  document.getElementById('btn-partial-payment')?.addEventListener('click', async () => {
+    if (!state.activeSale || state.isPosSubmitting) return;
+    const tenderedAmount = parseFloat(document.getElementById('pay-amount')?.value || '0');
+    const ch = PAYMENT_CHANNELS.find((c) => c.id === state.payChannel) || PAYMENT_CHANNELS[0];
+    if (!Number.isFinite(tenderedAmount) || tenderedAmount <= 0) {
+      showToast('Saisissez un montant valide pour l’acompte.', 'warning');
+      return;
+    }
+    state.isPosSubmitting = true;
+    renderRoute();
     try {
-      const saleId = state.activeSale.id;
-      await apiFetch(`/api/sales/${saleId}/complete`, { method: 'POST' });
-      showToast('Vente finalisée et stock mis à jour !', 'success');
+      await apiFetch(`/api/sales/${state.activeSale.id}/payments`, {
+        method: 'POST',
+        body: {
+          amount: tenderedAmount,
+          tenderedAmount,
+          paymentMethod: ch.apiMethod,
+          reference: ch.ref,
+        },
+      });
+      state.posTenderedOverride = null;
+      showToast(`Acompte ${ch.label} enregistré`, 'success');
       await refreshAllData();
-      await openQuickReceipt(saleId);
     } catch (err) {
       showToast(err.message, 'error');
+    } finally {
+      state.isPosSubmitting = false;
+      renderRoute();
+    }
+  });
+
+  document.getElementById('sale-payment-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (state.isPosSubmitting) return;
+
+    const ctx = getActivePosContext();
+    if (ctx.items.length === 0) {
+      showToast('Ajoutez au moins un article avant d’encaisser.', 'warning');
+      return;
+    }
+
+    const tenderedAmount = parseFloat(document.getElementById('pay-amount')?.value || '0');
+    const ch = PAYMENT_CHANNELS.find((c) => c.id === state.payChannel) || PAYMENT_CHANNELS[0];
+
+    if (ctx.summary.remaining > 0) {
+      if (!Number.isFinite(tenderedAmount) || tenderedAmount <= 0) {
+        showToast('Saisissez un montant encaissé supérieur à 0.', 'warning');
+        return;
+      }
+      if (tenderedAmount + 0.01 < ctx.summary.remaining) {
+        showToast(
+          `Montant insuffisant : il manque ${fmtMoney(ctx.summary.remaining - tenderedAmount, cur)} pour finaliser.`,
+          'warning'
+        );
+        return;
+      }
+      if (ch.apiMethod !== 'cash' && tenderedAmount > ctx.summary.remaining + 0.01) {
+        showToast(
+          'Pour Wave, Orange Money, Carte ou Virement, saisissez le montant exact (le rendu de monnaie est réservé aux espèces).',
+          'warning'
+        );
+        return;
+      }
+    }
+
+    state.isPosSubmitting = true;
+    const submitBtn = document.getElementById('btn-express-checkout');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Validation en cours...';
+    }
+
+    try {
+      const latestMeta = readCurrentDeliveryFields(ctx.meta);
+      const effectiveFee = latestMeta.serviceMode === 'delivery' ? latestMeta.deliveryFee : 0;
+      const discountInputEl = document.getElementById('sale-discount-input');
+      const latestDiscount = discountInputEl
+        ? Math.max(0, parseFloat(discountInputEl.value || '0') || 0)
+        : ctx.summary.discount;
+
+      let res;
+      if (!state.activeSale) {
+        res = await apiFetch('/api/sales/express', {
+          method: 'POST',
+          body: {
+            notes: serializeSaleMeta(latestMeta),
+            discountAmount: latestDiscount,
+            deliveryFee: effectiveFee,
+            items: ctx.items.map((it) => ({
+              productId: it.product_id,
+              quantity: it.quantity,
+              unitPrice: it.unit_price,
+            })),
+            paymentMethod: ch.apiMethod,
+            amount: tenderedAmount,
+            tenderedAmount,
+            reference: ch.ref,
+          },
+        });
+      } else {
+        res = await apiFetch(`/api/sales/${state.activeSale.id}/checkout-express`, {
+          method: 'POST',
+          body: {
+            notes: serializeSaleMeta(latestMeta),
+            discountAmount: latestDiscount,
+            deliveryFee: effectiveFee,
+            paymentMethod: ctx.summary.remaining > 0 ? ch.apiMethod : undefined,
+            amount: ctx.summary.remaining > 0 ? tenderedAmount : undefined,
+            tenderedAmount: ctx.summary.remaining > 0 ? tenderedAmount : undefined,
+            reference: ch.ref,
+          },
+        });
+      }
+
+      const receipt = res.data;
+      const changeGiven = Number(receipt?.totals?.changeAmount || 0);
+      state.lastPosReceipt = receipt;
+      state.activeSale = null;
+      state.draftCart = createEmptyDraftCart();
+      state.posTenderedOverride = null;
+
+      showToast(
+        changeGiven > 0
+          ? `Vente ${receipt.receiptHeader.invoiceNumber} finalisée ! Monnaie à rendre : ${fmtMoney(changeGiven, cur)}`
+          : `Vente ${receipt.receiptHeader.invoiceNumber} finalisée avec succès !`,
+        'success'
+      );
+      await refreshAllData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      state.isPosSubmitting = false;
+      renderRoute();
     }
   });
 
@@ -2090,6 +3254,9 @@ function bindPos() {
             method: 'POST',
             body: { reason },
           });
+          if (state.activeSale?.id === saleId) {
+            state.activeSale = null;
+          }
           closeModal();
           showToast('Vente annulée', 'success');
           await refreshAllData();
@@ -2106,6 +3273,8 @@ function renderCatalog() {
   const cur = CURRENCY();
   const sub = state.subtabs.catalog;
   const canWrite = can('catalog:write');
+  const canDelete = can('catalog:delete');
+  const canWriteRecipes = can('recipes:write');
 
   return `
     <div class="subtabs">
@@ -2171,27 +3340,61 @@ function renderCatalog() {
                     <input id="prod-alert" type="number" step="0.01" min="0" value="5" />
                   </div>
                 </div>
+                <div class="field">
+                  <label>Description courte (optionnel)</label>
+                  <input id="prod-desc" placeholder="Ex: Feuilletage pur beurre, pâte à choux..." />
+                </div>
+                <div class="field">
+                  <label>Photo du produit (JPG, PNG, WebP — optionnel)</label>
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <input id="prod-photo-file" type="file" accept="image/jpeg,image/png,image/webp" style="flex:1;" />
+                    ${state.prodDraftImageUrl ? `<button type="button" id="btn-prod-photo-clear" class="btn btn-outline btn-sm">Supprimer photo</button>` : ''}
+                  </div>
+                  <div id="prod-photo-preview-wrap" style="margin-top:6px;">
+                    ${state.prodDraftImageUrl ? `<img src="${esc(state.prodDraftImageUrl)}" alt="Aperçu" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />` : ''}
+                  </div>
+                </div>
                 <button type="submit" class="btn btn-primary">Créer le produit</button>
               </form>
             </div>` : ''}
 
             <div class="card">
-              <div class="section-head"><h3>Catalogue produits</h3></div>
+              <div class="section-head">
+                <h3>Catalogue produits</h3>
+                ${canWrite ? `<div class="toolbar" style="margin:0;gap:6px;">
+                  <button id="btn-catalog-csv-import" type="button" class="btn btn-outline btn-sm">Import CSV / Excel</button>
+                  <button id="btn-catalog-starter-packs" type="button" class="btn btn-outline btn-sm">Packs Catalogue</button>
+                </div>` : ''}
+              </div>
               <div class="table-wrap">
                 <table class="responsive-table">
                   <thead><tr><th>Nom</th><th>Suivi</th><th>Prix Vente</th><th>PMP</th><th>Stock</th>${canWrite ? '<th></th>' : ''}</tr></thead>
                   <tbody>
                     ${state.products.length === 0
-        ? `<tr><td colspan="${canWrite ? 6 : 5}" class="muted-text">Aucun produit enregistré.</td></tr>`
+        ? `<tr><td colspan="${(canWrite || canDelete) ? 6 : 5}">${renderIllustratedEmptyState({
+            kind: 'catalog',
+            title: 'Votre catalogue produits est encore vide',
+            subtitle: 'Créez votre premier article ci-contre, importez un fichier Excel/CSV ou utilisez un pack métier.',
+            ctaId: canWrite ? 'btn-empty-focus-prod' : '',
+            ctaLabel: canWrite ? 'Ajouter mon premier produit' : '',
+          })}</td></tr>`
         : state.products
           .map(
             (p) => `<tr>
-                                <td data-label="Produit"><strong>${esc(p.name)}</strong><div class="muted-text" style="font-size:11px;">${esc(p.category_name || '—')}</div></td>
-                                <td data-label="Suivi"><span class="status-pill status-neutral">${esc(p.inventory_tracking)}</span></td>
+                                <td data-label="Produit">
+                                  <div style="display:flex;align-items:center;gap:8px;">
+                                    ${p.image_url ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" style="width:36px;height:36px;border-radius:6px;object-fit:cover;flex-shrink:0;" />` : ''}
+                                    <div>
+                                      <strong>${esc(p.name)}</strong>
+                                      <div class="muted-text" style="font-size:11px;">${esc(p.category_name || '—')}</div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td data-label="Suivi"><span class="status-pill status-neutral">${esc(fmtTrackingLabel(p.inventory_tracking))}</span></td>
                                 <td data-label="Prix Vente" class="mono">${esc(fmtMoney(p.selling_price, cur))}</td>
                                 <td data-label="PMP" class="mono">${esc(fmtMoney(p.cost_price, cur))}</td>
                                 <td data-label="Stock" class="mono">${p.inventory_tracking === 'none' ? '—' : esc(fmtQty(p.current_stock) + ' ' + p.unit)}</td>
-                                ${canWrite ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button><button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button></td>` : ''}
+                                ${(canWrite || canDelete) ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
                               </tr>`
           )
           .join('')
@@ -2205,8 +3408,8 @@ function renderCatalog() {
     }
 
     ${sub === 'categories'
-      ? `<div class="two-col">
-            <div class="card">
+      ? `<div class="${canWrite ? 'two-col' : ''}">
+            ${canWrite ? `<div class="card">
               <div class="section-head"><h3>Nouvelle catégorie</h3></div>
               <form id="category-create-form" class="form-stack">
                 <div class="field">
@@ -2219,17 +3422,23 @@ function renderCatalog() {
                 </div>
                 <button type="submit" class="btn btn-primary">Créer la catégorie</button>
               </form>
-            </div>
+            </div>` : ''}
             <div class="card">
               <div class="section-head"><h3>Catégories enregistrées</h3></div>
               <div class="table-wrap">
                 <table class="responsive-table">
-                  <thead><tr><th>Nom</th><th>Description</th></tr></thead>
+                  <thead><tr><th>Nom</th><th>Description</th>${canWrite ? '<th>Actions</th>' : ''}</tr></thead>
                   <tbody>
                     ${state.categories.length === 0
-        ? '<tr><td colspan="2" class="muted-text">Aucune catégorie.</td></tr>'
+        ? `<tr><td colspan="${canWrite ? 3 : 2}" class="muted-text">Aucune catégorie.</td></tr>`
         : state.categories
-          .map((c) => `<tr><td data-label="Nom"><strong>${esc(c.name)}</strong></td><td data-label="Description">${esc(c.description || '—')}</td></tr>`)
+          .map(
+            (c) => `<tr>
+                        <td data-label="Nom"><strong>${esc(c.name)}</strong></td>
+                        <td data-label="Description">${esc(c.description || '—')}</td>
+                        ${(canWrite || canDelete) ? `<td data-label="Actions" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-category="${esc(c.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-danger btn-sm" data-delete-category="${esc(c.id)}" data-cat-name="${esc(c.name)}">Supprimer</button>` : ''}</td>` : ''}
+                      </tr>`
+          )
           .join('')
       }
                   </tbody>
@@ -2241,15 +3450,15 @@ function renderCatalog() {
     }
 
     ${sub === 'recipes'
-      ? `<div class="two-col">
-            <div class="card">
+      ? `<div class="${canWriteRecipes ? 'two-col' : ''}">
+            ${canWriteRecipes ? `<div class="card">
               <div class="section-head"><h3>Nouvelle fiche recette</h3></div>
               <form id="recipe-create-form" class="form-stack">
                 <div class="field">
                   <label>Produit fini</label>
                   <select id="rec-finished" required>
                     <option value="">Choisir un produit...</option>
-                    ${state.products.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.inventory_tracking)})</option>`).join('')}
+                    ${state.products.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(fmtTrackingLabel(p.inventory_tracking))})</option>`).join('')}
                   </select>
                 </div>
                 <div class="field-row">
@@ -2269,16 +3478,27 @@ function renderCatalog() {
                 </div>
                 <button type="submit" class="btn btn-primary">Enregistrer la recette</button>
               </form>
-            </div>
+            </div>` : ''}
 
             <div class="card">
-              <div class="section-head"><h3>Fiches techniques actives</h3></div>
+              <div class="section-head"><h3>Fiches techniques (${state.recipes.length})</h3></div>
               ${state.recipes.length === 0
-        ? '<p class="muted-text">Aucune fiche technique enregistrée.</p>'
+        ? renderIllustratedEmptyState({
+            kind: 'recipe',
+            title: 'Aucune fiche recette enregistrée',
+            subtitle: 'Associez un plat vendu à ses ingrédients pour activer le déstockage automatique à chaque vente.',
+            compact: true,
+          })
         : state.recipes
           .map(
             (r) => `<div style="padding:12px 0;border-bottom:1px solid var(--border);">
-                          <strong>${esc(r.product_name)}</strong> — <span class="muted-text">${esc(r.recipe_name)} (pour ${esc(fmtQty(r.output_quantity))})</span>
+                          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+                            <div>
+                              <strong>${esc(r.product_name)}</strong> — <span class="muted-text">${esc(r.recipe_name)} (pour ${esc(fmtQty(r.output_quantity))})</span>
+                              ${r.is_active === false ? '<span class="status-pill status-closed" style="margin-left:6px;">Désactivée</span>' : ''}
+                            </div>
+                            ${canWriteRecipes ? `<div style="display:flex;gap:6px;"><button type="button" class="btn btn-outline btn-sm" data-edit-recipe="${esc(r.id)}">Modifier</button><button type="button" class="btn btn-danger btn-sm" data-delete-recipe="${esc(r.id)}" data-rec-name="${esc(r.recipe_name)}">${r.is_active === false ? 'Supprimer' : 'Archiver / Suppr.'}</button></div>` : ''}
+                          </div>
                           <ul style="margin:6px 0 0;padding-left:18px;font-size:12px;color:var(--text-secondary);">
                             ${(r.ingredients || [])
                 .map((ing) => `<li>${esc(ing.ingredientName)} : <span class="mono">${esc(fmtQty(ing.quantityRequired))} ${esc(ing.unit)}</span></li>`)
@@ -2314,12 +3534,397 @@ function addRecipeIngredientRow() {
   container.appendChild(row);
 }
 
+const STARTER_CATALOG_PACKS = [
+  {
+    id: 'sn-gn-restaurant',
+    name: 'Restaurant Sénégal / Guinée',
+    subtitle: 'Exemples modifiables : plats traditionnels, grillades et jus locaux',
+    items: [
+      { name: 'Thiéboudienne Rouge', category: 'Plats Principaux', priceXof: 3500, priceGnf: 55000, unit: 'plat' },
+      { name: 'Poulet Yassa', category: 'Plats Principaux', priceXof: 4000, priceGnf: 60000, unit: 'plat' },
+      { name: 'Mafé Bœuf', category: 'Plats Principaux', priceXof: 3500, priceGnf: 55000, unit: 'plat' },
+      { name: 'Riz Gras Poulet', category: 'Plats Principaux', priceXof: 3500, priceGnf: 50000, unit: 'plat' },
+      { name: 'Poisson Braisé & Alloco', category: 'Grillades', priceXof: 5000, priceGnf: 75000, unit: 'plat' },
+      { name: 'Jus de Bissap 50cl', category: 'Boissons', priceXof: 1000, priceGnf: 15000, unit: 'bouteille' },
+      { name: 'Jus de Gingembre 50cl', category: 'Boissons', priceXof: 1000, priceGnf: 15000, unit: 'bouteille' },
+      { name: 'Thiakry Lait Caillé', category: 'Desserts', priceXof: 1500, priceGnf: 20000, unit: 'bol' },
+    ],
+  },
+  {
+    id: 'boulangerie-patisserie',
+    name: 'Boulangerie-Pâtisserie',
+    subtitle: 'Exemples modifiables : viennoiseries, pains, gâteaux et boissons chaudes',
+    items: [
+      { name: 'Croissant Pur Beurre', category: 'Viennoiseries', priceXof: 900, priceGnf: 15000, unit: 'pièce' },
+      { name: 'Pain au Chocolat', category: 'Viennoiseries', priceXof: 1000, priceGnf: 16000, unit: 'pièce' },
+      { name: 'Baguette Tradition', category: 'Boulangerie', priceXof: 300, priceGnf: 5000, unit: 'pièce' },
+      { name: 'Éclair au Chocolat', category: 'Pâtisseries', priceXof: 1800, priceGnf: 25000, unit: 'pièce' },
+      { name: 'Tartelette aux Fruits', category: 'Pâtisseries', priceXof: 2000, priceGnf: 30000, unit: 'pièce' },
+      { name: 'Café Expresso', category: 'Boissons Chaudes', priceXof: 1200, priceGnf: 18000, unit: 'tasse' },
+      { name: 'Cappuccino', category: 'Boissons Chaudes', priceXof: 1800, priceGnf: 25000, unit: 'tasse' },
+    ],
+  },
+  {
+    id: 'fast-food-grillades',
+    name: 'Fast-Food & Grillades',
+    subtitle: 'Exemples modifiables : burgers, chawarmas, dibiterie et accompagnements',
+    items: [
+      { name: 'Burger Classique Bœuf', category: 'Burgers', priceXof: 3000, priceGnf: 45000, unit: 'pièce' },
+      { name: 'Chawarma Poulet', category: 'Sandwichs', priceXof: 2500, priceGnf: 35000, unit: 'pièce' },
+      { name: 'Dibiterie Agneau (500g)', category: 'Grillades', priceXof: 6000, priceGnf: 85000, unit: 'portion' },
+      { name: 'Brochettes Bœuf (x4)', category: 'Grillades', priceXof: 3000, priceGnf: 45000, unit: 'portion' },
+      { name: 'Portion Frites Maison', category: 'Accompagnements', priceXof: 1200, priceGnf: 18000, unit: 'portion' },
+      { name: 'Soda Canette 33cl', category: 'Boissons', priceXof: 800, priceGnf: 12000, unit: 'canette' },
+    ],
+  },
+];
+
+function parseCatalogCsvText(rawText) {
+  const lines = String(rawText || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) {
+    return { rows: [], errors: ['Le fichier CSV doit contenir une ligne d’en-tête et au moins un produit.'] };
+  }
+  const sep = lines[0].includes(';') && !lines[0].includes(',') ? ';' : ',';
+  const splitCsvLine = (line) => {
+    const cols = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === sep && !inQuotes) {
+        cols.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    cols.push(cur.trim());
+    return cols;
+  };
+
+  const headers = splitCsvLine(lines[0]).map((h) =>
+    h.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  );
+  const idx = {
+    name: headers.findIndex((h) => h === 'nom' || h === 'name' || h === 'produit'),
+    category: headers.findIndex((h) => h === 'categorie' || h === 'category'),
+    price: headers.findIndex((h) => h.includes('prix') || h === 'price' || h === 'selling_price'),
+    cost: headers.findIndex((h) => h.includes('cout') || h === 'cost' || h === 'cost_price'),
+    unit: headers.findIndex((h) => h === 'unite' || h === 'unit'),
+    tracking: headers.findIndex((h) => h === 'suivi' || h === 'tracking'),
+  };
+  if (idx.name < 0) {
+    return { rows: [], errors: ['Colonne obligatoire « nom » introuvable dans l’en-tête CSV.'] };
+  }
+
+  const existingNames = new Set(state.products.map((p) => String(p.name || '').trim().toLowerCase()));
+  const seenInCsv = new Set();
+  const rows = [];
+  const errors = [];
+
+  for (let i = 1; i < lines.length; i += 1) {
+    const cols = splitCsvLine(lines[i]);
+    const name = (cols[idx.name] || '').trim();
+    if (!name) {
+      errors.push(`Ligne ${i + 1} : nom manquant.`);
+      continue;
+    }
+    const price = idx.price >= 0 ? parseFloat(String(cols[idx.price] || '0').replace(',', '.')) : 0;
+    const cost = idx.cost >= 0 ? parseFloat(String(cols[idx.cost] || '0').replace(',', '.')) : 0;
+    if (!Number.isFinite(price) || price < 0) {
+      errors.push(`Ligne ${i + 1} (${name}) : prix de vente invalide.`);
+      continue;
+    }
+    const normName = name.toLowerCase();
+    const isDuplicate = existingNames.has(normName) || seenInCsv.has(normName);
+    seenInCsv.add(normName);
+    const rawTrack = idx.tracking >= 0 ? String(cols[idx.tracking] || '').trim().toLowerCase() : 'none';
+    const inventoryTracking = ['direct', 'recipe_on_sale', 'none'].includes(rawTrack) ? rawTrack : 'none';
+    rows.push({
+      name,
+      category: idx.category >= 0 ? (cols[idx.category] || '').trim() : '',
+      sellingPrice: Math.round(price * 100) / 100,
+      costPrice: Number.isFinite(cost) && cost >= 0 ? Math.round(cost * 100) / 100 : 0,
+      unit: idx.unit >= 0 && cols[idx.unit] ? cols[idx.unit].trim() : 'unit',
+      inventoryTracking,
+      isDuplicate,
+    });
+  }
+  return { rows, errors };
+}
+
+async function importCatalogBatch(itemsToCreate) {
+  const catMap = new Map(state.categories.map((c) => [String(c.name || '').trim().toLowerCase(), c.id]));
+  let createdCount = 0;
+  let skippedCount = 0;
+  const failures = [];
+
+  for (const item of itemsToCreate) {
+    if (item.isDuplicate) {
+      skippedCount += 1;
+      continue;
+    }
+    try {
+      let categoryId;
+      if (item.category) {
+        const key = item.category.trim().toLowerCase();
+        if (catMap.has(key)) {
+          categoryId = catMap.get(key);
+        } else {
+          const catRes = await apiFetch('/api/catalog/categories', {
+            method: 'POST',
+            body: { name: item.category.trim() },
+          });
+          if (catRes?.data?.id) {
+            categoryId = catRes.data.id;
+            catMap.set(key, categoryId);
+          }
+        }
+      }
+      await apiFetch('/api/catalog/products', {
+        method: 'POST',
+        body: {
+          categoryId,
+          name: item.name,
+          productType: 'finished_good',
+          inventoryTracking: item.inventoryTracking || 'none',
+          sellingPrice: item.sellingPrice,
+          costPrice: item.costPrice || 0,
+          unit: item.unit || 'unit',
+          minStockAlert: 5,
+        },
+      });
+      createdCount += 1;
+    } catch (err) {
+      failures.push(`${item.name}: ${err.message}`);
+    }
+  }
+  return { createdCount, skippedCount, failures };
+}
+
+function fmtImportedProductTypeLabel(pt) {
+  if (pt === 'raw_material') return 'Matière première';
+  if (pt === 'semi_finished') return 'Semi-fini';
+  if (pt === 'service') return 'Service';
+  return 'Produit fini';
+}
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const str = String(reader.result || '');
+      const comma = str.indexOf(',');
+      resolve(comma >= 0 ? str.slice(comma + 1) : str);
+    };
+    reader.onerror = () => reject(new Error('Impossible de lire le fichier sélectionné.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function openCsvImportModal() {
+  const cur = CURRENCY();
+  let currentFilePayload = null;
+  let currentPreview = null;
+
+  openModal(
+    'Importer des produits (CSV ou Excel .xlsx)',
+    `<div class="form-stack">
+      <p class="muted-text" style="margin:0;">Formats acceptés : <strong>Excel (.xlsx)</strong> et <strong>CSV (.csv)</strong>. Colonnes : <code>nom</code>, <code>categorie</code>, <code>type</code> (<code>finished_good</code>, <code>raw_material</code>, <code>semi_finished</code>, <code>service</code>), <code>prix</code>, <code>cout</code>, <code>unite</code>, <code>suivi</code>, <code>seuil_alerte</code>. Les doublons sont automatiquement détectés.</p>
+      <div class="toolbar" style="margin:0;gap:8px;flex-wrap:wrap;">
+        <a href="/api/catalog/import-template.xlsx" download="modele-catalogue-myrestogest.xlsx" class="btn btn-outline btn-sm" style="text-decoration:none;">Télécharger modèle Excel (.xlsx)</a>
+        <a href="/api/catalog/import-template.csv" download="modele-catalogue-myrestogest.csv" class="btn btn-outline btn-sm" style="text-decoration:none;">Télécharger modèle CSV</a>
+      </div>
+      <div class="field">
+        <label for="csv-import-file">Sélectionner votre fichier (.xlsx ou .csv)</label>
+        <input id="csv-import-file" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+      </div>
+      <div id="csv-import-preview" class="muted-text" style="font-size:12px;">Sélectionnez un fichier CSV ou Excel (.xlsx) pour contrôler l’aperçu et la validité ligne par ligne avant import.</div>
+      <div id="csv-skip-errors-wrap" class="hidden" style="font-size:12.5px;padding:8px 10px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input id="csv-allow-skip-errors" type="checkbox" style="width:16px;height:16px;" />
+          <span>Ignorer les lignes en erreur signalées ci-dessus et importer uniquement les lignes valides</span>
+        </label>
+      </div>
+      <div class="toolbar" style="justify-content:flex-end;margin-top:4px;">
+        <button id="btn-csv-confirm-import" type="button" class="btn btn-primary" disabled>Confirmer l’importation</button>
+      </div>
+    </div>`
+  );
+
+  const updateConfirmButtonState = () => {
+    const confirmBtn = document.getElementById('btn-csv-confirm-import');
+    const skipCb = document.getElementById('csv-allow-skip-errors');
+    if (!confirmBtn) return;
+    if (!currentPreview || currentPreview.validNewCount <= 0 || currentPreview.quota?.exceedsQuota) {
+      confirmBtn.disabled = true;
+      return;
+    }
+    if (currentPreview.errorCount > 0 && !skipCb?.checked) {
+      confirmBtn.disabled = true;
+      return;
+    }
+    confirmBtn.disabled = false;
+  };
+
+  document.getElementById('csv-allow-skip-errors')?.addEventListener('change', updateConfirmButtonState);
+
+  document.getElementById('csv-import-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    const previewEl = document.getElementById('csv-import-preview');
+    const skipWrap = document.getElementById('csv-skip-errors-wrap');
+    const skipCb = document.getElementById('csv-allow-skip-errors');
+    currentFilePayload = null;
+    currentPreview = null;
+    if (skipCb) skipCb.checked = false;
+    if (skipWrap) skipWrap.classList.add('hidden');
+    updateConfirmButtonState();
+
+    if (!file) return;
+    if (previewEl) previewEl.innerHTML = '<span>Analyse et vérification du fichier en cours...</span>';
+
+    try {
+      const contentBase64 = await readFileAsBase64(file);
+      const res = await apiFetch('/api/catalog/import/preview', {
+        method: 'POST',
+        body: { fileName: file.name, contentBase64 },
+      });
+      currentFilePayload = { fileName: file.name, contentBase64 };
+      currentPreview = res.data;
+      const d = res.data;
+
+      if (skipWrap && d.errorCount > 0 && d.validNewCount > 0 && !d.quota?.exceedsQuota) {
+        skipWrap.classList.remove('hidden');
+      }
+
+      if (previewEl) {
+        previewEl.innerHTML = `
+          ${d.quota?.exceedsQuota ? `<div class="inline-notice is-warning" style="margin-bottom:8px;">Quota dépassé pour votre formule ${esc(d.quota.planName)} : ${d.validNewCount} nouveaux produits demandés pour ${d.quota.remainingProducts} place(s) disponible(s) (${d.quota.currentProducts}/${d.quota.maxProducts}).</div>` : ''}
+          ${d.errors?.length ? `<div class="inline-notice is-warning" style="margin-bottom:8px;"><strong>${d.errors.length} erreur(s) détectée(s) :</strong><br/>${d.errors.slice(0, 8).map((er) => esc(er.message)).join('<br/>')}</div>` : ''}
+          <p style="margin:0 0 6px;">Format : <strong>${esc(String(d.format || '').toUpperCase())}</strong> • <strong>${d.validNewCount}</strong> nouveau(x) produit(s) valide(s) • <strong>${d.duplicateCount}</strong> doublon(s) ignoré(s).</p>
+          ${d.rows?.length > 0 ? `<div class="table-wrap" style="max-height:220px;overflow:auto;"><table><thead><tr><th>Ligne</th><th>Nom</th><th>Type</th><th>Catégorie</th><th>Prix</th><th>Coût</th><th>Statut</th></tr></thead><tbody>${d.rows
+            .slice(0, 40)
+            .map(
+              (r) => `<tr><td class="mono">#${r.lineNumber}</td><td><strong>${esc(r.name)}</strong></td><td><span class="status-pill status-neutral">${esc(fmtImportedProductTypeLabel(r.productType))}</span></td><td>${esc(r.category || '—')}</td><td class="mono">${esc(fmtMoney(r.sellingPrice, cur))}</td><td class="mono">${esc(fmtMoney(r.costPrice, cur))}</td><td>${r.isDuplicate ? '<span class="status-pill status-neutral">Doublon</span>' : '<span class="status-pill status-open">Prêt</span>'}</td></tr>`
+            )
+            .join('')}</tbody></table></div>` : ''}
+        `;
+      }
+      updateConfirmButtonState();
+    } catch (err) {
+      if (previewEl) {
+        previewEl.innerHTML = `<div class="inline-notice is-warning">${esc(err.message)}</div>`;
+      }
+      updateConfirmButtonState();
+    }
+  });
+
+  document.getElementById('btn-csv-confirm-import')?.addEventListener('click', async (e) => {
+    if (!currentFilePayload) return;
+    const btn = e.currentTarget;
+    const allowSkip = Boolean(document.getElementById('csv-allow-skip-errors')?.checked);
+    btn.disabled = true;
+    btn.textContent = 'Importation atomique...';
+    try {
+      const res = await apiFetch('/api/catalog/import/commit', {
+        method: 'POST',
+        body: {
+          ...currentFilePayload,
+          allowSkipInvalidLines: allowSkip,
+        },
+      });
+      closeModal();
+      await refreshAllData({ force: true });
+      showToast(res.message || 'Importation terminée avec succès', 'success');
+    } catch (err) {
+      btn.textContent = 'Confirmer l’importation';
+      updateConfirmButtonState();
+      showToast(err.message, 'error');
+    }
+  });
+}
+
+function openStarterPacksModal() {
+  const cur = CURRENCY();
+  const existingNames = new Set(state.products.map((p) => String(p.name || '').trim().toLowerCase()));
+
+  openModal(
+    'Packs Catalogue de démarrage (exemples modifiables)',
+    `<div class="form-stack">
+      <p class="muted-text" style="margin:0;">Choisissez un pack métier pour pré-remplir rapidement votre carte en <strong>${esc(cur)}</strong>. Tous les prix et libellés sont des exemples modifiables à tout moment ; les produits déjà présents ne seront pas dupliqués.</p>
+      ${STARTER_CATALOG_PACKS.map(
+        (pack) => `
+        <div class="card" style="padding:12px;margin:0;border:1px solid var(--border);">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div>
+              <strong>${esc(pack.name)}</strong>
+              <div class="muted-text" style="font-size:12px;">${esc(pack.subtitle)} (${pack.items.length} produits)</div>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" data-apply-starter-pack="${esc(pack.id)}">Ajouter ce pack</button>
+          </div>
+        </div>`
+      ).join('')}
+    </div>`
+  );
+
+  document.querySelectorAll('[data-apply-starter-pack]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pack = STARTER_CATALOG_PACKS.find((p) => p.id === btn.dataset.applyStarterPack);
+      if (!pack) return;
+      btn.disabled = true;
+      btn.textContent = 'Ajout...';
+      try {
+        const batch = pack.items.map((it) => ({
+          name: it.name,
+          category: it.category,
+          sellingPrice: cur === 'GNF' ? it.priceGnf : it.priceXof,
+          costPrice: 0,
+          unit: it.unit,
+          inventoryTracking: 'none',
+          isDuplicate: existingNames.has(it.name.toLowerCase()),
+        }));
+        const { createdCount, skippedCount, failures } = await importCatalogBatch(batch);
+        closeModal();
+        await refreshAllData();
+        showToast(
+          failures.length > 0
+            ? `Pack appliqué : ${createdCount} ajouté(s), ${failures.length} erreur(s)`
+            : `Pack « ${pack.name} » ajouté : ${createdCount} produit(s) (${skippedCount} déjà présent(s))`,
+          failures.length > 0 ? 'warning' : 'success'
+        );
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = 'Ajouter ce pack';
+        showToast(err.message, 'error');
+      }
+    });
+  });
+}
+
 function bindCatalog() {
   document.querySelectorAll('[data-cat-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.subtabs.catalog = btn.dataset.catTab;
       renderRoute();
     });
+  });
+
+  document.getElementById('btn-catalog-csv-import')?.addEventListener('click', openCsvImportModal);
+  document.getElementById('btn-catalog-starter-packs')?.addEventListener('click', openStarterPacksModal);
+  document.getElementById('btn-empty-focus-prod')?.addEventListener('click', () => {
+    document.getElementById('prod-name')?.focus();
   });
 
   document.getElementById('category-create-form')?.addEventListener('submit', async (e) => {
@@ -2339,6 +3944,30 @@ function bindCatalog() {
     }
   });
 
+  const prodPhotoInp = document.getElementById('prod-photo-file');
+  prodPhotoInp?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      state.prodDraftImageUrl = await compressProductImageFile(file);
+      const wrap = document.getElementById('prod-photo-preview-wrap');
+      if (wrap && state.prodDraftImageUrl) {
+        wrap.innerHTML = `<img src="${esc(state.prodDraftImageUrl)}" alt="Aperçu" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />`;
+      }
+      showToast('Photo prête à être enregistrée', 'info');
+    } catch (err) {
+      e.target.value = '';
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('btn-prod-photo-clear')?.addEventListener('click', () => {
+    state.prodDraftImageUrl = null;
+    if (prodPhotoInp) prodPhotoInp.value = '';
+    const wrap = document.getElementById('prod-photo-preview-wrap');
+    if (wrap) wrap.innerHTML = '';
+  });
+
   const prodForm = document.getElementById('product-create-form');
   prodForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2355,8 +3984,11 @@ function bindCatalog() {
           costPrice: parseFloat(document.getElementById('prod-cost').value || '0'),
           unit: document.getElementById('prod-unit').value || 'unit',
           minStockAlert: parseFloat(document.getElementById('prod-alert').value || '0'),
+          description: document.getElementById('prod-desc')?.value?.trim() || null,
+          imageUrl: state.prodDraftImageUrl || null,
         },
       });
+      state.prodDraftImageUrl = null;
       if (res?.data) state.products = [...state.products, res.data];
       showToast('Produit ajouté au catalogue', 'success');
       await refreshAllData({ force: true });
@@ -2368,6 +4000,9 @@ function bindCatalog() {
       const prod = state.products.find((p) => p.id === btn.dataset.editProduct);
       if (!prod) return;
       const cur = CURRENCY();
+      let pendingImageUrl = prod.image_url || null;
+      let imageDirty = false;
+
       openModal(
         `Modifier ${prod.name}`,
         `
@@ -2405,6 +4040,20 @@ function bindCatalog() {
                 <input id="pe-alert" type="number" step="0.01" min="0" value="${Number(prod.min_stock_alert || 0)}" required />
               </div>
             </div>
+            <div class="field">
+              <label for="pe-desc">Description</label>
+              <input id="pe-desc" value="${esc(prod.description || '')}" placeholder="Description visible sur le menu QR" />
+            </div>
+            <div class="field">
+              <label for="pe-photo-file">Photo du produit (JPG, PNG, WebP)</label>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <input id="pe-photo-file" type="file" accept="image/jpeg,image/png,image/webp" style="flex:1;" />
+                <button type="button" id="btn-pe-photo-del" class="btn btn-outline btn-sm" ${pendingImageUrl ? '' : 'style="display:none;"'}>Retirer photo</button>
+              </div>
+              <div id="pe-photo-preview" style="margin-top:6px;">
+                ${pendingImageUrl ? `<img src="${esc(pendingImageUrl)}" alt="Photo actuelle" style="width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />` : '<span class="muted-text" style="font-size:12px;">Aucune photo enregistrée.</span>'}
+              </div>
+            </div>
             <div style="display:flex;gap:8px;justify-content:flex-end;">
               <button type="button" id="btn-pe-cancel" class="btn btn-outline">Annuler</button>
               <button type="submit" class="btn btn-primary">Enregistrer</button>
@@ -2413,6 +4062,32 @@ function bindCatalog() {
         `
       );
       document.getElementById('btn-pe-cancel')?.addEventListener('click', closeModal);
+      const peFile = document.getElementById('pe-photo-file');
+      const peDel = document.getElementById('btn-pe-photo-del');
+      const pePrev = document.getElementById('pe-photo-preview');
+      peFile?.addEventListener('change', async (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        try {
+          pendingImageUrl = await compressProductImageFile(f);
+          imageDirty = true;
+          if (pePrev && pendingImageUrl) {
+            pePrev.innerHTML = `<img src="${esc(pendingImageUrl)}" alt="Aperçu" style="width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />`;
+          }
+          if (peDel) peDel.style.display = 'inline-flex';
+        } catch (err) {
+          e.target.value = '';
+          showToast(err.message, 'error');
+        }
+      });
+      peDel?.addEventListener('click', () => {
+        pendingImageUrl = null;
+        imageDirty = true;
+        if (peFile) peFile.value = '';
+        if (pePrev) pePrev.innerHTML = '<span class="muted-text" style="font-size:12px;">Photo supprimée à l’enregistrement.</span>';
+        peDel.style.display = 'none';
+      });
+
       const editForm = document.getElementById('product-edit-form');
       editForm?.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -2427,12 +4102,159 @@ function bindCatalog() {
               costPrice: parseFloat(document.getElementById('pe-cost').value || '0'),
               unit: document.getElementById('pe-unit').value.trim() || 'unit',
               minStockAlert: parseFloat(document.getElementById('pe-alert').value || '0'),
+              description: document.getElementById('pe-desc')?.value?.trim() || null,
+              ...(imageDirty ? { imageUrl: pendingImageUrl } : {}),
             },
           });
           closeModal();
           showToast('Produit mis à jour avec succès', 'success');
           await refreshAllData({ force: true });
         });
+      });
+    });
+  });
+
+  document.querySelectorAll('[data-edit-category]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cat = state.categories.find((c) => c.id === btn.dataset.editCategory);
+      if (!cat) return;
+      openModal(
+        `Modifier la catégorie • ${cat.name}`,
+        `<form id="cat-edit-form" class="form-stack">
+          <div class="field"><label>Nom</label><input id="ce-name" required value="${esc(cat.name)}" /></div>
+          <div class="field"><label>Description</label><input id="ce-desc" value="${esc(cat.description || '')}" placeholder="Optionnel" /></div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" id="btn-ce-cancel" class="btn btn-outline">Annuler</button>
+            <button type="submit" class="btn btn-primary">Enregistrer</button>
+          </div>
+        </form>`
+      );
+      document.getElementById('btn-ce-cancel')?.addEventListener('click', closeModal);
+      const form = document.getElementById('cat-edit-form');
+      form?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await withFormSubmit(form, async () => {
+          await apiFetch(`/api/catalog/categories/${cat.id}`, {
+            method: 'PUT',
+            body: {
+              name: document.getElementById('ce-name').value.trim(),
+              description: document.getElementById('ce-desc').value.trim() || null,
+            },
+          });
+          closeModal();
+          showToast('Catégorie mise à jour', 'success');
+          await refreshAllData({ force: true });
+        });
+      });
+    });
+  });
+
+  document.querySelectorAll('[data-delete-category]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const catId = btn.dataset.deleteCategory;
+      const catName = btn.dataset.catName || 'cette catégorie';
+      confirmActionModal({
+        title: `Supprimer la catégorie ${catName} ?`,
+        message: 'La suppression n’est autorisée que si aucun produit n’est rattaché à cette catégorie.',
+        confirmLabel: 'Supprimer',
+        variant: 'danger',
+        onConfirm: async () => {
+          const res = await apiFetch(`/api/catalog/categories/${catId}`, { method: 'DELETE' });
+          showToast(res.message || 'Catégorie supprimée', 'success');
+          await refreshAllData({ force: true });
+        },
+      });
+    });
+  });
+
+  document.querySelectorAll('[data-edit-recipe]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rec = state.recipes.find((r) => r.id === btn.dataset.editRecipe);
+      if (!rec) return;
+      const buildIngRowHtml = (ingId = '', qty = '') => `
+        <div class="field-row rec-edit-ing-row">
+          <select class="re-ing-select input-inline" required>
+            <option value="">Ingrédient...</option>
+            ${state.products.map((p) => `<option value="${esc(p.id)}" ${p.id === ingId ? 'selected' : ''}>${esc(p.name)} (${esc(p.unit)})</option>`).join('')}
+          </select>
+          <div style="display:flex;gap:6px;">
+            <input class="re-ing-qty input-inline" type="number" step="0.0001" min="0.0001" required value="${esc(qty)}" placeholder="Qté" />
+            <button type="button" class="btn btn-danger btn-sm btn-rem-re-ing">&times;</button>
+          </div>
+        </div>
+      `;
+      openModal(
+        `Modifier la recette • ${rec.recipe_name}`,
+        `<form id="recipe-edit-form" class="form-stack">
+          <div class="field-row">
+            <div class="field"><label>Nom de la fiche</label><input id="re-name" required value="${esc(rec.recipe_name)}" /></div>
+            <div class="field"><label>Quantité produite</label><input id="re-output" type="number" step="0.001" min="0.001" required value="${Number(rec.output_quantity || 1)}" /></div>
+          </div>
+          <div class="field"><label>Instructions</label><input id="re-inst" value="${esc(rec.instructions || '')}" placeholder="Optionnel" /></div>
+          <div class="field">
+            <label>Ingrédients</label>
+            <div id="re-ing-rows" class="form-stack">
+              ${(rec.ingredients || []).map((ing) => buildIngRowHtml(ing.ingredientId, ing.quantityRequired)).join('')}
+            </div>
+            <button id="btn-re-add-ing" type="button" class="btn btn-outline btn-sm" style="align-self:flex-start;margin-top:6px;">+ Ajouter un ingrédient</button>
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" id="btn-re-cancel" class="btn btn-outline">Annuler</button>
+            <button type="submit" class="btn btn-primary">Enregistrer</button>
+          </div>
+        </form>`
+      );
+      document.getElementById('btn-re-cancel')?.addEventListener('click', closeModal);
+      const rowsWrap = document.getElementById('re-ing-rows');
+      rowsWrap?.querySelectorAll('.btn-rem-re-ing').forEach((b) => b.addEventListener('click', () => b.closest('.rec-edit-ing-row')?.remove()));
+      document.getElementById('btn-re-add-ing')?.addEventListener('click', () => {
+        if (!rowsWrap) return;
+        const tmp = document.createElement('div');
+        tmp.innerHTML = buildIngRowHtml();
+        const row = tmp.firstElementChild;
+        row.querySelector('.btn-rem-re-ing')?.addEventListener('click', () => row.remove());
+        rowsWrap.appendChild(row);
+      });
+      const form = document.getElementById('recipe-edit-form');
+      form?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await withFormSubmit(form, async () => {
+          const ingredients = [...document.querySelectorAll('#re-ing-rows .rec-edit-ing-row')].map((row) => ({
+            ingredientId: row.querySelector('.re-ing-select').value,
+            quantityRequired: parseFloat(row.querySelector('.re-ing-qty').value),
+          }));
+          await apiFetch(`/api/catalog/recipes/${rec.id}`, {
+            method: 'PUT',
+            body: {
+              name: document.getElementById('re-name').value.trim(),
+              outputQuantity: parseFloat(document.getElementById('re-output').value || '1'),
+              instructions: document.getElementById('re-inst').value.trim() || null,
+              isActive: true,
+              ingredients,
+            },
+          });
+          closeModal();
+          showToast('Fiche recette mise à jour', 'success');
+          await refreshAllData({ force: true });
+        });
+      });
+    });
+  });
+
+  document.querySelectorAll('[data-delete-recipe]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const recId = btn.dataset.deleteRecipe;
+      const recName = btn.dataset.recName || 'cette recette';
+      confirmActionModal({
+        title: `Supprimer ou archiver ${recName} ?`,
+        message: 'Si le produit fini possède déjà des ventes historiques, la recette sera désactivée en préservant l’historique.',
+        confirmLabel: 'Confirmer',
+        variant: 'danger',
+        onConfirm: async () => {
+          const res = await apiFetch(`/api/catalog/recipes/${recId}`, { method: 'DELETE' });
+          showToast(res.message || 'Fiche recette mise à jour', 'success');
+          await refreshAllData({ force: true });
+        },
       });
     });
   });
@@ -2554,18 +4376,26 @@ function renderInventory() {
         <div class="section-head"><h3>Derniers mouvements de stock</h3></div>
         <div class="table-wrap">
           <table class="responsive-table">
-            <thead><tr><th>Produit</th><th>Type</th><th>Delta</th><th>Notes</th></tr></thead>
+            <thead><tr><th>Date &amp; Heure</th><th>Article</th><th>Auteur</th><th>Type</th><th>Quantité</th><th>Justification</th><th>Réf. opération</th></tr></thead>
             <tbody>
               ${state.movements.length === 0
-      ? '<tr><td colspan="4" class="muted-text">Aucun mouvement enregistré.</td></tr>'
+      ? `<tr><td colspan="7">${renderIllustratedEmptyState({
+          kind: 'inventory',
+          title: 'Aucun mouvement de stock enregistré',
+          subtitle: 'Les réceptions d’achats, ventes suivies et ajustements apparaîtront automatiquement ici.',
+          compact: true,
+        })}</td></tr>`
       : state.movements
-        .slice(0, 10)
+        .slice(0, 25)
         .map(
           (m) => `<tr>
-                          <td data-label="Produit"><strong>${esc(m.product_name)}</strong></td>
-                          <td data-label="Type"><span class="status-pill status-info">${esc(m.movement_type)}</span></td>
-                          <td data-label="Delta" class="mono">${parseFloat(m.quantity_delta) > 0 ? '+' : ''}${esc(fmtQty(m.quantity_delta))} ${esc(m.unit)}</td>
-                          <td data-label="Notes" class="muted-text">${esc(m.notes || m.source_type || '—')}</td>
+                          <td data-label="Date" class="mono" style="font-size:11px;">${esc(fmtDate(m.created_at))}</td>
+                          <td data-label="Article"><strong>${esc(m.product_name)}</strong></td>
+                          <td data-label="Auteur">${esc(m.author_name || 'Système')}</td>
+                          <td data-label="Type"><span class="status-pill status-info">${esc(fmtMovementTypeLabel(m.movement_type))}</span></td>
+                          <td data-label="Quantité" class="mono" style="color:${parseFloat(m.quantity_delta) >= 0 ? '#059669' : '#dc2626'};font-weight:600;">${parseFloat(m.quantity_delta) > 0 ? '+' : ''}${esc(fmtQty(m.quantity_delta))} ${esc(m.unit)}</td>
+                          <td data-label="Justification" class="muted-text">${esc(m.notes || '—')}</td>
+                          <td data-label="Réf." class="mono" style="font-size:11px;">${esc(m.source_reference || fmtSourceTypeLabel(m.source_type))}</td>
                         </tr>`
         )
         .join('')
@@ -2673,7 +4503,7 @@ function renderPurchases() {
                   <div class="field-row">
                     <div class="field">
                       <label>Référence</label>
-                      <input id="purch-ref" required value="ACH-${Date.now().toString().slice(-5)}" />
+                      <input id="purch-ref" required value="${esc(state.draftPurchaseRef)}" />
                     </div>
                     <div class="field">
                       <label>Fournisseur</label>
@@ -2796,10 +4626,15 @@ function renderPurchases() {
               <div class="section-head"><h3>Fournisseurs</h3></div>
               <div class="table-wrap">
                 <table class="responsive-table">
-                  <thead><tr><th>Nom</th><th>Contact</th><th>Cmd reçues</th><th>Total achats</th></tr></thead>
+                  <thead><tr><th>Nom</th><th>Contact</th><th>Cmd reçues</th><th>Total achats</th><th>Actions</th></tr></thead>
                   <tbody>
                     ${state.suppliers.length === 0
-        ? '<tr><td colspan="4" class="muted-text">Aucun fournisseur.</td></tr>'
+        ? `<tr><td colspan="5">${renderIllustratedEmptyState({
+            kind: 'purchases',
+            title: 'Aucun fournisseur enregistré',
+            subtitle: 'Ajoutez vos fournisseurs habituels pour suivre vos réceptions et votre PMP.',
+            compact: true,
+          })}</td></tr>`
         : state.suppliers
           .map(
             (s) => `<tr>
@@ -2807,6 +4642,10 @@ function renderPurchases() {
                                 <td data-label="Contact" class="muted-text">${esc(s.phone || s.email || '—')}</td>
                                 <td data-label="Cmd reçues" class="mono">${esc(s.total_orders_count)}</td>
                                 <td data-label="Total achats" class="mono">${esc(fmtMoney(s.total_spend, cur))}</td>
+                                <td data-label="Actions" style="display:flex;gap:6px;flex-wrap:wrap;">
+                                  <button type="button" class="btn btn-outline btn-sm" data-edit-supplier="${esc(s.id)}">Modifier</button>
+                                  <button type="button" class="btn btn-danger btn-sm" data-delete-supplier="${esc(s.id)}" data-sup-name="${esc(s.name)}">${Number(s.total_orders_count || 0) > 0 ? 'Archiver' : 'Supprimer'}</button>
+                                </td>
                               </tr>`
           )
           .join('')
@@ -2860,11 +4699,71 @@ function bindPurchases() {
         },
       });
       state.activePurchase = { ...res.data, items: [] };
+      state.draftPurchaseRef = `ACH-${Date.now().toString().slice(-5)}`;
       showToast('Commande créée', 'success');
       await refreshAllData();
     } catch (err) {
       showToast(err.message, 'error');
     }
+  });
+
+  document.querySelectorAll('[data-edit-supplier]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sup = state.suppliers.find((s) => s.id === btn.dataset.editSupplier);
+      if (!sup) return;
+      openModal(
+        `Modifier le fournisseur • ${sup.name}`,
+        `<form id="sup-edit-form" class="form-stack">
+          <div class="field"><label>Nom</label><input id="se-name" required value="${esc(sup.name)}" /></div>
+          <div class="field-row">
+            <div class="field"><label>Téléphone</label><input id="se-phone" value="${esc(sup.phone || '')}" /></div>
+            <div class="field"><label>E-mail</label><input id="se-email" type="email" value="${esc(sup.email || '')}" /></div>
+          </div>
+          <div class="field"><label>Adresse</label><input id="se-addr" value="${esc(sup.address || '')}" /></div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" id="btn-se-cancel" class="btn btn-outline">Annuler</button>
+            <button type="submit" class="btn btn-primary">Enregistrer</button>
+          </div>
+        </form>`
+      );
+      document.getElementById('btn-se-cancel')?.addEventListener('click', closeModal);
+      const form = document.getElementById('sup-edit-form');
+      form?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await withFormSubmit(form, async () => {
+          await apiFetch(`/api/purchases/suppliers/${sup.id}`, {
+            method: 'PUT',
+            body: {
+              name: document.getElementById('se-name').value.trim(),
+              phone: document.getElementById('se-phone').value.trim(),
+              email: document.getElementById('se-email').value.trim(),
+              address: document.getElementById('se-addr').value.trim(),
+            },
+          });
+          closeModal();
+          showToast('Fournisseur mis à jour', 'success');
+          await refreshAllData({ force: true });
+        });
+      });
+    });
+  });
+
+  document.querySelectorAll('[data-delete-supplier]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const supId = btn.dataset.deleteSupplier;
+      const supName = btn.dataset.supName || 'ce fournisseur';
+      confirmActionModal({
+        title: `Supprimer ou archiver ${supName} ?`,
+        message: 'Si ce fournisseur est déjà lié à des achats historiques, il sera archivé sans perte de données comptables.',
+        confirmLabel: 'Confirmer',
+        variant: 'danger',
+        onConfirm: async () => {
+          const res = await apiFetch(`/api/purchases/suppliers/${supId}`, { method: 'DELETE' });
+          showToast(res.message || 'Fournisseur retiré', 'success');
+          await refreshAllData({ force: true });
+        },
+      });
+    });
   });
 
   document.querySelectorAll('[data-open-purch]').forEach((btn) => {
@@ -2948,6 +4847,7 @@ function formatZReportText(session) {
     '--------------------------------',
     `Tickets validés : ${z.ticketsCount} (Annulés : ${z.cancelledCount})`,
     `Ventes brutes : ${fmtMoney(z.grossSales, cur)}`,
+    ...(Number(z.deliveryFees || 0) > 0 ? [`Frais de livraison : ${fmtMoney(z.deliveryFees, cur)}`] : []),
     `Remises accordées : -${fmtMoney(z.totalDiscounts, cur)}`,
     `Chiffre d'affaires NET : ${fmtMoney(z.netSales, cur)}`,
     '--------------------------------',
@@ -2991,6 +4891,7 @@ function openZReportModal(session) {
         <hr/>
         <div style="display:flex;justify-content:space-between;"><span>Tickets validés / annulés</span><span>${z.ticketsCount} / ${z.cancelledCount}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Chiffre d'affaires NET</span><strong>${esc(fmtMoney(z.netSales, cur))}</strong></div>
+        ${Number(z.deliveryFees || 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Dont frais de livraison</span><span>${esc(fmtMoney(z.deliveryFees, cur))}</span></div>` : ''}
         <div style="display:flex;justify-content:space-between;"><span>Remises accordées</span><span>-${esc(fmtMoney(z.totalDiscounts, cur))}</span></div>
         <hr/>
         <div><strong>Ventilation par moyen de paiement :</strong></div>
@@ -3066,9 +4967,9 @@ function renderCash() {
               <div class="kpi-foot">Fond initial : ${esc(fmtMoney(cs.openingAmount, cur))}</div>
             </div>
             <div class="card kpi-card">
-              <div class="kpi-label">Solde théorique tiroir</div>
-              <div class="kpi-value" style="color:var(--success)">${esc(fmtMoney(cs.metrics.theoreticalCashInDrawer, cur))}</div>
-              <div class="kpi-foot">Écart à la clôture : 0 attendu</div>
+              <div class="kpi-label">Comptage aveugle</div>
+              <div class="kpi-value" style="font-size:18px;color:var(--text-secondary);">Masqué avant clôture</div>
+              <div class="kpi-foot">Solde théorique révélé sur le rapport Z après clôture</div>
             </div>
           </div>
 
@@ -3101,8 +5002,8 @@ function renderCash() {
               </div>
             </div>
 
-            ${canWrite ? `<div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
-              <div class="card">
+            ${(canWrite || can('expenses:write')) ? `<div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
+              ${can('expenses:write') ? `<div class="card">
                 <div class="section-head"><h3>Enregistrer une dépense</h3></div>
                 <form id="expense-create-form" class="form-stack">
                   <div class="field-row">
@@ -3121,19 +5022,21 @@ function renderCash() {
                   </div>
                   <button type="submit" class="btn btn-amber">Décaisser dépense</button>
                 </form>
-              </div>
+              </div>` : ''}
 
-              <div class="card">
-                <div class="section-head"><h3>Clôturer la session de caisse (Z Final)</h3></div>
+              ${canWrite ? `<div class="card">
+                <div class="section-head"><h3>Clôturer la session de caisse (Comptage à l’aveugle)</h3></div>
                 <form id="cash-close-form" class="form-stack">
                   <div class="field">
                     <label>Montant réel compté dans le tiroir (${esc(cur)})</label>
-                    <input id="cash-actual-amount" type="number" step="0.01" min="0" required value="${cs.metrics.theoreticalCashInDrawer}" />
+                    <input id="cash-actual-amount" type="number" step="0.01" min="0" required value="" placeholder="Saisissez le montant physique compté en espèces" />
                   </div>
-                  <p class="muted-text">Solde théorique attendu : <strong class="mono">${esc(fmtMoney(cs.metrics.theoreticalCashInDrawer, cur))}</strong></p>
+                  <p class="muted-text" style="font-size:12px;">
+                    🔒 Comptage à l’aveugle : saisissez uniquement les espèces physiquement comptées. Le solde théorique et l’écart exact s’afficheront dans le rapport Z juste après la clôture.
+                  </p>
                   <button type="submit" class="btn btn-danger">Clôturer &amp; Générer le Z définitif</button>
                 </form>
-              </div>
+              </div>` : ''}
             </div>` : ''}
           </div>`
     }
@@ -3534,7 +5437,27 @@ async function init() {
     if (e.target.id === 'modal-backdrop') closeModal();
   });
 
-  document.getElementById('btn-refresh-all')?.addEventListener('click', () => refreshAllData());
+  document.getElementById('btn-refresh-all')?.addEventListener('click', () => refreshAllData({ force: true, manual: true }));
+  window.addEventListener('offline', () => {
+    state.connectionState = 'internet_offline';
+    renderChrome();
+    applyAuthHealthBadge({ state: 'internet_offline' });
+    if (getToken()) {
+      showNetworkRetryBanner(
+        'Votre appareil est hors ligne. Les ressources statiques restent affichées, mais les opérations de caisse et de synchronisation nécessitent Internet.',
+        'internet_offline'
+      );
+    }
+  });
+  window.addEventListener('online', () => {
+    loadHealth().then((diag) => {
+      if (diag.ok && getToken()) {
+        clearNetworkRetryBanner();
+        renderChrome();
+        showToast('Connexion Internet rétablie — serveur MyRestoGest joint.', 'success');
+      }
+    });
+  });
   document.getElementById('btn-demo-quickstart')?.addEventListener('click', runQuickDemo);
   document.getElementById('btn-focus-client-login')?.addEventListener('click', () => {
     const panel = document.getElementById('client-auth-panel');
@@ -3557,6 +5480,120 @@ async function init() {
       showToast('Alerte sonore des commandes QR désactivée', 'info');
     }
   });
+
+  document.getElementById('btn-pin-switch')?.addEventListener('click', async () => {
+    try {
+      const res = await apiFetch('/api/auth/terminal-staff');
+      const members = res.data || [];
+      if (members.length === 0) {
+        openModal(
+          'Changement rapide par code PIN',
+          `<p class="muted-text" style="margin:0;">Aucun employé ne dispose encore d’un code PIN à 4 chiffres configuré. Le propriétaire peut définir un PIN pour chaque serveur ou caissier depuis <strong>Équipe &amp; Employés</strong>.</p>`
+        );
+        return;
+      }
+      openModal(
+        'Changement rapide (Code PIN 4 chiffres)',
+        `<form id="pin-switch-form" class="form-stack">
+          <div class="field">
+            <label for="pin-switch-user">Membre de l’équipe</label>
+            <select id="pin-switch-user" required>
+              ${members
+                .map(
+                  (m) =>
+                    `<option value="${esc(m.id)}" ${m.isLocked ? 'disabled' : ''}>${esc(m.fullName)} — ${esc(m.roleName)}${m.isLocked ? ' (Bloqué 5 min)' : ''}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="pin-switch-code">Code PIN (4 chiffres)</label>
+            <input id="pin-switch-code" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" minlength="4" required placeholder="••••" autocomplete="off" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-full">Basculer de session</button>
+        </form>`
+      );
+      const pinForm = document.getElementById('pin-switch-form');
+      pinForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await withFormSubmit(pinForm, async () => {
+          const targetUserId = document.getElementById('pin-switch-user').value;
+          const pin = document.getElementById('pin-switch-code').value.trim();
+          const sw = await apiFetch('/api/auth/pin-switch', {
+            method: 'POST',
+            ignoreUnauthorized: true,
+            body: { targetUserId, pin },
+          });
+          setToken(sw.data.token);
+          state.activeSale = null;
+          state.draftCart = createEmptyDraftCart();
+          state.lastPosReceipt = null;
+          if (sw.data.role) {
+            state.role = sw.data.role;
+            state.route = getPreferredRoute();
+          }
+          closeModal();
+          showToast(`Session basculée sur ${sw.data.user.fullName} (${sw.data.role.name})`, 'success');
+          await refreshAllData({ force: true });
+          showAppView();
+        });
+      });
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Polling léger dédié aux commandes QR et appels serveur (toutes les 6s sans écraser les formulaires)
+  let qrPollBusy = false;
+  setInterval(async () => {
+    const modalOpen = !document.getElementById('modal-backdrop')?.classList.contains('hidden');
+    if (
+      qrPollBusy ||
+      !getToken() ||
+      document.hidden ||
+      state.isRefreshing ||
+      modalOpen ||
+      !can(['qr_orders:read', 'tables:read'])
+    ) {
+      return;
+    }
+    qrPollBusy = true;
+    try {
+      const res = await apiFetch('/api/qr/orders?limit=60', { ignoreUnauthorized: true });
+      const payload = res?.data;
+      if (!payload) return;
+      const incomingOrders = payload.orders || [];
+      const incomingReqs = payload.serviceRequests || [];
+      const receivedIds = incomingOrders.filter((o) => o.status === 'received').map((o) => o.id);
+      if (state.knownQrOrderIds !== null && state.qrSoundEnabled) {
+        const hasBrandNew = receivedIds.some((id) => !state.knownQrOrderIds.has(id));
+        if (hasBrandNew) {
+          playQrNotificationSound();
+          showToast('🔔 Nouvelle commande QR reçue depuis une table !', 'info');
+        }
+      }
+      const prevSig = JSON.stringify((state.qrOrders || []).map((o) => `${o.id}:${o.status}:${o.payment_status}`)) + '|' + (state.qrServiceRequests || []).length;
+      const nextSig = JSON.stringify(incomingOrders.map((o) => `${o.id}:${o.status}:${o.payment_status}`)) + '|' + incomingReqs.length;
+      state.knownQrOrderIds = new Set(receivedIds);
+      state.qrOrders = incomingOrders;
+      state.qrServiceRequests = incomingReqs;
+
+      const badgeEl = document.getElementById('qr-pending-badge');
+      const pendingCount = receivedIds.length + incomingReqs.length;
+      if (badgeEl) {
+        badgeEl.textContent = String(pendingCount);
+        badgeEl.classList.toggle('hidden', pendingCount === 0);
+      }
+
+      if (prevSig !== nextSig && ['qr-orders', 'tables'].includes(state.route) && !isUserActivelyEditingForm()) {
+        renderRoute();
+      }
+    } catch {
+      // silencieux
+    } finally {
+      qrPollBusy = false;
+    }
+  }, 6000);
 
   setInterval(() => {
     const modalOpen = !document.getElementById('modal-backdrop')?.classList.contains('hidden');
@@ -3605,8 +5642,14 @@ async function init() {
     state.user = null;
     state.company = null;
     state.role = { code: 'owner', name: 'Propriétaire', isOwner: true, defaultRoute: 'dashboard', permissions: { all: true } };
+    state.route = 'dashboard';
     state.isDemo = false;
     state.activeSale = null;
+    state.draftCart = createEmptyDraftCart();
+    state.posProducts = [];
+    state.lastPosReceipt = null;
+    state.isPosSubmitting = false;
+    state.posTenderedOverride = null;
     state.activePurchase = null;
     state.staffMembers = [];
     state.staffActivity = [];
@@ -3695,6 +5738,7 @@ async function init() {
           currency,
           fullName: document.getElementById('reg-fullname').value,
           email: document.getElementById('reg-email').value,
+          whatsappPhone: document.getElementById('reg-whatsapp')?.value?.trim() || null,
           password: document.getElementById('reg-password').value,
           acceptTerms: true,
           acceptCgu: true,
@@ -3705,6 +5749,7 @@ async function init() {
         },
       });
       setToken(res.data.token);
+      state.route = 'dashboard';
       await refreshAllData();
       showToast('Établissement créé avec succès !', 'success');
       showAppView();
@@ -3738,6 +5783,56 @@ async function init() {
     .catch(() => {
       // fallback to static options
     });
+
+  // P2.2 : Enregistrement discret du Service Worker (shell statique uniquement, jamais de fausses ventes hors-ligne)
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+
+  // P2.1 : Si l'URL contient ?resetToken=..., ouvrir le formulaire réel de réinitialisation de mot de passe
+  const urlResetToken = new URLSearchParams(window.location.search).get('resetToken');
+  if (urlResetToken && urlResetToken.trim().length >= 16) {
+    setTimeout(() => {
+      openModal(
+        'Nouveau mot de passe',
+        `<form id="complete-reset-pw-form" class="form-stack">
+          <p class="muted-text" style="margin:0;">Choisissez un nouveau mot de passe d’au moins 8 caractères pour votre compte MyRestoGest.</p>
+          <div class="field">
+            <label for="reset-new-pw">Nouveau mot de passe</label>
+            <input id="reset-new-pw" type="password" minlength="8" required autocomplete="new-password" />
+          </div>
+          <div class="field">
+            <label for="reset-confirm-pw">Confirmer le mot de passe</label>
+            <input id="reset-confirm-pw" type="password" minlength="8" required autocomplete="new-password" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-full">Enregistrer le nouveau mot de passe</button>
+        </form>`
+      );
+      document.getElementById('complete-reset-pw-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const pw1 = document.getElementById('reset-new-pw').value;
+        const pw2 = document.getElementById('reset-confirm-pw').value;
+        if (pw1 !== pw2) {
+          showToast('Les deux mots de passe ne correspondent pas.', 'warning');
+          return;
+        }
+        try {
+          const res = await apiFetch('/api/auth/reset-password', {
+            method: 'POST',
+            skipAuth: true,
+            body: { token: urlResetToken.trim(), newPassword: pw1 },
+          });
+          closeModal();
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('resetToken');
+          window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+          showToast(res.message || 'Mot de passe mis à jour. Vous pouvez vous connecter.', 'success');
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    }, 150);
+  }
 
   // Vérifier silencieusement si un cookie de session HttpOnly est actif
   try {

@@ -90,29 +90,137 @@ export function fmtDate(iso) {
   });
 }
 
+function isBrowserOffline() {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+/**
+ * Vérifie activement l'état réel de la connexion et distingue les 4 états :
+ * 1. internet_offline    : Navigateur hors connexion réseau
+ * 2. server_unreachable  : Internet actif, mais l'API MyRestoGest ne répond pas
+ * 3. server_ok           : Serveur et base de données opérationnels
+ * 4. service_degraded    : Le serveur répond, mais une dépendance (ex. base de données) est en erreur
+ */
+export async function probeServerConnection(opts = {}) {
+  const timeoutMs = Number(opts.timeoutMs || 6500);
+  if (isBrowserOffline()) {
+    return {
+      state: 'internet_offline',
+      ok: false,
+      label: 'Internet indisponible',
+      message: 'Connexion Internet indisponible : votre appareil est hors ligne. Vérifiez votre Wi-Fi ou vos données mobiles.',
+      health: null,
+    };
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(`/health?_t=${Date.now()}`, {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined,
+    });
+    let payload = null;
+    try {
+      payload = await res.json();
+    } catch {
+      payload = null;
+    }
+
+    if (res.ok && payload?.status === 'ok') {
+      return {
+        state: 'server_ok',
+        ok: true,
+        label: 'Serveur accessible',
+        message: 'Connexion au serveur MyRestoGest établie et opérationnelle.',
+        health: payload,
+      };
+    }
+
+    return {
+      state: 'service_degraded',
+      ok: false,
+      label: 'Service dégradé',
+      message:
+        payload?.message ||
+        'Le serveur MyRestoGest répond, mais une dépendance interne (base de données) est temporairement indisponible.',
+      health: payload,
+    };
+  } catch {
+    if (isBrowserOffline()) {
+      return {
+        state: 'internet_offline',
+        ok: false,
+        label: 'Internet indisponible',
+        message: 'Connexion Internet indisponible : votre appareil est hors ligne.',
+        health: null,
+      };
+    }
+    return {
+      state: 'server_unreachable',
+      ok: false,
+      label: 'Serveur inaccessible',
+      message: 'Internet est disponible, mais le serveur MyRestoGest ne répond pas actuellement. Réessayez dans quelques secondes.',
+      health: null,
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function apiFetch(url, options = {}) {
-  const method = (options.method || 'GET').toUpperCase();
+  const {
+    skipAuth = false,
+    ignoreUnauthorized = false,
+    timeoutMs = 15000,
+    ...fetchInit
+  } = options;
+
+  const method = (fetchInit.method || 'GET').toUpperCase();
   const headers = {
-    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-    ...(options.headers || {}),
+    ...(fetchInit.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(fetchInit.headers || {}),
   };
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !options.skipAuth) {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !skipAuth) {
     const csrf = getCsrfToken();
     if (csrf) headers['X-CSRF-Token'] = csrf;
   }
 
+  const controller = !fetchInit.signal && typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
   let res;
   try {
     res = await fetch(url, {
-      ...options,
+      ...fetchInit,
+      cache: method === 'GET' ? (fetchInit.cache || 'no-store') : fetchInit.cache,
       credentials: 'same-origin',
       headers,
-      body: options.body && typeof options.body !== 'string' ? JSON.stringify(options.body) : options.body,
+      signal: fetchInit.signal || (controller ? controller.signal : undefined),
+      body: fetchInit.body && typeof fetchInit.body !== 'string' ? JSON.stringify(fetchInit.body) : fetchInit.body,
     });
-  } catch {
-    const netErr = new Error('Impossible de joindre le serveur MyRestoGest. Vérifiez votre connexion internet et réessayez.');
+  } catch (rawErr) {
+    if (timer) clearTimeout(timer);
+    if (isBrowserOffline()) {
+      const offlineErr = new Error('Connexion Internet indisponible : vérifiez votre réseau Wi-Fi ou mobile.');
+      offlineErr.isNetworkError = true;
+      offlineErr.connectionState = 'internet_offline';
+      throw offlineErr;
+    }
+    if (rawErr && rawErr.name === 'AbortError') {
+      const timeoutErr = new Error('Délai d’attente dépassé : le serveur MyRestoGest met trop de temps à répondre.');
+      timeoutErr.isNetworkError = true;
+      timeoutErr.connectionState = 'server_unreachable';
+      throw timeoutErr;
+    }
+    const netErr = new Error('Internet actif, mais le serveur MyRestoGest ne répond pas actuellement. Veuillez réessayer.');
     netErr.isNetworkError = true;
+    netErr.connectionState = 'server_unreachable';
     throw netErr;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   let payload = null;
@@ -126,7 +234,7 @@ export async function apiFetch(url, options = {}) {
   }
 
   if (!res.ok) {
-    if (res.status === 401 && !options.ignoreUnauthorized && onUnauthorizedHandler) {
+    if (res.status === 401 && !ignoreUnauthorized && onUnauthorizedHandler) {
       onUnauthorizedHandler('Votre session a expiré. Veuillez vous reconnecter.');
     }
     const issueMsg = payload?.issues?.[0]?.message || null;
@@ -137,12 +245,17 @@ export async function apiFetch(url, options = {}) {
       (typeof payload?.error === 'string' ? payload.error : null);
     let friendly = rawMsg || 'Une erreur est survenue. Veuillez réessayer.';
     if (res.status === 429 && !rawMsg) {
-      friendly = 'Trop de tentatives. Veuillez patienter quelques minutes avant de réessayer.';
+      friendly = 'Trop de tentatives rapprochées. Veuillez patienter quelques instants.';
     } else if (res.status >= 500) {
-      friendly = 'Le serveur rencontre un problème temporaire. Veuillez réessayer dans un instant.';
+      friendly = rawMsg && res.status === 503
+        ? rawMsg
+        : 'Le serveur MyRestoGest répond, mais le service rencontre une perturbation temporaire.';
     }
     const err = new Error(friendly);
     err.status = res.status;
+    if (res.status >= 500) {
+      err.connectionState = 'service_degraded';
+    }
     throw err;
   }
 

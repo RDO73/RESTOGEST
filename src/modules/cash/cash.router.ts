@@ -26,8 +26,18 @@ function parsePagination(rawLimit: unknown, rawOffset: unknown, defaultLimit = 5
 cashRouter.use(requireAuth);
 cashRouter.use(requireActiveSubscriptionWriteAccess);
 cashRouter.use((req, res, next) => {
-  if (req.method.toUpperCase() === 'GET') {
-    requirePermission('cash:read', 'reports:read')(req, res, next);
+  const method = req.method.toUpperCase();
+  const pathStr = req.path || '';
+  if (pathStr.startsWith('/expenses')) {
+    if (method === 'GET') {
+      requirePermission('expenses:read', 'cash:read', 'reports:read')(req, res, next);
+    } else {
+      requirePermission('expenses:write')(req, res, next);
+    }
+    return;
+  }
+  if (method === 'GET') {
+    requirePermission('cash:read', 'expenses:read', 'reports:read')(req, res, next);
   } else {
     requirePermission('cash:write')(req, res, next);
   }
@@ -35,9 +45,14 @@ cashRouter.use((req, res, next) => {
 
 async function buildZReportForSession(client: IDbClient, sessionRow: any) {
   const paymentsRes = await client.query(
-    `SELECT payment_method, COALESCE(reference, '') AS reference, COALESCE(amount, 0) AS amount
-     FROM public.payments
-     WHERE cash_session_id = $1`,
+    `SELECT p.payment_method,
+            COALESCE(p.reference, '') AS reference,
+            COALESCE(p.amount, 0) AS amount,
+            s.status AS sale_status,
+            s.completed_at AS sale_completed_at
+     FROM public.payments p
+     JOIN public.sales s ON s.id = p.sale_id AND s.company_id = p.company_id
+     WHERE p.cash_session_id = $1`,
     [sessionRow.id]
   );
 
@@ -53,11 +68,24 @@ async function buildZReportForSession(client: IDbClient, sessionRow: any) {
   let wave = 0;
   let orangeMoney = 0;
   let otherMobileMoney = 0;
+  let pendingPaymentsTotal = 0;
+  let pendingCashInDrawer = 0;
 
   for (const row of paymentsRes.rows) {
     const amt = parseFloat(row.amount || 0);
     const method = String(row.payment_method || 'other');
     const ref = String(row.reference || '').toLowerCase();
+    const isFinalizedSale =
+      row.sale_status === 'completed' ||
+      (row.sale_status === 'cancelled' && row.sale_completed_at !== null);
+
+    if (!isFinalizedSale) {
+      pendingPaymentsTotal += amt;
+      if (method === 'cash') {
+        pendingCashInDrawer += amt;
+      }
+      continue;
+    }
 
     paymentMap[method] = (paymentMap[method] || 0) + amt;
 
@@ -94,6 +122,7 @@ async function buildZReportForSession(client: IDbClient, sessionRow: any) {
        COUNT(*) FILTER (WHERE status = 'cancelled')::INT AS cancelled_count,
        COALESCE(SUM(subtotal) FILTER (WHERE status = 'completed'), 0) AS gross_sales,
        COALESCE(SUM(discount_amount) FILTER (WHERE status = 'completed'), 0) AS total_discounts,
+       COALESCE(SUM(COALESCE(delivery_fee, 0)) FILTER (WHERE status = 'completed'), 0) AS total_delivery_fees,
        COALESCE(SUM(tax_amount) FILTER (WHERE status = 'completed'), 0) AS total_tax,
        COALESCE(SUM(total_amount) FILTER (WHERE status = 'completed'), 0) AS net_sales
      FROM public.sales
@@ -131,6 +160,8 @@ async function buildZReportForSession(client: IDbClient, sessionRow: any) {
       checkIn: paymentMap.check,
       cashRefunds: totalCashRefunds,
       totalExpenses,
+      pendingPaymentsTotal,
+      pendingCashInDrawer,
       theoreticalCashInDrawer: theoreticalCash,
     },
     zReport: {
@@ -146,9 +177,11 @@ async function buildZReportForSession(client: IDbClient, sessionRow: any) {
       cancelledCount: Number(sStats.cancelled_count || 0),
       grossSales: parseFloat(sStats.gross_sales || 0),
       totalDiscounts: parseFloat(sStats.total_discounts || 0),
+      deliveryFees: parseFloat(sStats.total_delivery_fees || 0),
       totalTax: parseFloat(sStats.total_tax || 0),
       netSales: parseFloat(sStats.net_sales || 0),
       totalCollected,
+      pendingPaymentsTotal,
       cashRefunds: totalCashRefunds,
       totalExpenses,
       paymentBreakdown: {
@@ -210,7 +243,13 @@ cashRouter.get('/sessions', async (req, res, next) => {
         SELECT cs.*,
                u_open.full_name as opened_by_name,
                u_close.full_name as closed_by_name,
-               COALESCE((SELECT SUM(amount) FROM public.payments WHERE cash_session_id = cs.id), 0) as total_collected,
+               COALESCE((
+                 SELECT SUM(p.amount)
+                 FROM public.payments p
+                 JOIN public.sales s ON s.id = p.sale_id AND s.company_id = p.company_id
+                 WHERE p.cash_session_id = cs.id
+                   AND (s.status = 'completed' OR (s.status = 'cancelled' AND s.completed_at IS NOT NULL))
+               ), 0) as total_collected,
                COALESCE((SELECT SUM(amount) FROM public.expenses WHERE cash_session_id = cs.id), 0) as total_expenses
         FROM public.cash_sessions cs
         LEFT JOIN public.users u_open ON u_open.id = cs.opened_by
@@ -368,6 +407,23 @@ cashRouter.post('/sessions/:id/close', async (req, res, next) => {
     const data = schema.parse(req.body);
 
     const closedSession = await withTenantContext(req.auth!, async (client) => {
+      const pendingPayRes = await client.query(
+        `SELECT COUNT(p.id)::INT AS cnt,
+                STRING_AGG(DISTINCT s.invoice_number, ', ') AS invoices
+         FROM public.payments p
+         JOIN public.sales s ON s.id = p.sale_id AND s.company_id = p.company_id
+         WHERE p.cash_session_id = $1 AND s.status = 'pending'`,
+        [sessionId]
+      );
+      const pendingCount = Number(pendingPayRes.rows[0]?.cnt || 0);
+      if (pendingCount > 0) {
+        throw createHttpError(
+          409,
+          `Impossible de clôturer la caisse : ${pendingCount} paiement(s) restent rattachés à des tickets en attente non finalisés (${pendingPayRes.rows[0]?.invoices || ''}). Finalisez ou retirez ces paiements avant de clôturer.`,
+          'PENDING_SALE_PAYMENTS'
+        );
+      }
+
       await client.query(
         `SELECT public.close_cash_session($1::UUID, $2::NUMERIC)`,
         [sessionId, data.actualAmount]

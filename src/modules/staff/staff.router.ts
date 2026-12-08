@@ -22,6 +22,7 @@ import {
   requireActiveSubscriptionWriteAccess,
   withCompanyQuotaLock,
 } from '../subscriptions/subscription-guard.service.js';
+import { hashStaffPin, normalizeStaffPin } from '../auth/pin-and-phone.js';
 
 export const staffRouter = Router();
 
@@ -54,6 +55,7 @@ staffRouter.get('/', async (req, res, next) => {
     const result = await adminPool.query(
       `SELECT u.id, u.email, u.full_name, u.is_active AS user_active, u.created_at,
               cu.is_active AS membership_active, cu.joined_at,
+              (cu.pin_hash IS NOT NULL) AS has_pin, cu.pin_updated_at,
               r.id AS role_id, r.name AS role_name, r.permissions AS role_permissions,
               (
                 SELECT MAX(al.created_at)
@@ -75,6 +77,8 @@ staffRouter.get('/', async (req, res, next) => {
         email: row.email,
         fullName: row.full_name,
         isActive: Boolean(row.user_active && row.membership_active),
+        hasPin: Boolean(row.has_pin),
+        pinUpdatedAt: row.pin_updated_at || null,
         joinedAt: row.joined_at,
         lastActivityAt: row.last_activity_at,
         roleId: row.role_id,
@@ -371,7 +375,7 @@ staffRouter.post('/', async (req, res, next) => {
           },
         });
       } catch (err) {
-        await client.query('ROLLBACK').catch(() => {});
+        await client.query('ROLLBACK').catch(() => { });
         throw err;
       } finally {
         client.release();
@@ -502,16 +506,21 @@ staffRouter.put('/:userId', async (req, res, next) => {
       }
 
       await client.query(
-        `INSERT INTO public.audit_logs (company_id, user_id, action, table_name, record_id, new_values)
-         VALUES ($1, $2, 'STAFF_MEMBER_UPDATED', 'company_users', $3, $4::jsonb)`,
+        `INSERT INTO public.audit_logs (company_id, user_id, action, table_name, record_id, old_values, new_values)
+         VALUES ($1, $2, 'STAFF_MEMBER_UPDATED', 'company_users', $3, $4::jsonb, $5::jsonb)`,
         [
           companyId,
           actorUserId,
           targetUserId,
           JSON.stringify({
+            roleName: current.role_name,
+            permissions: sanitizePermissions(current.role_permissions),
+          }),
+          JSON.stringify({
             fullName: nextFullName,
             roleName: nextRoleName,
             roleCode: inferRoleCode(nextRoleName, nextPerms),
+            permissions: nextPerms,
             passwordChanged: Boolean(data.password),
           }),
         ]
@@ -533,7 +542,7 @@ staffRouter.put('/:userId', async (req, res, next) => {
         },
       });
     } catch (err) {
-      await client.query('ROLLBACK').catch(() => {});
+      await client.query('ROLLBACK').catch(() => { });
       throw err;
     } finally {
       client.release();
@@ -639,7 +648,7 @@ staffRouter.post('/:userId/status', async (req, res, next) => {
           },
         });
       } catch (err) {
-        await client.query('ROLLBACK').catch(() => {});
+        await client.query('ROLLBACK').catch(() => { });
         throw err;
       } finally {
         client.release();
@@ -717,7 +726,7 @@ staffRouter.delete('/:userId', async (req, res, next) => {
         data: { userId: targetUserId, removed: true },
       });
     } catch (err) {
-      await client.query('ROLLBACK').catch(() => {});
+      await client.query('ROLLBACK').catch(() => { });
       throw err;
     } finally {
       client.release();
@@ -756,6 +765,121 @@ staffRouter.get('/activity', async (req, res, next) => {
     );
 
     res.json({ success: true, data: result.rows });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// 7. Définition ou réinitialisation d'un code PIN rapide à 4 chiffres pour un membre
+staffRouter.post('/:userId/pin', async (req, res, next) => {
+  try {
+    await ensureDatabaseReady();
+    const companyId = req.auth!.companyId;
+    const actorUserId = req.auth!.userId;
+    const targetUserId = z.string().uuid().parse(req.params.userId);
+    const parsed = z.object({ pin: z.string().trim() }).parse(req.body);
+    const normalizedPin = normalizeStaffPin(parsed.pin);
+
+    if (!normalizedPin) {
+      res.status(400).json({
+        success: false,
+        error: {
+          code: 'INVALID_PIN_FORMAT',
+          message: 'Le code PIN doit contenir exactement 4 chiffres numériques (ex: 4829).',
+        },
+      });
+      return;
+    }
+
+    const pinHash = hashStaffPin(normalizedPin);
+    const client = await adminPool.connect();
+    try {
+      await client.query('BEGIN');
+      const upd = await client.query(
+        `UPDATE public.company_users cu
+         SET pin_hash = $3,
+             pin_failed_attempts = 0,
+             pin_locked_until = NULL,
+             pin_updated_at = NOW()
+         FROM public.users u
+         WHERE cu.company_id = $1 AND cu.user_id = $2 AND u.id = cu.user_id
+         RETURNING cu.user_id, u.full_name, cu.pin_updated_at`,
+        [companyId, targetUserId, pinHash]
+      );
+      if (upd.rows.length === 0) {
+        await client.query('ROLLBACK');
+        res.status(404).json({ success: false, error: 'Employé introuvable dans cet établissement.' });
+        return;
+      }
+
+      await client.query(
+        `INSERT INTO public.audit_logs (company_id, user_id, action, table_name, record_id, new_values)
+         VALUES ($1, $2, 'STAFF_PIN_UPDATED', 'company_users', $3, $4::jsonb)`,
+        [
+          companyId,
+          actorUserId,
+          targetUserId,
+          JSON.stringify({ targetName: upd.rows[0].full_name, pinConfigured: true }),
+        ]
+      );
+
+      await client.query('COMMIT');
+      res.json({
+        success: true,
+        message: `Code PIN 4 chiffres enregistré pour ${upd.rows[0].full_name}.`,
+        data: { userId: targetUserId, hasPin: true, pinUpdatedAt: upd.rows[0].pin_updated_at },
+      });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => { });
+      throw err;
+    } finally {
+      client.release();
+    }
+  } catch (error) {
+    next(error);
+  }
+});
+
+// 8. Suppression du code PIN d'un membre
+staffRouter.delete('/:userId/pin', async (req, res, next) => {
+  try {
+    await ensureDatabaseReady();
+    const companyId = req.auth!.companyId;
+    const actorUserId = req.auth!.userId;
+    const targetUserId = z.string().uuid().parse(req.params.userId);
+
+    const client = await adminPool.connect();
+    try {
+      await client.query('BEGIN');
+      const upd = await client.query(
+        `UPDATE public.company_users
+         SET pin_hash = NULL,
+             pin_failed_attempts = 0,
+             pin_locked_until = NULL,
+             pin_updated_at = NULL
+         WHERE company_id = $1 AND user_id = $2
+         RETURNING user_id`,
+        [companyId, targetUserId]
+      );
+      if (upd.rows.length === 0) {
+        await client.query('ROLLBACK');
+        res.status(404).json({ success: false, error: 'Employé introuvable.' });
+        return;
+      }
+
+      await client.query(
+        `INSERT INTO public.audit_logs (company_id, user_id, action, table_name, record_id, new_values)
+         VALUES ($1, $2, 'STAFF_PIN_REMOVED', 'company_users', $3, $4::jsonb)`,
+        [companyId, actorUserId, targetUserId, JSON.stringify({ pinConfigured: false })]
+      );
+      await client.query('COMMIT');
+      res.json({ success: true, message: 'Code PIN désactivé.', data: { userId: targetUserId, hasPin: false } });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => { });
+      throw err;
+    } finally {
+      client.release();
+    }
   } catch (error) {
     next(error);
   }

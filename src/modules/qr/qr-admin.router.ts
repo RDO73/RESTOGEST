@@ -4,22 +4,24 @@ import { z } from 'zod';
 import { requireAuth, requirePermission } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import { adminPool, type IDbClient } from '../../db/pool.js';
-import { generateTableQrPosterSvg } from '../../utils/qrcode-svg.js';
+import { generateTableQrPosterSvg, resolveCustomerQrPublicBaseUrl } from '../../utils/qrcode-svg.js';
 import {
   enforceSubscriptionQuota,
   requireActiveSubscriptionWriteAccess,
   resolveCompanySubscriptionState,
   withCompanyQuotaLock,
 } from '../subscriptions/subscription-guard.service.js';
+import {
+  computeTenderedAndChange,
+  createHttpError,
+  fetchSaleStateWithLock,
+  insertSalePaymentRecord,
+  normalizeDbPaymentMethod,
+  resolveOpenCashSessionId,
+  roundMoney,
+} from '../sales/payment-calc.js';
 
 export const qrAdminRouter = Router();
-
-function createHttpError(statusCode: number, message: string, code: string): Error & { statusCode: number; code: string } {
-  const err = new Error(message) as Error & { statusCode: number; code: string };
-  err.statusCode = statusCode;
-  err.code = code;
-  return err;
-}
 
 qrAdminRouter.use(requireAuth);
 qrAdminRouter.use(requireActiveSubscriptionWriteAccess);
@@ -552,7 +554,7 @@ qrAdminRouter.get('/tables/:id/history', async (req, res, next) => {
 qrAdminRouter.get('/tables/:id/qrcode.svg', async (req, res, next) => {
   try {
     const tableId = req.params.id;
-    const origin = `${req.protocol}://${req.get('host') || 'myrestogest.com'}`;
+    const publicBaseUrl = resolveCustomerQrPublicBaseUrl(req);
 
     const svgData = await withTenantContext(req.auth!, async (client) => {
       const tRes = await client.query(
@@ -565,7 +567,7 @@ qrAdminRouter.get('/tables/:id/qrcode.svg', async (req, res, next) => {
       );
       if (tRes.rows.length === 0) return null;
       const row = tRes.rows[0];
-      const menuUrl = `${origin}/menu/${row.qr_token}`;
+      const menuUrl = `${publicBaseUrl}/menu/${row.qr_token}`;
       return generateTableQrPosterSvg({
         companyName: row.display_name || row.company_name,
         tableName: row.name,
@@ -582,6 +584,54 @@ qrAdminRouter.get('/tables/:id/qrcode.svg', async (req, res, next) => {
       return;
     }
 
+    res.setHeader('Cache-Control', 'no-store');
+    res.type('image/svg+xml').send(svgData);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// QR Code du Menu Général de l'établissement (Vitrine / Comptoir / À emporter)
+qrAdminRouter.get('/general-menu/qrcode.svg', async (req, res, next) => {
+  try {
+    const publicBaseUrl = resolveCustomerQrPublicBaseUrl(req);
+
+    const svgData = await withTenantContext(req.auth!, async (client) => {
+      await ensureDefaultCompanyTablesAndSettings(client, req.auth!.companyId);
+      const tRes = await client.query(
+        `SELECT dt.*, c.name AS company_name, qms.display_name, qms.primary_color, qms.footer_note
+         FROM public.dining_tables dt
+         JOIN public.companies c ON c.id = dt.company_id
+         LEFT JOIN public.qr_menu_settings qms ON qms.company_id = dt.company_id
+         WHERE dt.company_id = $1 AND dt.is_active = TRUE
+         ORDER BY (CASE WHEN dt.table_type = 'takeaway_qr' OR dt.code = 'EMPORTER' THEN 0 ELSE 1 END), dt.created_at ASC
+         LIMIT 1`,
+        [req.auth!.companyId]
+      );
+      if (tRes.rows.length === 0) return null;
+      const row = tRes.rows[0];
+      const menuUrl = `${publicBaseUrl}/menu/${row.qr_token}`;
+      return generateTableQrPosterSvg({
+        companyName: row.display_name || row.company_name,
+        tableName: 'Menu Général & À Emporter',
+        tableCode: row.code,
+        zone: 'Entrée / Comptoir',
+        menuUrl,
+        primaryColor: row.primary_color || '#ea580c',
+        footerText: row.footer_note || 'Scannez pour découvrir notre carte complète',
+        badgeText: 'Carte Digitale Officielle',
+      });
+    });
+
+    if (!svgData) {
+      res.status(404).json({
+        success: false,
+        error: 'Aucune table ou comptoir actif pour générer le QR du menu général. Activez au moins un point QR.',
+      });
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
     res.type('image/svg+xml').send(svgData);
   } catch (error) {
     next(error);
@@ -1129,11 +1179,7 @@ qrAdminRouter.post('/orders/:id/pay', async (req, res, next) => {
         );
       }
 
-      const cashRes = await client.query(
-        `SELECT id FROM public.cash_sessions WHERE company_id = $1 AND status = 'open' ORDER BY opened_at DESC LIMIT 1`,
-        [req.auth!.companyId]
-      );
-      const activeCashSessionId = cashRes.rows[0]?.id || null;
+      const activeCashSessionId = await resolveOpenCashSessionId(client, null);
 
       await client.query(
         `UPDATE public.sales
@@ -1142,41 +1188,41 @@ qrAdminRouter.post('/orders/:id/pay', async (req, res, next) => {
         [activeCashSessionId, saleId, req.auth!.companyId]
       );
 
-      const orderTotal = parseFloat(order.total_amount || 0);
-      const effectiveAmount = data.amount ?? orderTotal;
-      const dbPaymentMethod = ['wave', 'orange_money'].includes(data.paymentMethod)
-        ? 'mobile_money'
-        : data.paymentMethod;
-      const effectiveRef =
-        data.reference ||
-        (data.paymentMethod === 'wave' ? 'Wave' : data.paymentMethod === 'orange_money' ? 'Orange Money' : null);
+      const lockedSale = await fetchSaleStateWithLock(client, saleId);
+      if (!lockedSale) {
+        throw createHttpError(404, 'Vente liée introuvable', 'LINKED_SALE_NOT_FOUND');
+      }
 
-      await client.query(
-        `INSERT INTO public.payments (company_id, sale_id, cash_session_id, payment_method, amount, reference)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [
-          req.auth!.companyId,
-          saleId,
-          activeCashSessionId,
-          dbPaymentMethod,
-          effectiveAmount,
-          effectiveRef,
-        ]
-      );
+      const norm = normalizeDbPaymentMethod(data.paymentMethod);
+      const effectiveRef = data.reference || norm.inferredReference || null;
+      const rawAmount = data.amount ?? lockedSale.totals.remainingDue;
+      const split = computeTenderedAndChange({
+        paymentMethod: norm.paymentMethod,
+        rawAmount,
+        remainingDue: lockedSale.totals.remainingDue,
+      });
+
+      await insertSalePaymentRecord(client, {
+        companyId: req.auth!.companyId,
+        saleId,
+        cashSessionId: activeCashSessionId,
+        paymentMethod: norm.paymentMethod,
+        appliedAmount: split.appliedAmount,
+        tenderedAmount: split.tenderedAmount,
+        changeAmount: split.changeAmount,
+        reference: effectiveRef,
+      });
 
       const paidRes = await client.query(
         `SELECT COALESCE(SUM(amount), 0) AS total_paid FROM public.payments WHERE sale_id = $1 AND company_id = $2`,
         [saleId, req.auth!.companyId]
       );
-      const totalPaid = parseFloat(paidRes.rows[0]?.total_paid || 0);
+      const totalPaid = roundMoney(paidRes.rows[0]?.total_paid || 0);
+      const remainingAfter = Math.max(0, roundMoney(lockedSale.totals.totalDue - totalPaid));
 
       let paymentStatus = 'partial';
-      if (Math.abs(totalPaid - orderTotal) < 0.01 || totalPaid >= orderTotal) {
-        const sCheck = await client.query(
-          `SELECT status FROM public.sales WHERE id = $1 AND company_id = $2`,
-          [saleId, req.auth!.companyId]
-        );
-        if (sCheck.rows[0]?.status === 'pending') {
+      if (remainingAfter <= 0.01) {
+        if (lockedSale.sale.status === 'pending') {
           await client.query(`SELECT public.complete_sale($1::UUID)`, [saleId]);
         }
         paymentStatus = 'paid';
@@ -1203,6 +1249,10 @@ qrAdminRouter.post('/orders/:id/pay', async (req, res, next) => {
         order: updOrd.rows[0],
         saleId,
         totalPaid,
+        appliedAmount: split.appliedAmount,
+        tenderedAmount: split.tenderedAmount,
+        changeAmount: split.changeAmount,
+        remainingDue: remainingAfter,
         paymentStatus,
       };
     });
@@ -1230,6 +1280,10 @@ qrAdminRouter.post('/orders/:id/pay', async (req, res, next) => {
         order: result.order,
         saleId: result.saleId,
         totalPaid: result.totalPaid,
+        appliedAmount: result.appliedAmount,
+        tenderedAmount: result.tenderedAmount,
+        changeAmount: result.changeAmount,
+        remainingDue: result.remainingDue,
         paymentStatus: result.paymentStatus,
       },
     });
