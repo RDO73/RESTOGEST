@@ -1,0 +1,19 @@
+{
+  "description": "Empreintes SHA-256 des migrations publiées. Ne jamais modifier une entrée : ajouter une nouvelle migration puis lancer node scripts/update-migrations-manifest.mjs.",
+  "migrations": {
+    "001_roles_security_and_auth.sql": "0be9110e48e768309834fc68a0823101f9e740f810fd51f7140ba6a515c0840e",
+    "002_catalog_and_recipes.sql": "2ea8b7fcda2a6fb6b552cc38f48eb5965d2964fbdc6d2d144e34b5f93b6ba684",
+    "003_inventory_and_stock.sql": "8a3832f9ed3f267767b6a1c6b0189387ddf0e657ff62d266793b6fdf3077b974",
+    "004_cash_sales_payments_refunds.sql": "19b914faa82ee3649d489634dca0de4bdd02c478a1e152d97b9ab10d7273aaef",
+    "005_suppliers_purchases_and_guards.sql": "7720c7b575c9637edb178f9899739024145974615b836de06da6cff877eed416",
+    "006_business_procedures.sql": "076e726f9f4376a60fb0d3463d989cc028a72e23c176eae849436a9baf254575",
+    "007_subscriptions_and_audit.sql": "775af37cb608f08a963aa70fd87c3fe82956a6c39ce2510fe7208810e6bdacc8",
+    "008_rls_policies_and_privileges.sql": "e060436a312da33fc08f7ad8b6146a109f40c0a82b3c503f896f21276d4d4b5b",
+    "009_qr_menu_and_saas_billing.sql": "8adbd81c9d960985469667571ef3d95511eb92f1577547d5e195f4ecd3f17b0c",
+    "010_african_market_multicurrency.sql": "8d7c8502eec23b467f2f9351d3648941bc749de5a48d7d88672dd4bfd8ece04f",
+    "011_sn_gn_focus_and_superadmin.sql": "5f2c6791bb5560acc3a66e38df8fd3d0356fb237b848f5be979de02addb9ccc7",
+    "012_terms_acceptance_and_subscription_guards.sql": "7ce491e8b8fc94c1582044a41152b85ea615974683449749f04bc64d0e71abd8",
+    "013_production_backfill_and_hardening.sql": "3ba50ee066360694b1c0f12658f67cea00b321b85c0f62535ff24540148adc5e",
+    "014_pos_express_photos_pin_and_hardening.sql": "1d63d539d375559a42304ec65d4c8e4e1fea9fe65126d6ecc38acb45d10f9e4e"
+  }
+}
