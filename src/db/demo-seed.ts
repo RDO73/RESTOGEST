@@ -43,6 +43,29 @@ export const DEMO_SUPPLIER_ID = '00000000-0000-4000-8000-000000000041';
 export const DEMO_PURCHASE_ID = '00000000-0000-4000-8000-000000000042';
 export const DEMO_CASH_SESSION_ID = '00000000-0000-4000-8000-000000000051';
 
+/** Catalogue officiel de la démo (19 produits, dont 14 vendables). */
+export const DEMO_SEED_PRODUCT_IDS: string[] = [
+  DEMO_PROD_GRAIN,
+  DEMO_PROD_FARINE,
+  DEMO_PROD_SUCRE,
+  DEMO_PROD_ESPRESSO,
+  DEMO_PROD_CROISSANT,
+  DEMO_PROD_BEURRE,
+  DEMO_PROD_RIZ,
+  DEMO_PROD_BISSAP_SEC,
+  DEMO_PROD_THIEB,
+  DEMO_PROD_YASSA,
+  DEMO_PROD_MAFE,
+  DEMO_PROD_CAPITAINE,
+  DEMO_PROD_PAIN_CHOC,
+  DEMO_PROD_BRIOCHE,
+  DEMO_PROD_TARTE_MANGUE,
+  DEMO_PROD_ECLAIR,
+  DEMO_PROD_CAFE_TOUBA,
+  DEMO_PROD_BISSAP,
+  DEMO_PROD_GINGEMBRE,
+];
+
 const DEMO_PASSWORD_HASH_PLACEHOLDER =
   '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$abcdefghijklmnopqrstuvwxyz1234567890';
 
@@ -150,17 +173,22 @@ export async function ensureDemoEnvironment(tokenHash?: string): Promise<void> {
       }
     }
 
+    // Le catalogue est complet seulement si TOUS les produits officiels existent : une démo créée par une
+    // version antérieure (ex. Espresso + Croissant seuls) est complétée par l'amorçage idempotent ci-dessous.
     const probe = await adminPool.query(
       `SELECT
          EXISTS (SELECT 1 FROM public.companies WHERE id = $1) AS has_company,
-         EXISTS (SELECT 1 FROM public.products WHERE id = $2 AND company_id = $1) AS has_espresso`,
-      [DEMO_TENANT_ID, DEMO_PROD_ESPRESSO]
+         EXISTS (SELECT 1 FROM public.products WHERE id = $3 AND company_id = $1) AS has_espresso,
+         (SELECT COUNT(*)::INT FROM public.products WHERE company_id = $1 AND id = ANY($2::UUID[])) AS seed_products`,
+      [DEMO_TENANT_ID, DEMO_SEED_PRODUCT_IDS, DEMO_PROD_ESPRESSO]
     );
 
     const hasCompany = Boolean(probe.rows[0]?.has_company);
     const hasEspresso = Boolean(probe.rows[0]?.has_espresso);
+    let degradedExistingDemo = false;
+    const hasFullCatalog = Number(probe.rows[0]?.seed_products || 0) >= DEMO_SEED_PRODUCT_IDS.length;
 
-    if (hasCompany && hasEspresso) {
+    if (hasCompany && hasFullCatalog) {
       demoEnvironmentSeeded = true;
       if (tokenHash) {
         await adminPool.query(
@@ -241,26 +269,35 @@ export async function ensureDemoEnvironment(tokenHash?: string): Promise<void> {
         [DEMO_CAT_BOISSONS, DEMO_CAT_PATISSERIE, DEMO_CAT_ING, DEMO_CAT_PLATS, DEMO_CAT_DESSERTS, DEMO_TENANT_ID]
       );
 
-      // Nettoyer d'éventuels anciens résidus de test uniquement sur le compte démo
-      await client.query(
+      // Nettoyer d'éventuels anciens résidus de test uniquement sur le compte démo.
+      // Ce nettoyage est accessoire : il s'exécute aussi sur une démo existante (complément de catalogue)
+      // et ne doit JAMAIS faire échouer l'amorçage (résidu encore référencé par une clé étrangère, etc.).
+      const bestEffortCleanup = async (sql: string) => {
+        await client.query('SAVEPOINT demo_cleanup');
+        try {
+          await client.query(sql, [DEMO_TENANT_ID]);
+          await client.query('RELEASE SAVEPOINT demo_cleanup');
+        } catch {
+          await client.query('ROLLBACK TO SAVEPOINT demo_cleanup');
+        }
+      };
+      await bestEffortCleanup(
         `DELETE FROM public.categories c
          WHERE c.company_id = $1
            AND UPPER(BTRIM(c.name)) = 'MANGUE'
-           AND NOT EXISTS (SELECT 1 FROM public.products p WHERE p.category_id = c.id AND p.is_active = TRUE)`,
-        [DEMO_TENANT_ID]
+           AND NOT EXISTS (SELECT 1 FROM public.products p WHERE p.category_id = c.id)`
       );
-      await client.query(
+      await bestEffortCleanup(
         `DELETE FROM public.dining_tables
-         WHERE company_id = $1 AND code = 'T17' AND is_active = FALSE`,
-        [DEMO_TENANT_ID]
+         WHERE company_id = $1 AND code = 'T17' AND is_active = FALSE`
       );
-      await client.query(
+      await bestEffortCleanup(
         `DELETE FROM public.sales s
          WHERE s.company_id = $1
            AND s.status = 'pending'
            AND s.total_amount = 0
-           AND NOT EXISTS (SELECT 1 FROM public.sale_items si WHERE si.sale_id = s.id)`,
-        [DEMO_TENANT_ID]
+           AND NOT EXISTS (SELECT 1 FROM public.sale_items si WHERE si.sale_id = s.id)
+           AND NOT EXISTS (SELECT 1 FROM public.payments p WHERE p.sale_id = s.id)`
       );
 
       // 2. Produits riches et réalistes Sénégal / Guinée & Pâtisserie (ingrédients + plats + desserts + boissons)
@@ -337,11 +374,16 @@ export async function ensureDemoEnvironment(tokenHash?: string): Promise<void> {
 
       await client.query(
         `INSERT INTO public.recipe_ingredients (company_id, recipe_id, ingredient_id, quantity_required)
-         VALUES
-           ($1, $2, $3, 0.020),
-           ($1, $4, $3, 0.025),
-           ($1, $5, $6, 0.050),
-           ($1, $5, $7, 0.040)
+         SELECT $1::UUID, v.recipe_id, v.ingredient_id, v.qty
+         FROM (
+           VALUES
+             ($2::UUID, $3::UUID, 0.020::NUMERIC),
+             ($4::UUID, $3::UUID, 0.025::NUMERIC),
+             ($5::UUID, $6::UUID, 0.050::NUMERIC),
+             ($5::UUID, $7::UUID, 0.040::NUMERIC)
+         ) AS v(recipe_id, ingredient_id, qty)
+         JOIN public.recipes r ON r.id = v.recipe_id AND r.company_id = $1::UUID
+         JOIN public.products p ON p.id = v.ingredient_id AND p.company_id = $1::UUID
          ON CONFLICT DO NOTHING`,
         [
           DEMO_TENANT_ID,
@@ -437,9 +479,27 @@ export async function ensureDemoEnvironment(tokenHash?: string): Promise<void> {
       }
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
-      throw error;
+      if (!hasCompany || !hasEspresso) {
+        throw error;
+      }
+      // Démo existante : le complément de catalogue a échoué. On journalise et on ouvre la démo
+      // telle qu'elle est (comportement antérieur), plutôt que de bloquer l'accès des prospects.
+      console.error('[DEMO] Complément du catalogue démo impossible :', (error as Error)?.message || error);
+      degradedExistingDemo = true;
     } finally {
       client.release();
+    }
+    if (degradedExistingDemo) {
+      demoEnvironmentSeeded = true;
+      if (tokenHash) {
+        await adminPool.query(
+          `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at)
+           VALUES ($1, $2, $3, NOW() + INTERVAL '7 days')
+           ON CONFLICT DO NOTHING`,
+          [DEMO_USER_ID, DEMO_TENANT_ID, tokenHash]
+        );
+        markSessionHydrated(tokenHash);
+      }
     }
   });
 }
@@ -485,27 +545,7 @@ export async function resetDemoEnvironment(tokenHash?: string): Promise<void> {
       );
 
       // 2. Archiver les éventuels produits de test ajoutés hors catalogue démo officiel et réactiver les produits démo
-      const seedProductIds = [
-        DEMO_PROD_GRAIN,
-        DEMO_PROD_FARINE,
-        DEMO_PROD_SUCRE,
-        DEMO_PROD_ESPRESSO,
-        DEMO_PROD_CROISSANT,
-        DEMO_PROD_BEURRE,
-        DEMO_PROD_RIZ,
-        DEMO_PROD_BISSAP_SEC,
-        DEMO_PROD_THIEB,
-        DEMO_PROD_YASSA,
-        DEMO_PROD_MAFE,
-        DEMO_PROD_CAPITAINE,
-        DEMO_PROD_PAIN_CHOC,
-        DEMO_PROD_BRIOCHE,
-        DEMO_PROD_TARTE_MANGUE,
-        DEMO_PROD_ECLAIR,
-        DEMO_PROD_CAFE_TOUBA,
-        DEMO_PROD_BISSAP,
-        DEMO_PROD_GINGEMBRE,
-      ];
+      const seedProductIds = DEMO_SEED_PRODUCT_IDS;
       await client.query(
         `UPDATE public.products
          SET is_active = FALSE, updated_at = NOW()
@@ -572,11 +612,9 @@ export async function resetDemoEnvironment(tokenHash?: string): Promise<void> {
       const currentCrQty = Number(crStockRes.rows[0]?.qty || 0);
       if (currentCrQty < 30 && tokenHash) {
         const delta = Math.round((30 - currentCrQty) * 1000) / 1000;
-        await client.query(`SELECT public.set_session_context($1::UUID, $2::UUID, $3::TEXT)`, [
-          DEMO_USER_ID,
-          DEMO_TENANT_ID,
-          tokenHash,
-        ]);
+        // Signature réelle de la fonction (migrations 001 / 008) : (token_hash VARCHAR, company_id UUID).
+        // L'ancien appel (UUID, UUID, TEXT) n'existait pas et faisait échouer la réinitialisation (500).
+        await client.query('SELECT public.set_session_context($1::VARCHAR, $2::UUID)', [tokenHash, DEMO_TENANT_ID]);
         await client.query(
           `SELECT public.record_stock_adjustment($1::UUID, 'production_in', $2::NUMERIC, 'Réassort automatique démo')`,
           [DEMO_PROD_CROISSANT, delta]
