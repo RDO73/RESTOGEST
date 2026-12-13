@@ -12,8 +12,11 @@ import { hashPassword } from '../../auth/password.js';
 import {
   ALL_PERMISSIONS,
   ROLE_PRESETS,
+  expandImpliedPermissions,
   getRolePreset,
+  hasPermission,
   inferRoleCode,
+  isPrivilegedPermissions,
   sanitizePermissions,
   type PermissionsMap,
 } from '../../auth/permissions.js';
@@ -43,10 +46,42 @@ function ownerProtectedResponse(res: any, message: string): void {
   });
 }
 
+function staffRightsOwnerOnlyResponse(res: any, message: string): void {
+  res.status(403).json({
+    success: false,
+    error: { code: 'STAFF_RIGHTS_OWNER_ONLY', message },
+  });
+}
+
 /**
- * Protection du propriétaire : un gestionnaire délégué (staff:manage sans all: true)
- * ne peut ni modifier, ni suspendre, ni supprimer, ni changer le mot de passe / PIN
- * d'un compte propriétaire.
+ * Faille M1 (audit du 13/12/2026) : un gestionnaire délégué (staff:manage sans all) peut créer,
+ * modifier et désactiver des employés, mais n'attribue ni ne modifie aucun droit. Il ne peut créer
+ * qu'un poste prédéfini non privilégié dont toutes les permissions sont incluses dans les siennes.
+ */
+function assertDelegateMayAssignPreset(req: any, res: any, presetPerms: PermissionsMap): boolean {
+  const effective = expandImpliedPermissions(presetPerms);
+  if (isPrivilegedPermissions(presetPerms)) {
+    staffRightsOwnerOnlyResponse(res, 'Seul un propriétaire peut créer un compte propriétaire ou gérant.');
+    return false;
+  }
+  const exceeding = Object.entries(effective)
+    .filter(([key, value]) => key !== 'all' && value === true)
+    .map(([key]) => key)
+    .filter((key) => !hasPermission(req.auth?.permissions, key as any, req.auth?.role));
+  if (exceeding.length > 0) {
+    staffRightsOwnerOnlyResponse(
+      res,
+      `Ce poste donne des droits que vous ne détenez pas (${exceeding.join(', ')}) : seul le propriétaire peut l’attribuer.`
+    );
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Protection du propriétaire et des gérants : un gestionnaire délégué (staff:manage sans all: true)
+ * ne peut ni modifier, ni suspendre, ni supprimer, ni changer le mot de passe / PIN d'un compte
+ * propriétaire ou de niveau gérant (seule exception : modifier son propre nom ou mot de passe).
  */
 const OWNER_PROTECTED_TARGET_ROUTES = ['/:userId', '/:userId/status', '/:userId/pin'];
 staffRouter.all(OWNER_PROTECTED_TARGET_ROUTES, async (req, res, next) => {
@@ -60,6 +95,10 @@ staffRouter.all(OWNER_PROTECTED_TARGET_ROUTES, async (req, res, next) => {
       next();
       return;
     }
+    if (req.method === 'PUT' && /^\/[^/]+\/?$/.test(req.path) && parsedId.data === req.auth!.userId) {
+      next();
+      return;
+    }
     const targetRes = await adminPool.query(
       `SELECT r.permissions AS role_permissions
        FROM public.company_users cu
@@ -68,10 +107,10 @@ staffRouter.all(OWNER_PROTECTED_TARGET_ROUTES, async (req, res, next) => {
        LIMIT 1`,
       [req.auth!.companyId, parsedId.data]
     );
-    if (targetRes.rows.length > 0 && sanitizePermissions(targetRes.rows[0].role_permissions).all === true) {
+    if (targetRes.rows.length > 0 && isPrivilegedPermissions(sanitizePermissions(targetRes.rows[0].role_permissions))) {
       ownerProtectedResponse(
         res,
-        'Seul un propriétaire peut modifier, suspendre, supprimer ou changer le mot de passe / PIN d’un compte propriétaire.'
+        'Seul un propriétaire peut modifier, suspendre, supprimer ou changer le mot de passe / PIN d’un compte propriétaire ou gérant.'
       );
       return;
     }
@@ -198,6 +237,17 @@ staffRouter.post('/', async (req, res, next) => {
       const fallback = getRolePreset('waiter')!;
       resolvedPerms = sanitizePermissions(fallback.permissions);
       resolvedRoleLabel = data.roleName?.trim() || fallback.name;
+    }
+
+    if (!isActorOwner(req)) {
+      if (isCustomPerms) {
+        staffRightsOwnerOnlyResponse(
+          res,
+          'Seul le propriétaire peut définir des autorisations personnalisées. Choisissez un poste prédéfini.'
+        );
+        return;
+      }
+      if (!assertDelegateMayAssignPreset(req, res, resolvedPerms)) return;
     }
 
     const passwordHash = await hashPassword(data.password);
@@ -498,6 +548,15 @@ staffRouter.put('/:userId', async (req, res, next) => {
 
       let nextRoleName = current.role_name || 'Employé';
       let nextPerms = sanitizePermissions(current.role_permissions);
+
+      if ((data.rolePreset || data.permissions || data.roleName) && !isActorOwner(req)) {
+        await client.query('ROLLBACK');
+        staffRightsOwnerOnlyResponse(
+          res,
+          'Seul le propriétaire peut modifier le poste ou les autorisations d’un membre de l’équipe.'
+        );
+        return;
+      }
 
       if (data.rolePreset || data.permissions || data.roleName) {
         const preset = data.rolePreset ? getRolePreset(data.rolePreset) : undefined;

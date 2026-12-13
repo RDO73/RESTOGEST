@@ -19,7 +19,7 @@ import {
   type PermissionsMap,
 } from '../auth/permissions.js';
 import { adminPool } from '../db/pool.js';
-import { evictHydratedSession } from '../db/demo-seed.js';
+import { DEMO_TENANT_ID, evictHydratedSession } from '../db/demo-seed.js';
 
 declare global {
   namespace Express {
@@ -139,6 +139,8 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     } else {
       // Vérification persistante dans public.user_sessions + chargement temps réel du rôle & permissions
       let resolvedPermissions: PermissionsMap | null = null;
+      let sessionLookupFailed = false;
+      let sessionRowFound = false;
       try {
         const dbSession = await adminPool.query(
           `SELECT s.revoked_at, s.expires_at,
@@ -157,6 +159,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
           [session.tokenHash]
         );
         if (dbSession.rows.length > 0) {
+          sessionRowFound = true;
           const row = dbSession.rows[0];
           const isExpired = row.expires_at && new Date(row.expires_at).getTime() <= Date.now();
           if (
@@ -182,6 +185,28 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
         }
       } catch {
         // Si la table n'est pas encore initialisée (ex. cold-start démo PGlite), repli contrôlé ci-dessous
+        sessionLookupFailed = true;
+      }
+
+      // Lot 1 / étape 1 (L1) : le repli sur les permissions du jeton n'est conservé que pour la démo.
+      // Un compte réel dont la session ne peut pas être vérifiée en base n'est jamais autorisé
+      // avec des droits figés dans le jeton (ex. droits retirés depuis la connexion).
+      const isDemoSession = session.isDemo === true || session.companyId === DEMO_TENANT_ID;
+      if (!sessionRowFound && !isDemoSession) {
+        if (sessionLookupFailed) {
+          res.status(503).json({
+            success: false,
+            error: 'Vérification de la session momentanément impossible. Réessayez dans un instant.',
+          });
+          return;
+        }
+        markTokenRevoked(session.tokenHash);
+        evictHydratedSession(session.tokenHash);
+        res.status(401).json({
+          success: false,
+          error: 'Session inconnue ou expirée. Veuillez vous reconnecter.',
+        });
+        return;
       }
 
       if (!resolvedPermissions) {

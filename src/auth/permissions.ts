@@ -24,7 +24,13 @@ export type PermissionKey =
   | 'customers:read'
   | 'customers:write'
   | 'staff:manage'
-  | 'settings:manage';
+  | 'settings:manage'
+  | 'subscription:manage'
+  | 'sales:cancel'
+  | 'sales:refund'
+  | 'sales:discount_override'
+  | 'catalog:cost'
+  | 'finance:read';
 
 export type PermissionsMap = {
   all?: boolean;
@@ -39,9 +45,11 @@ export interface PermissionDefinition {
 export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { key: 'dashboard:read', label: 'Consulter le tableau de bord', group: '1. Tableau de bord' },
   { key: 'reports:read', label: 'Consulter les rapports & statistiques', group: '2. Rapports & statistiques' },
+  { key: 'finance:read', label: 'Consulter les marges, bénéfices et données financières sensibles', group: '2. Rapports & statistiques' },
   { key: 'catalog:read', label: 'Consulter produits & catégories', group: '3. Produits & catégories' },
   { key: 'catalog:write', label: 'Créer et modifier produits & catégories', group: '3. Produits & catégories' },
   { key: 'catalog:delete', label: 'Supprimer ou archiver des produits / catégories', group: '3. Produits & catégories' },
+  { key: 'catalog:cost', label: 'Voir les prix de revient, le PMP et la valorisation des stocks', group: '3. Produits & catégories' },
   { key: 'recipes:read', label: 'Consulter les fiches recettes', group: '4. Recettes' },
   { key: 'recipes:write', label: 'Créer, modifier et supprimer des recettes', group: '4. Recettes' },
   { key: 'inventory:read', label: 'Consulter stocks, alertes & mouvements', group: '5. Stocks' },
@@ -50,7 +58,10 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { key: 'purchases:write', label: 'Créer, modifier & réceptionner achats / fournisseurs', group: '6. Fournisseurs & achats' },
   { key: 'pos:read', label: 'Consulter la caisse POS & l’historique des ventes', group: '7. Ventes (POS)' },
   { key: 'pos:write', label: 'Créer et modifier des paniers / tickets', group: '7. Ventes (POS)' },
-  { key: 'pos:pay', label: 'Encaisser, finaliser et annuler des ventes', group: '7. Ventes (POS)' },
+  { key: 'pos:pay', label: 'Encaisser et finaliser des ventes', group: '7. Ventes (POS)' },
+  { key: 'sales:cancel', label: 'Annuler une vente non encaissée', group: '7. Ventes (POS)' },
+  { key: 'sales:refund', label: 'Annuler / rembourser une vente déjà encaissée (motif obligatoire)', group: '7. Ventes (POS)' },
+  { key: 'sales:discount_override', label: 'Accorder une remise au-delà du plafond (10 %)', group: '7. Ventes (POS)' },
   { key: 'qr_orders:read', label: 'Consulter commandes QR & écran cuisine (KDS)', group: '8. Commandes & Cuisine' },
   { key: 'qr_orders:write', label: 'Traiter commandes cuisine & appels serveur', group: '8. Commandes & Cuisine' },
   { key: 'tables:read', label: 'Consulter le plan de salle & les QR Codes', group: '9. Tables & QR Codes' },
@@ -63,6 +74,7 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { key: 'customers:write', label: 'Créer, modifier et gérer des clients', group: '12. Clients' },
   { key: 'staff:manage', label: 'Gérer l’équipe, les rôles, PIN et autorisations', group: '13. Équipe & employés' },
   { key: 'settings:manage', label: 'Gérer les paramètres et l’abonnement', group: '14. Paramètres établissement' },
+  { key: 'subscription:manage', label: 'Gérer l’abonnement, les paiements et les factures MyRestoGest', group: '14. Paramètres établissement' },
 ];
 
 export const ALL_PERMISSION_KEYS = new Set<PermissionKey>(ALL_PERMISSIONS.map((p) => p.key));
@@ -147,6 +159,7 @@ export const ROLE_PRESETS: RolePreset[] = [
       'catalog:read': true,
       'catalog:write': true,
       'catalog:delete': true,
+      'catalog:cost': true,
       'recipes:read': true,
       'recipes:write': true,
     },
@@ -165,6 +178,8 @@ export const ROLE_PRESETS: RolePreset[] = [
       'purchases:read': true,
       'inventory:read': true,
       'customers:read': true,
+      'catalog:cost': true,
+      'finance:read': true,
     },
   },
   {
@@ -215,10 +230,32 @@ export function sanitizePermissions(input: Record<string, any> | null | undefine
  */
 export const IMPLIED_PERMISSIONS: Partial<Record<PermissionKey, PermissionKey[]>> = {
   'cash:read': ['expenses:read'],
-  'cash:write': ['expenses:read', 'expenses:write'],
+  'cash:write': ['expenses:read', 'expenses:write', 'sales:cancel'],
   'catalog:read': ['recipes:read'],
   'catalog:write': ['recipes:read', 'recipes:write'],
+  // Lot 1 / étape 1 : subdivisions des permissions historiques (comportement conservé)
+  'settings:manage': ['subscription:manage'],
+  'pos:pay': ['sales:cancel'],
 };
+
+/**
+ * Décisions du 13/12/2026 (docs/chantier-espaces/AUDIT-ET-PLAN.md) :
+ * - rembourser une vente encaissée (`sales:refund`), voir les coûts (`catalog:cost`) et les
+ *   finances (`finance:read`) ne sont JAMAIS implicites : propriétaire ou attribution explicite ;
+ * - remise plafonnée à DEFAULT_MAX_DISCOUNT_PCT % sans `sales:discount_override`.
+ */
+export const DEFAULT_MAX_DISCOUNT_PCT = 10;
+
+/** Permissions de niveau « gérant » : un compte qui en détient une est protégé comme le propriétaire. */
+export const PRIVILEGED_PERMISSION_KEYS: PermissionKey[] = ['staff:manage', 'settings:manage', 'subscription:manage'];
+
+/** Compte propriétaire (all) ou de niveau gérant (gestion d'équipe, paramètres, abonnement). */
+export function isPrivilegedPermissions(permissions: PermissionsMap | null | undefined): boolean {
+  if (!permissions || typeof permissions !== 'object') return false;
+  if (permissions.all === true) return true;
+  const effective = expandImpliedPermissions(permissions);
+  return PRIVILEGED_PERMISSION_KEYS.some((key) => effective[key] === true);
+}
 
 export function expandImpliedPermissions(permissions: PermissionsMap | null | undefined): PermissionsMap {
   if (!permissions || typeof permissions !== 'object') return {};
@@ -289,4 +326,17 @@ export function getDefaultRouteForRole(roleCode: string, permissions?: Permissio
     }
   }
   return 'dashboard';
+}
+
+/** Lot 1 / étape 1 (M2) : visibilité des prix de revient, PMP et valorisations de stock. */
+export function canSeeCostData(auth: { permissions?: PermissionsMap | null; role?: string } | null | undefined): boolean {
+  return hasPermission(auth?.permissions, 'catalog:cost', auth?.role);
+}
+
+/** Remplace par null les champs de coût d'une ligne quand l'utilisateur n'a pas catalog:cost. */
+export function maskCostFields<T extends Record<string, any>>(row: T, fields: string[]): T {
+  if (!row || typeof row !== 'object') return row;
+  const copy: Record<string, any> = { ...row };
+  for (const f of fields) if (f in copy) copy[f] = null;
+  return copy as T;
 }

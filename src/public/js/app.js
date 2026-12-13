@@ -169,17 +169,24 @@ const ROUTE_PERMISSIONS = {
   cash: ['cash:read', 'cash:write', 'expenses:read', 'expenses:write', 'reports:read'],
   customers: ['customers:read', 'customers:write'],
   staff: ['staff:manage'],
-  subscription: ['settings:manage'],
+  subscription: ['settings:manage', 'subscription:manage'],
   'saas-admin': ['__super_admin_only__'],
 };
 
-// Rétrocompatibilité (miroir de IMPLIED_PERMISSIONS côté serveur) : catalog:delete reste distinct.
+// Rétrocompatibilité (miroir de IMPLIED_PERMISSIONS côté serveur, src/auth/permissions.ts) : catalog:delete reste distinct.
 const IMPLIED_PERMISSIONS = {
   'cash:read': ['expenses:read'],
-  'cash:write': ['expenses:read', 'expenses:write'],
+  'cash:write': ['expenses:read', 'expenses:write', 'sales:cancel'],
   'catalog:read': ['recipes:read'],
   'catalog:write': ['recipes:read', 'recipes:write'],
+  'settings:manage': ['subscription:manage'],
+  'pos:pay': ['sales:cancel'],
 };
+
+// Lot 1 / étape 1 : sans catalog:cost, le serveur renvoie null pour les coûts / PMP / valorisations.
+function fmtCost(val, cur) {
+  return val === null || val === undefined ? '—' : fmtMoney(val, cur);
+}
 
 function can(required) {
   const perms = state.role?.permissions || {};
@@ -821,7 +828,7 @@ async function refreshAllData(opts = {}) {
         : '';
     queue(
       'dashboardMetrics',
-      can(['dashboard:read', 'reports:read', 'pos:read', 'cash:read']),
+      can(['dashboard:read', 'reports:read']),
       `/api/sales/dashboard-metrics?period=${dashPeriodParam}${dashDateQuery}`
     );
     queue('sales', can(['pos:read', 'reports:read', 'tables:read', 'cash:read']), '/api/sales?limit=50');
@@ -1366,7 +1373,7 @@ function renderDashboard() {
           </span>
         </div>
         <div class="kpi-value">${cashBalance !== null ? 'Caisse ouverte' : 'Caisse fermée'}</div>
-        <div class="kpi-foot">Stock PMP : ${esc(fmtMoney(state.invSummary?.total_inventory_valuation || 0, cur))}</div>
+        <div class="kpi-foot">Stock PMP : ${esc(fmtCost(state.invSummary ? state.invSummary.total_inventory_valuation : 0, cur))}</div>
       </div>
 
       <div class="card kpi-card">
@@ -2180,7 +2187,7 @@ function renderPos() {
               ? `<button class="btn btn-outline btn-sm" data-receipt-sale="${esc(s.id)}" type="button">Ticket</button>`
               : ''
             }
-                                ${s.status !== 'cancelled'
+                                ${s.status !== 'cancelled' && can(s.status === 'completed' ? 'sales:refund' : 'sales:cancel')
               ? `<button class="btn btn-danger btn-sm" data-cancel-sale="${esc(s.id)}" type="button">Annuler</button>`
               : ''
             }
@@ -3429,7 +3436,7 @@ function renderCatalog() {
                                 </td>
                                 <td data-label="Suivi"><span class="status-pill status-neutral">${esc(fmtTrackingLabel(p.inventory_tracking))}</span></td>
                                 <td data-label="Prix Vente" class="mono">${esc(fmtMoney(p.selling_price, cur))}</td>
-                                <td data-label="PMP" class="mono">${esc(fmtMoney(p.cost_price, cur))}</td>
+                                <td data-label="PMP" class="mono">${esc(fmtCost(p.cost_price, cur))}</td>
                                 <td data-label="Stock" class="mono">${p.inventory_tracking === 'none' ? '—' : esc(fmtQty(p.current_stock) + ' ' + p.unit)}</td>
                                 ${(canWrite || canDelete) ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
                               </tr>`
@@ -4074,7 +4081,7 @@ function bindCatalog() {
               </div>
               <div class="field">
                 <label for="pe-cost">Coût / PMP (${esc(cur)})</label>
-                <input id="pe-cost" type="number" step="0.01" min="0" value="${Number(prod.cost_price || 0)}" required />
+                ${prod.cost_price === null || prod.cost_price === undefined ? `<input id="pe-cost" type="number" value="" placeholder="Masqué (droit « prix de revient » requis)" disabled />` : `<input id="pe-cost" type="number" step="0.01" min="0" value="${Number(prod.cost_price || 0)}" required />`}
               </div>
             </div>
             <div class="field-row">
@@ -4371,7 +4378,7 @@ function renderInventory() {
       </div>
       <div class="card kpi-card">
         <div class="kpi-label">Valorisation totale</div>
-        <div class="kpi-value">${esc(fmtMoney(state.invSummary?.total_inventory_valuation || 0, cur))}</div>
+        <div class="kpi-value">${esc(fmtCost(state.invSummary ? state.invSummary.total_inventory_valuation : 0, cur))}</div>
       </div>
       <div class="card kpi-card">
         <div class="kpi-label">Stocks bas</div>
@@ -4476,8 +4483,8 @@ function renderInventory() {
                         <td data-label="Produit"><strong>${esc(lv.product_name)}</strong></td>
                         <td data-label="Quantité" class="mono">${esc(fmtQty(lv.current_quantity))} ${esc(lv.unit)}</td>
                         <td data-label="Seuil" class="mono">${esc(fmtQty(lv.min_stock_alert))}</td>
-                        <td data-label="PMP" class="mono">${esc(fmtMoney(lv.pmp, cur))}</td>
-                        <td data-label="Valorisation" class="mono">${esc(fmtMoney(lv.stock_valuation, cur))}</td>
+                        <td data-label="PMP" class="mono">${esc(fmtCost(lv.pmp, cur))}</td>
+                        <td data-label="Valorisation" class="mono">${esc(fmtCost(lv.stock_valuation, cur))}</td>
                         <td data-label="Statut">${lv.is_low_stock
               ? '<span class="status-pill status-critical">Alerte</span>'
               : '<span class="status-pill status-open">OK</span>'

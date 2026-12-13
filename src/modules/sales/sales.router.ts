@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAuth, requirePermission } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import { requireActiveSubscriptionWriteAccess } from '../subscriptions/subscription-guard.service.js';
+import { DEFAULT_MAX_DISCOUNT_PCT, hasPermission, type PermissionKey } from '../../auth/permissions.js';
 import {
   buildSaleReceiptPayload,
   computeSaleTotals,
@@ -58,6 +59,36 @@ function parsePagination(rawLimit: unknown, rawOffset: unknown, defaultLimit = 5
   };
 }
 
+/**
+ * Lot 1 / étape 1 (M2) : un compte qui ne fait que prendre des commandes (serveur)
+ * ne lit que les ventes en cours et ses propres ventes. Les rôles d'encaissement,
+ * de caisse ou de pilotage lisent toutes les ventes de l'établissement.
+ */
+const READ_ALL_SALES_PERMISSIONS: PermissionKey[] = ['pos:pay', 'cash:read', 'cash:write', 'reports:read', 'dashboard:read'];
+
+function canReadAllSales(auth: any): boolean {
+  return hasPermission(auth?.permissions, READ_ALL_SALES_PERMISSIONS, auth?.role);
+}
+
+/**
+ * Lot 1 / étape 1 (M4) : au-delà de DEFAULT_MAX_DISCOUNT_PCT % du sous-total, une remise
+ * ne peut être finalisée que par un compte disposant de sales:discount_override.
+ */
+function assertDiscountAllowed(auth: any, subtotal: number, discountAmount: number): void {
+  const discount = Number(discountAmount || 0);
+  if (!(discount > 0)) return;
+  if (hasPermission(auth?.permissions, 'sales:discount_override', auth?.role)) return;
+  const base = Number(subtotal || 0);
+  const ratio = base > 0 ? (discount / base) * 100 : 100;
+  if (ratio > DEFAULT_MAX_DISCOUNT_PCT + 1e-9) {
+    throw createHttpError(
+      403,
+      `Remise de ${ratio.toFixed(1)} % : au-delà de ${DEFAULT_MAX_DISCOUNT_PCT} %, la validation d'un gérant est requise.`,
+      'DISCOUNT_APPROVAL_REQUIRED'
+    );
+  }
+}
+
 salesRouter.use(requireAuth);
 salesRouter.use(requireActiveSubscriptionWriteAccess);
 salesRouter.use((req, res, next) => {
@@ -106,7 +137,7 @@ function classifyPaymentChannel(method: string, reference: string | null | undef
   return 'autres';
 }
 
-salesRouter.get('/dashboard-metrics', async (req, res, next) => {
+salesRouter.get('/dashboard-metrics', requirePermission('dashboard:read', 'reports:read'), async (req, res, next) => {
   try {
     const rawPeriod = String(req.query.period || 'all').trim().toLowerCase();
     const rawStart = req.query.startDate ? String(req.query.startDate).trim() : '';
@@ -339,6 +370,11 @@ salesRouter.get('/', async (req, res, next) => {
       `;
       const params: any[] = [];
 
+      if (!canReadAllSales(req.auth)) {
+        params.push(req.auth!.userId);
+        query += ` AND (s.status = 'pending' OR s.user_id = $${params.length})`;
+      }
+
       if (status) {
         params.push(status);
         query += ` AND s.status = $${params.length}`;
@@ -403,6 +439,13 @@ salesRouter.get('/:id', async (req, res, next) => {
       ]);
 
       if (saleRes.rows.length === 0) {
+        return null;
+      }
+      if (
+        !canReadAllSales(req.auth) &&
+        saleRes.rows[0].status !== 'pending' &&
+        String(saleRes.rows[0].user_id || '') !== String(req.auth!.userId)
+      ) {
         return null;
       }
 
@@ -557,6 +600,7 @@ function attachExpressKeyToNotes(notes: string | null | undefined, key: string):
 async function applyMultiOrSinglePaymentsAndComplete(
   client: any,
   params: {
+    auth: any;
     companyId: string;
     saleId: string;
     preferredCashSessionId?: string | null;
@@ -589,6 +633,7 @@ async function applyMultiOrSinglePaymentsAndComplete(
       'DISCOUNT_EXCEEDS_SUBTOTAL'
     );
   }
+  assertDiscountAllowed(params.auth, locked.totals.subtotal, locked.totals.discountAmount);
 
   let cashSessionId = await resolveOpenCashSessionId(
     client,
@@ -779,6 +824,7 @@ salesRouter.post('/express', async (req, res, next) => {
       }
 
       const completed = await applyMultiOrSinglePaymentsAndComplete(client, {
+        auth: req.auth,
         companyId: req.auth!.companyId,
         saleId: sale.id,
         preferredCashSessionId: sessionId,
@@ -983,6 +1029,7 @@ salesRouter.post('/:id/payments', async (req, res, next) => {
           'SALE_NOT_PENDING'
         );
       }
+      assertDiscountAllowed(req.auth, locked.totals.subtotal, locked.totals.discountAmount);
 
       const norm = normalizeDbPaymentMethod(data.paymentMethod);
       const split = computeTenderedAndChange({
@@ -1123,6 +1170,7 @@ salesRouter.post('/:id/checkout-express', async (req, res, next) => {
       }
 
       return applyMultiOrSinglePaymentsAndComplete(client, {
+        auth: req.auth,
         companyId: req.auth!.companyId,
         saleId,
         preferredCashSessionId: data.cashSessionId ?? null,
@@ -1148,6 +1196,13 @@ salesRouter.post('/:id/complete', async (req, res, next) => {
     const saleId = req.params.id;
 
     const completed = await withTenantContext(req.auth!, async (client) => {
+      const locked = await fetchSaleStateWithLock(client, saleId);
+      if (!locked) {
+        throw createHttpError(404, 'Vente introuvable', 'SALE_NOT_FOUND');
+      }
+      if (locked.sale.status === 'pending') {
+        assertDiscountAllowed(req.auth, locked.totals.subtotal, locked.totals.discountAmount);
+      }
       await client.query(
         `SELECT public.complete_sale($1::UUID)`,
         [saleId]
@@ -1182,6 +1237,25 @@ salesRouter.post('/:id/cancel', async (req, res, next) => {
     const data = schema.parse(req.body);
 
     const cancelled = await withTenantContext(req.auth!, async (client) => {
+      // Lot 1 / étape 1 (M4) : une vente non encaissée s'annule avec sales:cancel ;
+      // une vente déjà encaissée (remboursement) exige sales:refund (propriétaire / gérant).
+      const cur = await client.query(`SELECT status FROM public.sales WHERE id = $1 FOR UPDATE`, [saleId]);
+      if (cur.rows.length === 0) {
+        throw createHttpError(404, 'Vente introuvable', 'SALE_NOT_FOUND');
+      }
+      const currentStatus = String(cur.rows[0].status || '');
+      if (currentStatus === 'completed') {
+        if (!hasPermission(req.auth?.permissions, 'sales:refund', req.auth?.role)) {
+          throw createHttpError(
+            403,
+            'Annuler une vente déjà encaissée est réservé au propriétaire ou au gérant.',
+            'SALE_REFUND_FORBIDDEN'
+          );
+        }
+      } else if (!hasPermission(req.auth?.permissions, 'sales:cancel', req.auth?.role)) {
+        throw createHttpError(403, 'Vous n’avez pas le droit d’annuler cette vente.', 'SALE_CANCEL_FORBIDDEN');
+      }
+
       await client.query(
         `SELECT public.cancel_sale($1::UUID, $2::TEXT)`,
         [saleId, data.reason]
@@ -1212,6 +1286,13 @@ salesRouter.get('/:id/receipt', async (req, res, next) => {
     const saleId = req.params.id;
 
     const receipt = await withTenantContext(req.auth!, async (client) => {
+      if (!canReadAllSales(req.auth)) {
+        const own = await client.query(
+          `SELECT 1 FROM public.sales WHERE id = $1 AND (status = 'pending' OR user_id = $2)`,
+          [saleId, req.auth!.userId]
+        );
+        if (own.rows.length === 0) return null;
+      }
       return buildSaleReceiptPayload(client, req.auth!.companyId, saleId);
     });
 

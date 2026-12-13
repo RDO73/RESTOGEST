@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAuth, requirePermission } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import { requireActiveSubscriptionWriteAccess } from '../subscriptions/subscription-guard.service.js';
+import { canSeeCostData, maskCostFields } from '../../auth/permissions.js';
 
 export const inventoryRouter = Router();
 
@@ -74,7 +75,10 @@ inventoryRouter.get('/levels', async (req, res, next) => {
       return result.rows;
     });
 
-    res.json({ success: true, data: levels });
+    res.json({
+      success: true,
+      data: canSeeCostData(req.auth) ? levels : levels.map((l: any) => maskCostFields(l, ['pmp', 'stock_valuation'])),
+    });
   } catch (error) {
     next(error);
   }
@@ -104,7 +108,11 @@ inventoryRouter.get('/alerts', async (req, res, next) => {
       return result.rows;
     });
 
-    res.json({ success: true, count: alerts.length, data: alerts });
+    res.json({
+      success: true,
+      count: alerts.length,
+      data: canSeeCostData(req.auth) ? alerts : alerts.map((a: any) => maskCostFields(a, ['pmp'])),
+    });
   } catch (error) {
     next(error);
   }
@@ -130,7 +138,10 @@ inventoryRouter.get('/summary', async (req, res, next) => {
       return result.rows[0];
     });
 
-    res.json({ success: true, data: summary });
+    res.json({
+      success: true,
+      data: canSeeCostData(req.auth) ? summary : maskCostFields(summary, ['total_inventory_valuation']),
+    });
   } catch (error) {
     next(error);
   }

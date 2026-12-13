@@ -16,6 +16,7 @@ import {
   resolveCompanySubscriptionState,
 } from './subscription-guard.service.js';
 import { DEMO_TENANT_ID } from '../../db/demo-seed.js';
+import { hasPermission } from '../../auth/permissions.js';
 
 export const subscriptionsRouter = Router();
 
@@ -759,7 +760,9 @@ subscriptionsRouter.use(requireAuth);
 // -------------------------------------------------------------
 // 2B. VALIDATION SERVEUR D'UN CODE PROMOTIONNEL AVANT PAIEMENT
 // -------------------------------------------------------------
-subscriptionsRouter.post('/validate-promo', async (req, res, next) => {
+// Faille M3 (audit du 13/12/2026) : seules les personnes chargées de l'abonnement valident un code
+// promo ou créent une transaction (un employé ne peut plus rendre caduque la transaction du propriétaire).
+subscriptionsRouter.post('/validate-promo', requirePermission('subscription:manage'), async (req, res, next) => {
   try {
     const schema = z.object({
       planCode: z.enum(['ESSENTIEL', 'PRO', 'ENTREPRISE']),
@@ -953,6 +956,16 @@ subscriptionsRouter.get('/current', async (req, res, next) => {
       };
     });
 
+    // Faille M3 : l'état de licence (statut, essai, lecture seule, quotas, devise) reste visible de tous
+    // les membres (bandeaux de l'interface) ; l'historique des paiements, les factures et les
+    // coordonnées de règlement sont réservés à la gestion de l'abonnement.
+    if (!hasPermission(req.auth?.permissions, 'subscription:manage', req.auth?.role)) {
+      data.transactions = [];
+      data.invoices = [];
+      data.merchantPaymentInfo = null;
+      data.countryReceptionAccounts = [];
+    }
+
     res.json({ data });
   } catch (err) {
     next(err);
@@ -1145,7 +1158,7 @@ const createSaasTransactionSchema = z.object({
   promoCode: z.string().max(40).optional().nullable(),
 });
 
-subscriptionsRouter.post('/transactions', async (req, res, next) => {
+subscriptionsRouter.post('/transactions', requirePermission('subscription:manage'), async (req, res, next) => {
   try {
     const parsed = createSaasTransactionSchema.parse(req.body);
 
@@ -1521,26 +1534,36 @@ subscriptionsRouter.post('/checkout', requirePermission('settings:manage'), asyn
 // -------------------------------------------------------------
 subscriptionsRouter.get('/invoices/:id', async (req, res, next) => {
   try {
-    const invoiceId = req.params.id;
+    // Faille H1 (audit du 13/12/2026) : seul le Super-Admin plateforme lit une facture de n'importe
+    // quelle entreprise. Tout autre utilisateur ne voit que les factures de l'entreprise de SA session,
+    // avec la permission d'abonnement. Une facture d'une autre entreprise répond 404 (existence non révélée).
+    const isPlatformAdmin =
+      String(req.auth?.role || '').toUpperCase() === 'SUPER_ADMIN' && req.auth?.userId === OWNER_SUPER_ADMIN_USER_ID;
+    if (!isPlatformAdmin && !hasPermission(req.auth?.permissions, 'subscription:manage', req.auth?.role)) {
+      res.status(403).json({
+        error: { code: 'FORBIDDEN_PERMISSION', message: 'Accès refusé : la consultation des factures est réservée à la gestion de l’abonnement.' },
+      });
+      return;
+    }
+    const parsedId = z.string().uuid().safeParse(req.params.id);
+    if (!parsedId.success) {
+      res.status(404).json({ error: { code: 'INVOICE_NOT_FOUND', message: 'Facture SaaS introuvable.' } });
+      return;
+    }
+    const invoiceId = parsedId.data;
     const client = await adminPool.connect();
     try {
-      const invRes = await client.query(
-        `SELECT si.*
-         FROM public.saas_invoices si
-         WHERE si.id = $1`,
-        [invoiceId]
-      );
+      const invRes = isPlatformAdmin
+        ? await client.query(`SELECT si.* FROM public.saas_invoices si WHERE si.id = $1`, [invoiceId])
+        : await client.query(
+            `SELECT si.* FROM public.saas_invoices si WHERE si.id = $1 AND si.company_id = $2`,
+            [invoiceId, req.auth!.companyId]
+          );
       if (invRes.rows.length === 0) {
         res.status(404).json({ error: { code: 'INVOICE_NOT_FOUND', message: 'Facture SaaS introuvable.' } });
         return;
       }
       const invoice = invRes.rows[0];
-      const roleUpper = String(req.auth?.role || '').toUpperCase();
-      const isSuperOrOwner = ['SUPER_ADMIN', 'OWNER', 'ADMIN'].includes(roleUpper);
-      if (invoice.company_id !== req.auth?.companyId && !isSuperOrOwner) {
-        res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Accès refusé à cette facture.' } });
-        return;
-      }
 
       const merchRes = await client.query(
         `SELECT legal_name, brand_name, support_email, support_phone, whatsapp_phone, address, tax_id

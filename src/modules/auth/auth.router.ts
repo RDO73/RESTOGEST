@@ -22,6 +22,7 @@ import {
 import {
   getDefaultRouteForRole,
   inferRoleCode,
+  isPrivilegedPermissions,
   sanitizePermissions,
 } from '../../auth/permissions.js';
 import {
@@ -806,7 +807,11 @@ authRouter.get('/terminal-staff', requireAuth, async (req, res, next) => {
        ORDER BY u.full_name ASC`,
       [companyId]
     );
-    const list = rowsRes.rows.map((row) => {
+    // Les comptes propriétaire et gérant ne sont jamais proposés : la bascule par PIN vers eux est interdite.
+    const switchableRows = rowsRes.rows.filter(
+      (row) => !isPrivilegedPermissions(sanitizePermissions(row.role_permissions))
+    );
+    const list = switchableRows.map((row) => {
       const perms = sanitizePermissions(row.role_permissions);
       const roleName = row.role_name || (perms.all ? 'Propriétaire' : 'Employé');
       const roleCode = inferRoleCode(roleName, perms);
@@ -825,15 +830,54 @@ authRouter.get('/terminal-staff', requireAuth, async (req, res, next) => {
   }
 });
 
+/**
+ * Faille H2 (audit du 13/12/2026) : limites de la bascule par PIN.
+ * - par terminal (session qui lance la bascule) : PIN_TERMINAL_MAX_FAILURES échecs / fenêtre ;
+ * - par établissement (tous terminaux confondus) : PIN_COMPANY_MAX_FAILURES échecs / fenêtre ;
+ * - par compte visé : 5 échecs ⇒ blocage 5 minutes (existant).
+ * Les compteurs s'appuient sur audit_logs (persistants, communs à toutes les instances serverless).
+ */
+const PIN_FAILURE_WINDOW_MINUTES = 15;
+const PIN_TERMINAL_MAX_FAILURES = 10;
+const PIN_COMPANY_MAX_FAILURES = 30;
+
+function pinTerminalKey(tokenHash: string): string {
+  return crypto.createHash('sha256').update(`pin-terminal|${tokenHash}`).digest('hex').slice(0, 24);
+}
+
 // Basculement rapide serveur / caissier sur terminal partagé via PIN 4 chiffres sécurisé
 authRouter.post('/pin-switch', requireAuth, async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const companyId = req.auth!.companyId;
+    const terminalKey = pinTerminalKey(req.auth!.tokenHash);
     const parsed = z.object({
       targetUserId: z.string().uuid(),
       pin: z.string().trim(),
     }).parse(req.body);
+
+    const failureCounts = await adminPool.query(
+      `SELECT
+         COUNT(*) FILTER (WHERE new_values->>'terminal' = $2)::INT AS terminal_failures,
+         COUNT(*)::INT AS company_failures
+       FROM public.audit_logs
+       WHERE company_id = $1
+         AND action = 'AUTH_PIN_SWITCH_FAILED'
+         AND created_at > NOW() - ($3::INT * INTERVAL '1 minute')`,
+      [companyId, terminalKey, PIN_FAILURE_WINDOW_MINUTES]
+    );
+    const terminalFailures = Number(failureCounts.rows[0]?.terminal_failures || 0);
+    const companyFailures = Number(failureCounts.rows[0]?.company_failures || 0);
+    if (terminalFailures >= PIN_TERMINAL_MAX_FAILURES || companyFailures >= PIN_COMPANY_MAX_FAILURES) {
+      res.status(429).json({
+        success: false,
+        error: {
+          code: 'PIN_TERMINAL_LOCKED',
+          message: `Trop de codes PIN erronés sur ce terminal. Réessayez dans ${PIN_FAILURE_WINDOW_MINUTES} minutes ou connectez-vous avec un mot de passe.`,
+        },
+      });
+      return;
+    }
 
     const pin = normalizeStaffPin(parsed.pin);
     if (!pin) {
@@ -878,6 +922,23 @@ authRouter.post('/pin-switch', requireAuth, async (req, res, next) => {
       return;
     }
 
+    // Faille H2 : bascule par PIN interdite vers un compte propriétaire ou gérant (mot de passe exigé).
+    if (isPrivilegedPermissions(sanitizePermissions(m.role_permissions))) {
+      await adminPool.query(
+        `INSERT INTO public.audit_logs (company_id, user_id, action, table_name, record_id, new_values)
+         VALUES ($1, $2, 'AUTH_PIN_SWITCH_REFUSED', 'company_users', $3, $4::jsonb)`,
+        [companyId, req.auth!.userId, m.id, JSON.stringify({ reason: 'privileged_target', terminal: terminalKey })]
+      );
+      res.status(403).json({
+        success: false,
+        error: {
+          code: 'PIN_SWITCH_PRIVILEGED_FORBIDDEN',
+          message: 'La bascule par code PIN est interdite vers un compte propriétaire ou gérant : connectez-vous avec le mot de passe.',
+        },
+      });
+      return;
+    }
+
     if (!m.pin_hash) {
       res.status(400).json({
         success: false,
@@ -911,7 +972,17 @@ authRouter.post('/pin-switch', requireAuth, async (req, res, next) => {
       await adminPool.query(
         `INSERT INTO public.audit_logs (company_id, user_id, action, table_name, record_id, new_values)
          VALUES ($1, $2, 'AUTH_PIN_SWITCH_FAILED', 'company_users', $3, $4::jsonb)`,
-        [companyId, m.id, m.id, JSON.stringify({ failedAttempts: nextFails, locked: shouldLock })]
+        [
+          companyId,
+          m.id,
+          m.id,
+          JSON.stringify({
+            failedAttempts: nextFails,
+            locked: shouldLock,
+            terminal: terminalKey,
+            attemptedByUserId: req.auth!.userId,
+          }),
+        ]
       );
       res.status(shouldLock ? 429 : 401).json({
         success: false,
@@ -960,8 +1031,19 @@ authRouter.post('/pin-switch', requireAuth, async (req, res, next) => {
     await adminPool.query(
       `INSERT INTO public.audit_logs (company_id, user_id, action, table_name, record_id, new_values)
        VALUES ($1, $2, 'AUTH_PIN_SWITCH_SUCCESS', 'user_sessions', $3, $4::jsonb)`,
-      [companyId, m.id, m.id, JSON.stringify({ switchedFromUserId: req.auth!.userId, role: resolvedRoleCode })]
+      [companyId, m.id, m.id, JSON.stringify({ switchedFromUserId: req.auth!.userId, role: resolvedRoleCode, terminal: terminalKey })]
     );
+
+    // Point L2 : la session précédente du terminal est révoquée (un seul utilisateur actif par terminal partagé).
+    if (req.auth!.tokenHash !== session.tokenHash) {
+      await adminPool.query(
+        `UPDATE public.user_sessions SET revoked_at = NOW()
+         WHERE token_hash = $1 AND company_id = $2 AND revoked_at IS NULL`,
+        [req.auth!.tokenHash, companyId]
+      );
+      markTokenRevoked(req.auth!.tokenHash);
+      evictHydratedSession(req.auth!.tokenHash);
+    }
 
     setSessionCookie(res, session.token);
 
