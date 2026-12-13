@@ -210,4 +210,16 @@ describe('Page d’accueil — premier écran et QR', () => {
     expect(indexHtml).toMatch(/id="btn-demo-quickstart" type="button" class="lp-btn lp-btn-secondary-hero lp-btn-lg"/);
     expect(indexHtml).not.toMatch(/lp-mockup|lp-pos-|lp-phone-/);
   });
+
+  it('scène 2 : bouton « Ouvrir le menu de démo » vers /menu-demo (pour les téléphones), à côté du QR', () => {
+    expect(indexHtml).toMatch(/<a class="lp-btn lp-btn-primary vt-demo-link" href="\/menu-demo">Ouvrir le menu de démo<\/a>/);
+    const css = fs.readFileSync(path.join(publicDir, 'landing.css'), 'utf8');
+    expect(css).toMatch(/\.vt\.is-overlay \.vt-demo-link \{ display: none; \}/);
+  });
+
+  it('la navigation de la vitrine est dans la scène (placée sous l’image sur mobile)', () => {
+    const stage = indexHtml.slice(indexHtml.indexOf('<div class="vt-stage">'), indexHtml.indexOf('<p class="vt-sr" aria-live'));
+    expect(stage).toContain('<div class="vt-nav">');
+    expect((stage.match(/class="vt-scene/g) || []).length).toBe(6);
+  });
 });
