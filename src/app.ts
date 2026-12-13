@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { config } from './config/env.js';
 import { adminPool, ensureDatabaseReady, getSchemaHealth } from './db/pool.js';
+import { describeErrorForLog } from './db/pg-resilience.js';
 import { authRouter } from './modules/auth/auth.router.js';
 import { catalogRouter } from './modules/catalog/catalog.router.js';
 import { salesRouter } from './modules/sales/sales.router.js';
@@ -236,7 +237,7 @@ app.get('/health', async (_req, res) => {
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
-    console.error('[HEALTH CHECK DEGRADED]', error instanceof Error ? error.message : 'Database ping failed');
+    console.error('[HEALTH CHECK DEGRADED]', describeErrorForLog(error));
     res.status(503).json({
       status: 'degraded',
       server: 'ok',

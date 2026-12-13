@@ -1,5 +1,9 @@
 import { app } from './app.js';
 import { config } from './config/env.js';
+import { installProcessGuards } from './db/pg-resilience.js';
+
+// Une promesse ou exception non gérée est journalisée (sans secret) au lieu d'arrêter le serveur
+installProcessGuards();
 
 if (!process.env.VERCEL) {
   app.listen(config.port, () => {

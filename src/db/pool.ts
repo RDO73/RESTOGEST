@@ -1,3 +1,4 @@
+import { describeErrorForLog, hardenPgPool } from './pg-resilience.js';
 import pg from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -248,13 +249,9 @@ if (config.databaseType === 'embedded') {
   appPoolInstance = new Pool(buildPgConfig(config.databaseUrl, 15));
   adminPoolInstance = new Pool(buildPgConfig(config.databaseAdminUrl, 10));
 
-  (appPoolInstance as any).on('error', (err: any) => {
-    console.error('[DATABASE APP POOL ERROR]', err);
-  });
-
-  (adminPoolInstance as any).on('error', (err: any) => {
-    console.error('[DATABASE ADMIN POOL ERROR]', err);
-  });
+  // Coupure réseau (Neon, ECONNRESET…) : jamais d'arrêt du processus, connexion abîmée détruite
+  hardenPgPool(appPoolInstance, 'APP');
+  hardenPgPool(adminPoolInstance, 'ADMIN');
 }
 
 let pgReadyPromise: Promise<void> | null = null;
@@ -319,7 +316,7 @@ export async function ensureDatabaseReady(): Promise<void> {
           lockClient.release();
         }
       } catch (err) {
-        console.error('[MIGRATION ERROR]', (err as Error)?.message || err);
+        console.error('[MIGRATION ERROR]', describeErrorForLog(err));
         pgReadyPromise = null;
         throw err;
       }

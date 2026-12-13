@@ -1,5 +1,6 @@
 import type { IDbClient } from './pool.js';
 import { appPool, ensureDatabaseReady } from './pool.js';
+import { describeErrorForLog, isConnectionLossError, markClientBrokenIfConnectionLost } from './pg-resilience.js';
 import { config } from '../config/env.js';
 import { ensureSessionHydrated, type StatelessHydrationContext } from './demo-seed.js';
 
@@ -59,10 +60,15 @@ export async function withTenantContext<T>(
     await client.query('COMMIT');
     return result;
   } catch (error) {
-    try {
-      await client.query('ROLLBACK');
-    } catch (rollbackError) {
-      console.error('[TRANSACTION ROLLBACK ERROR]', rollbackError);
+    // Connexion perdue en pleine requête : inutile de tenter ROLLBACK, elle sera détruite à la libération
+    markClientBrokenIfConnectionLost(client, error);
+    if (!isConnectionLossError(error)) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        markClientBrokenIfConnectionLost(client, rollbackError);
+        console.error('[TRANSACTION ROLLBACK ERROR]', describeErrorForLog(rollbackError));
+      }
     }
     throw error;
   } finally {
