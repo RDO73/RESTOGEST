@@ -35,6 +35,18 @@
     return cur === 'GNF' ? `${formatted} FG` : `${formatted} FCFA`;
   }
 
+  /**
+   * Erreur affichée sous le champ concerné (mécanisme commun js/form-errors.js). Renvoie false si le
+   * mécanisme n'est pas chargé : l'appelant retombe alors sur la notification.
+   */
+  function showInlineError(el, message) {
+    const fe = window.RestoFormErrors;
+    if (!fe || !el) return false;
+    fe.setFieldError(el, message);
+    fe.focusField(el);
+    return true;
+  }
+
   function showToast(message) {
     const el = document.getElementById('menu-toast');
     if (!el) return;
@@ -404,7 +416,7 @@
           .join('');
 
         return `
-          <div class="option-group-box" data-group-box="${escapeHtml(grp.id)}">
+          <div class="option-group-box" data-group-box="${escapeHtml(grp.id)}" data-error-anchor>
             <div class="option-group-head">
               <strong style="font-size:0.9rem;">${escapeHtml(grp.name)}</strong>
               ${reqBadge}
@@ -459,12 +471,15 @@
       const count = selected.filter((s) => s.groupId === grp.id).length;
       const minReq = grp.isRequired ? Math.max(1, Number(grp.minChoices || 1)) : Number(grp.minChoices || 0);
       const maxAllowed = grp.selectionType === 'single' ? 1 : Math.max(1, Number(grp.maxChoices || 10));
+      const firstChoice = document.querySelector(`input[data-group-id="${CSS.escape(grp.id)}"]`);
       if (count < minReq) {
-        showToast(`Veuillez choisir une option pour "${grp.name}".`);
+        const msg = minReq > 1 ? `Choisissez au moins ${minReq} options.` : 'Choisissez une option.';
+        if (!showInlineError(firstChoice, msg)) showToast(`Veuillez choisir une option pour "${grp.name}".`);
         return;
       }
       if (count > maxAllowed) {
-        showToast(`Maximum ${maxAllowed} choix autorisé(s) pour "${grp.name}".`);
+        const msg = `${maxAllowed} choix au maximum.`;
+        if (!showInlineError(firstChoice, msg)) showToast(`Maximum ${maxAllowed} choix autorisé(s) pour "${grp.name}".`);
         return;
       }
     }
@@ -585,14 +600,21 @@
     const customerNote = (document.getElementById('cart-customer-note')?.value || '').trim();
     const orderType = document.getElementById('cart-order-type')?.value || 'dine_in';
 
-    if (state.establishment?.requireCustomerName && !customerName) {
-      showToast('Veuillez renseigner votre nom.');
-      return;
-    }
+    const nameEl = document.getElementById('cart-customer-name');
+    const phoneEl = document.getElementById('cart-customer-phone');
+    window.RestoFormErrors?.clearFieldError(nameEl);
+    window.RestoFormErrors?.clearFieldError(phoneEl);
+    let missing = false;
     if (state.establishment?.requireCustomerPhone && !customerPhone) {
-      showToast('Veuillez renseigner votre numéro de téléphone.');
-      return;
+      if (!showInlineError(phoneEl, 'Indiquez votre numéro de téléphone.')) showToast('Veuillez renseigner votre numéro de téléphone.');
+      missing = true;
     }
+    if (state.establishment?.requireCustomerName && !customerName) {
+      // Le nom est au-dessus du téléphone : en dernier, il reçoit le curseur.
+      if (!showInlineError(nameEl, 'Indiquez votre nom ou prénom.')) showToast('Veuillez renseigner votre nom.');
+      missing = true;
+    }
+    if (missing) return;
 
     if (!state.pendingIdempotencyKey) {
       state.pendingIdempotencyKey = `qr_${state.qrToken.slice(0, 10)}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -627,7 +649,19 @@
 
       const payload = await res.json();
       if (!res.ok) {
-        showToast(payload?.error?.message || 'Erreur lors de la validation de votre commande.');
+        // Erreur rattachée à un champ (nom, téléphone, note) : affichée sous ce champ.
+        const scope = document.getElementById('modal-cart-drawer') || document.body;
+        const shown = Array.isArray(payload?.fields) && window.RestoFormErrors
+          ? window.RestoFormErrors.showFieldErrors(scope, payload.fields)
+          : 0;
+        if (!shown) {
+          showToast(
+            (Array.isArray(payload?.fields) && payload.fields[0]?.message) ||
+              payload?.error?.message ||
+              (typeof payload?.error === 'string' ? payload.error : '') ||
+              'Erreur lors de la validation de votre commande.'
+          );
+        }
         return;
       }
 

@@ -238,7 +238,7 @@ catalogRouter.post('/products', async (req, res, next) => {
     if (!imgCheck.valid) {
       res.status(400).json({
         success: false,
-        error: { code: 'INVALID_PRODUCT_IMAGE', message: imgCheck.errorMessage },
+        error: { code: 'INVALID_PRODUCT_IMAGE', message: imgCheck.errorMessage }, fields: [{ field: 'imageUrl', message: imgCheck.errorMessage }],
       });
       return;
     }
@@ -305,7 +305,7 @@ catalogRouter.put('/products/:id', async (req, res, next) => {
       if (!imgCheck.valid) {
         res.status(400).json({
           success: false,
-          error: { code: 'INVALID_PRODUCT_IMAGE', message: imgCheck.errorMessage },
+          error: { code: 'INVALID_PRODUCT_IMAGE', message: imgCheck.errorMessage }, fields: [{ field: 'imageUrl', message: imgCheck.errorMessage }],
         });
         return;
       }
@@ -736,6 +736,7 @@ catalogRouter.post('/import/preview', async (req, res, next) => {
           code: 'INVALID_IMPORT_FILE',
           message: parseErr?.message || 'Fichier d’import invalide.',
         },
+        fields: [{ field: 'file', message: parseErr?.message || 'Fichier d’import invalide.' }],
       });
       return;
     }

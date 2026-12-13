@@ -1,4 +1,5 @@
-import { esc, fmtDate, fmtMoney, getCsrfToken, showToast } from './api.js';
+import { attachServerFieldErrors, esc, fmtDate, fmtMoney, getCsrfToken, showToast } from './api.js';
+import './form-errors.js';
 import { setPasswordVisibility } from './password-toggle.js';
 
 // Nettoyage de l'ancien jeton localStorage (migration vers cookie HttpOnly)
@@ -68,7 +69,10 @@ async function saFetch(url, opts = {}) {
         showLoginView();
       }
     }
-    throw new Error(data?.error?.message || data?.error || 'Erreur serveur');
+    const err = new Error((Array.isArray(data?.fields) && data.fields[0]?.message) || data?.error?.message || data?.error || 'Erreur serveur');
+    err.status = res.status;
+    if (res.status < 500) attachServerFieldErrors(err, data);
+    throw err;
   }
   return data;
 }
@@ -480,31 +484,31 @@ function renderAdminDashboard() {
               <div class="field-row">
                 <div class="field">
                   <label for="demo-company-name">Nom de l'établissement (mention « (Démo) » ajoutée auto.)</label>
-                  <input id="demo-company-name" type="text" required minlength="2" placeholder="Ex: Restaurant Teranga (Démo)" />
+                  <input id="demo-company-name" data-field="companyName" type="text" required minlength="2" placeholder="Ex: Restaurant Teranga (Démo)" />
                 </div>
                 <div class="field">
                   <label for="demo-email">E-mail de connexion</label>
-                  <input id="demo-email" type="email" required placeholder="testeur@myrestogest.com" />
+                  <input id="demo-email" data-field="email" type="email" required placeholder="testeur@myrestogest.com" />
                 </div>
               </div>
               <div class="field-row">
                 <div class="field">
                   <label for="demo-password">Mot de passe provisoire (8 car. min.)</label>
                   <div style="display:flex;gap:6px;">
-                    <input id="demo-password" type="password" required minlength="8" placeholder="DemoResto2026!" autocomplete="new-password" style="flex:1;" />
+                    <input id="demo-password" data-field="password" type="password" required minlength="8" placeholder="DemoResto2026!" autocomplete="new-password" style="flex:1;" />
                     <button type="button" id="btn-gen-demo-pwd" class="btn btn-outline btn-sm">Aléatoire</button>
                   </div>
                 </div>
                 <div class="field">
                   <label for="demo-country">Pays &amp; Devise</label>
-                  <select id="demo-country">
+                  <select id="demo-country" data-field="countryCode">
                     <option value="SN">🇸🇳 Sénégal (XOF — FCFA)</option>
                     <option value="GN">🇬🇳 Guinée (GNF — Franc Guinéen)</option>
                   </select>
                 </div>
                 <div class="field">
                   <label for="demo-status">Statut du compte</label>
-                  <select id="demo-status">
+                  <select id="demo-status" data-field="status">
                     <option value="trial">Essai (14 jours)</option>
                     <option value="active">Actif (30 jours)</option>
                   </select>
@@ -760,11 +764,11 @@ function renderAdminDashboard() {
                 <div class="field-row">
                   <div class="field">
                     <label for="sa-fx-rate">Taux 1 XOF → GNF</label>
-                    <input id="sa-fx-rate" type="number" step="0.01" min="0.01" required value="${esc(String(mc.exchangeRates?.find((r) => r.base_currency === 'XOF' && r.target_currency === 'GNF')?.rate || 15))}" />
+                    <input id="sa-fx-rate" data-field="rate" type="number" step="0.01" min="0.01" required value="${esc(String(mc.exchangeRates?.find((r) => r.base_currency === 'XOF' && r.target_currency === 'GNF')?.rate || 15))}" />
                   </div>
                   <div class="field">
                     <label for="sa-fx-source">Source</label>
-                    <input id="sa-fx-source" type="text" required value="Référence Super-Admin" />
+                    <input id="sa-fx-source" data-field="source" type="text" required value="Référence Super-Admin" />
                   </div>
                 </div>
                 <button type="submit" class="btn btn-outline btn-sm">Mettre à jour le taux XOF → GNF</button>
@@ -774,14 +778,14 @@ function renderAdminDashboard() {
                 <div class="field-row">
                   <div class="field">
                     <label for="sa-cp-country">Pays</label>
-                    <select id="sa-cp-country">
+                    <select id="sa-cp-country" data-field="countryCode">
                       <option value="SN">🇸🇳 Sénégal (XOF)</option>
                       <option value="GN">🇬🇳 Guinée (GNF)</option>
                     </select>
                   </div>
                   <div class="field">
                     <label for="sa-cp-plan">Plan</label>
-                    <select id="sa-cp-plan">
+                    <select id="sa-cp-plan" data-field="planCode">
                       <option value="ESSENTIEL">ESSENTIEL</option>
                       <option value="PRO" selected>PRO</option>
                       <option value="ENTREPRISE">ENTREPRISE</option>
@@ -789,7 +793,7 @@ function renderAdminDashboard() {
                   </div>
                   <div class="field">
                     <label for="sa-cp-price">Prix mensuel local</label>
-                    <input id="sa-cp-price" type="number" min="0" required placeholder="29000 ou 435000" />
+                    <input id="sa-cp-price" data-field="localPrice referencePrice" type="number" min="0" required placeholder="29000 ou 435000" />
                   </div>
                 </div>
                 <button type="submit" class="btn btn-primary btn-sm">Enregistrer le tarif mensuel local</button>

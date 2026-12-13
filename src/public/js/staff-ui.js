@@ -356,24 +356,24 @@ export function renderStaffModule(state) {
           <div class="field-row">
             <div class="field">
               <label for="st-fullname">Nom complet</label>
-              <input id="st-fullname" required minlength="2" placeholder="Ex: Fatou Sarr" />
+              <input id="st-fullname" data-field="fullName" required minlength="2" placeholder="Ex: Fatou Sarr" />
             </div>
             <div class="field">
               <label for="st-email">Adresse e-mail de connexion</label>
-              <input id="st-email" type="email" required placeholder="fatou@monresto.sn" />
+              <input id="st-email" data-field="email" type="email" required placeholder="fatou@monresto.sn" />
             </div>
           </div>
           <div class="field-row">
             <div class="field">
               <label for="st-password">Mot de passe initial (8 car. min.)</label>
               <div style="display:flex;gap:6px;">
-                <input id="st-password" type="password" required minlength="8" placeholder="Employe2026!" autocomplete="new-password" style="flex:1;" />
+                <input id="st-password" data-field="password" type="password" required minlength="8" placeholder="Employe2026!" autocomplete="new-password" style="flex:1;" />
                 <button type="button" id="btn-gen-staff-pwd" class="btn btn-outline btn-sm">Aléatoire</button>
               </div>
             </div>
             <div class="field">
               <label for="st-preset">Rôle métier de base</label>
-              <select id="st-preset">
+              <select id="st-preset" data-field="presetCode roleName">
                 ${presets
                   .map(
                     (p) =>
@@ -647,17 +647,17 @@ export function bindStaffModule(state, { openModal, closeModal, confirmActionMod
             <div class="field-row">
               <div class="field">
                 <label for="ste-name">Nom complet</label>
-                <input id="ste-name" required minlength="2" value="${esc(member.fullName)}" />
+                <input id="ste-name" data-field="fullName" required minlength="2" value="${esc(member.fullName)}" />
               </div>
               <div class="field">
                 <label for="ste-rolename">Intitulé du poste</label>
-                <input id="ste-rolename" required minlength="2" value="${esc(member.roleName.replace(/\s*\([0-9a-f]{6}\)$/i, ''))}" />
+                <input id="ste-rolename" data-field="roleName" required minlength="2" value="${esc(member.roleName.replace(/\s*\([0-9a-f]{6}\)$/i, ''))}" />
               </div>
             </div>
             <div class="field-row">
               <div class="field">
                 <label for="ste-preset">Modèle de rôle rapide</label>
-                <select id="ste-preset">
+                <select id="ste-preset" data-field="presetCode">
                   <option value="__custom__" ${!matchedPreset ? 'selected' : ''}>Personnalisé (conserver sélection)</option>
                   ${presets
                     .map(
@@ -669,7 +669,7 @@ export function bindStaffModule(state, { openModal, closeModal, confirmActionMod
               </div>
               <div class="field">
                 <label for="ste-pwd">Nouveau mot de passe (optionnel)</label>
-                <input id="ste-pwd" type="password" minlength="8" placeholder="Laisser vide pour conserver" autocomplete="new-password" />
+                <input id="ste-pwd" data-field="password" type="password" minlength="8" placeholder="Laisser vide pour conserver" autocomplete="new-password" />
               </div>
             </div>
             <div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:#f8fafc;max-height:360px;overflow:auto;">
@@ -801,7 +801,7 @@ export function bindStaffModule(state, { openModal, closeModal, confirmActionMod
           </p>
           <div class="field">
             <label for="st-pin-val">Nouveau code PIN (4 chiffres)</label>
-            <input id="st-pin-val" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" minlength="4" required placeholder="Ex: 4829" autocomplete="new-password" />
+            <input id="st-pin-val" data-field="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" minlength="4" required placeholder="Ex: 4829" autocomplete="new-password" />
           </div>
           <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
             ${member.hasPin ? `<button type="button" id="btn-st-pin-del" class="btn btn-danger">Supprimer le PIN</button>` : ''}
@@ -861,16 +861,16 @@ export function renderCustomersModule(state, cur, canWrite) {
               <form id="customer-create-form" class="form-stack">
                 <div class="field">
                   <label for="cust-name">Nom complet</label>
-                  <input id="cust-name" required minlength="2" placeholder="Ex: Moussa Diop" />
+                  <input id="cust-name" data-field="fullName" required minlength="2" placeholder="Ex: Moussa Diop" />
                 </div>
                 <div class="field-row">
                   <div class="field">
                     <label for="cust-phone">Téléphone</label>
-                    <input id="cust-phone" placeholder="+221 77 ..." />
+                    <input id="cust-phone" data-field="phone" placeholder="+221 77 ..." />
                   </div>
                   <div class="field">
                     <label for="cust-email">E-mail (optionnel)</label>
-                    <input id="cust-email" type="email" placeholder="client@exemple.sn" />
+                    <input id="cust-email" data-field="email" type="email" placeholder="client@exemple.sn" />
                   </div>
                 </div>
                 <button type="submit" class="btn btn-primary">Enregistrer le client</button>
@@ -962,21 +962,21 @@ export function bindCustomersModule(state, { openModal, closeModal, refreshAllDa
           <form id="customer-edit-form" class="form-stack">
             <div class="field">
               <label for="ce-name">Nom complet</label>
-              <input id="ce-name" required minlength="2" value="${esc(cust.full_name)}" />
+              <input id="ce-name" data-field="fullName" required minlength="2" value="${esc(cust.full_name)}" />
             </div>
             <div class="field-row">
               <div class="field">
                 <label for="ce-phone">Téléphone</label>
-                <input id="ce-phone" value="${esc(cust.phone || '')}" />
+                <input id="ce-phone" data-field="phone" value="${esc(cust.phone || '')}" />
               </div>
               <div class="field">
                 <label for="ce-email">E-mail</label>
-                <input id="ce-email" type="email" value="${esc(cust.email || '')}" />
+                <input id="ce-email" data-field="email" type="email" value="${esc(cust.email || '')}" />
               </div>
             </div>
             <div class="field">
               <label for="ce-pts">Points de fidélité</label>
-              <input id="ce-pts" type="number" min="0" value="${Number(cust.loyalty_points || 0)}" />
+              <input id="ce-pts" data-field="loyaltyPoints" type="number" min="0" value="${Number(cust.loyalty_points || 0)}" />
             </div>
             <div style="display:flex;gap:8px;justify-content:flex-end;">
               <button type="button" id="btn-ce-cancel" class="btn btn-outline">Annuler</button>

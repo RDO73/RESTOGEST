@@ -647,6 +647,37 @@
       .hidden {
         display: none !important;
       }
+      /* Erreurs sous le champ (js/form-errors.js) — couleurs lisibles sur fond sombre */
+      .field-error {
+        display: flex;
+        gap: 6px;
+        margin: 6px 0 12px;
+        color: #fca5a5;
+        font-size: 0.8rem;
+        font-weight: 600;
+        line-height: 1.35;
+      }
+      .field-error::before {
+        content: '!';
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        background: #ef4444;
+        color: #fff;
+        font-size: 11px;
+        font-weight: 800;
+      }
+      .field-input.is-invalid {
+        border-color: #f87171 !important;
+        box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.18);
+      }
+      .option-group-box:has(.is-invalid) {
+        border-color: #f87171 !important;
+      }
     </style>
   </head>
   <body>
@@ -792,7 +823,7 @@
               <label id="lbl-customer-name" for="cart-customer-name">Votre nom ou prénom (optionnel)</label>
               <input
                 type="text"
-                id="cart-customer-name"
+                id="cart-customer-name" data-field="customerName"
                 class="field-input"
                 placeholder="Ex: Amadou Diallo"
               />
@@ -802,7 +833,7 @@
               <label id="lbl-customer-phone" for="cart-customer-phone">Téléphone / WhatsApp (optionnel)</label>
               <input
                 type="tel"
-                id="cart-customer-phone"
+                id="cart-customer-phone" data-field="customerPhone"
                 class="field-input"
                 placeholder="Ex: +221 77 000 00 00"
               />
@@ -812,7 +843,7 @@
               <label for="cart-customer-note">Commentaire général pour la commande (optionnel)</label>
               <input
                 type="text"
-                id="cart-customer-note"
+                id="cart-customer-note" data-field="customerNote"
                 class="field-input"
                 placeholder="Ex: Allergie arachide, couverts enfants..."
               />
@@ -849,6 +880,7 @@
       </div>
     </div>
 
-    <script src="/js/menu.js"></script>
+    <script type="module" src="/js/form-errors.js"></script>
+    <script src="/js/menu.js?v=20261215"></script>
   </body>
 </html>

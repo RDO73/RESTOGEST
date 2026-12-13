@@ -1,6 +1,31 @@
 import type { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 
+/** Contraintes d'unicité de la base → champ du formulaire concerné et message en français clair. */
+const UNIQUE_CONSTRAINT_FIELDS: Record<string, { field: string; message: string }> = {
+  uq_users_email_lower: { field: 'email', message: 'Un compte existe déjà avec cette adresse e-mail.' },
+  categories_company_id_name_key: { field: 'name', message: 'Une catégorie porte déjà ce nom.' },
+  roles_company_id_name_key: { field: 'roleName', message: 'Un rôle porte déjà ce nom dans votre établissement.' },
+  products_company_id_sku_key: { field: 'sku', message: 'Ce code article (SKU) est déjà utilisé.' },
+  dining_tables_company_id_code_key: { field: 'code', message: 'Ce code de table est déjà utilisé.' },
+  uq_recipes_one_active_per_product: { field: 'finishedProductId', message: 'Ce produit a déjà une fiche recette active.' },
+  recipe_ingredients_recipe_id_ingredient_id_key: { field: 'ingredientId', message: 'Cet ingrédient figure déjà dans la recette.' },
+};
+
+/** Exceptions métier de la base (RAISE EXCEPTION) qui portent sur un champ de formulaire précis. */
+const P0001_FIELD_PATTERNS: Array<{ pattern: RegExp; field: string; message?: string }> = [
+  { pattern: /e-mail est déjà associé à un compte/i, field: 'email', message: 'Un compte existe déjà avec cette adresse e-mail.' },
+  { pattern: /adresse email est obligatoire/i, field: 'email', message: 'Ce champ est obligatoire.' },
+  { pattern: /variation de stock ne peut pas être nulle/i, field: 'quantityDelta', message: 'La quantité ne peut pas être nulle.' },
+  { pattern: /Type de mouvement manuel non autorisé/i, field: 'movementType' },
+  { pattern: /suivi de stock est désactivé/i, field: 'productId' },
+  { pattern: /montant de clôture réel doit être positif/i, field: 'actualAmount', message: 'Saisissez un nombre positif ou nul.' },
+  { pattern: /Quantité reçue invalide/i, field: 'quantity' },
+  { pattern: /Remise supérieure au sous-total/i, field: 'discountAmount', message: 'La remise ne peut pas dépasser le sous-total des articles.' },
+  { pattern: /Paiement insuffisant/i, field: 'amount' },
+  { pattern: /ne peut être son propre ingrédient|Cycle de recette interdit/i, field: 'ingredientId' },
+];
+
 export function errorHandler(
   err: any,
   _req: Request,
@@ -12,13 +37,19 @@ export function errorHandler(
   // Validation d'input Zod
   if (err instanceof ZodError) {
     const firstIssueMsg = err.errors[0]?.message;
+    const issues = err.errors.map((e) => ({
+      path: e.path.join('.'),
+      message: e.message,
+    }));
     res.status(400).json({
       success: false,
       error: firstIssueMsg || "Erreur de validation des données d'entrée",
-      issues: err.errors.map((e) => ({
-        path: e.path.join('.'),
-        message: e.message,
-      })),
+      code: 'VALIDATION_ERROR',
+      issues,
+      // Une entrée par champ (la première erreur de chaque champ) pour l'affichage sous le champ.
+      fields: issues
+        .filter((i, idx) => i.path && issues.findIndex((j) => j.path === i.path) === idx)
+        .map((i) => ({ field: i.path, message: i.message })),
     });
     return;
   }
@@ -54,6 +85,8 @@ export function errorHandler(
         ...(err.currentRequiredCgvVersion ? { currentRequiredCgvVersion: err.currentRequiredCgvVersion } : {}),
       },
       message: err.message,
+      code: err.code || 'APPLICATION_RULE_ERROR',
+      ...(Array.isArray(err.fields) && err.fields.length ? { fields: err.fields } : {}),
     });
     return;
   }
@@ -69,13 +102,18 @@ export function errorHandler(
         });
         return;
 
-      case '23505': // unique_violation
+      case '23505': { // unique_violation
+        // Contrainte connue → message clair rattaché au champ du formulaire (ajout ; `error` inchangé).
+        const conflict = UNIQUE_CONSTRAINT_FIELDS[String(err.constraint || '')];
         res.status(409).json({
           success: false,
           error: "Conflit d'unicité : une ressource avec ces caractéristiques existe déjà",
+          code: 'UNIQUE_CONFLICT',
+          ...(conflict ? { message: conflict.message, fields: [{ field: conflict.field, message: conflict.message }] } : {}),
           ...(isProd ? {} : { detail: err.detail }),
         });
         return;
+      }
 
       case '23503': // foreign_key_violation
         res.status(400).json({
@@ -105,15 +143,22 @@ export function errorHandler(
         if (/session.*(invalide|révoquée|expirée|introuvable)/i.test(err.message || '')) {
           res.status(401).json({
             success: false,
+            code: 'SESSION_EXPIRED',
             error: 'Session invalide, expirée ou révoquée',
           });
           return;
         }
-        res.status(422).json({
-          success: false,
-          error: 'Règle métier non satisfaite',
-          message: err.message,
-        });
+        {
+          // Règle métier liée à une saisie précise → rattachée au champ (ajout ; forme historique conservée).
+          const hit = P0001_FIELD_PATTERNS.find((p) => p.pattern.test(err.message || ''));
+          res.status(422).json({
+            success: false,
+            error: 'Règle métier non satisfaite',
+            message: err.message,
+            code: 'BUSINESS_RULE',
+            ...(hit ? { fields: [{ field: hit.field, message: hit.message || err.message }] } : {}),
+          });
+        }
         return;
     }
   }

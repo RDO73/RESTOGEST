@@ -207,6 +207,7 @@ staffRouter.post('/', async (req, res, next) => {
       res.status(403).json({
         success: false,
         error: 'Ce compte système ne peut pas être rattaché comme employé.',
+        fields: [{ field: 'email', message: 'Ce compte système ne peut pas être rattaché comme employé.' }],
       });
       return;
     }
@@ -279,6 +280,7 @@ staffRouter.post('/', async (req, res, next) => {
             res.status(403).json({
               success: false,
               error: 'Ce compte système ne peut pas être rattaché comme employé.',
+              fields: [{ field: 'email', message: 'Ce compte système ne peut pas être rattaché comme employé.' }],
             });
             return;
           }
@@ -314,6 +316,7 @@ staffRouter.post('/', async (req, res, next) => {
             res.status(409).json({
               success: false,
               error: 'Cet employé fait déjà partie de l’équipe active de votre établissement.',
+              fields: [{ field: 'email', message: 'Cet employé fait déjà partie de l’équipe active de votre établissement.' }],
             });
             return;
           }
@@ -330,6 +333,7 @@ staffRouter.post('/', async (req, res, next) => {
             res.status(409).json({
               success: false,
               error: 'Un compte utilisateur existe déjà avec cette adresse e-mail dans un autre établissement.',
+              fields: [{ field: 'email', message: 'Un compte utilisateur existe déjà avec cette adresse e-mail dans un autre établissement.' }],
             });
             return;
           }
@@ -352,6 +356,7 @@ staffRouter.post('/', async (req, res, next) => {
             res.status(409).json({
               success: false,
               error: 'Un compte utilisateur existe déjà avec cette adresse e-mail.',
+              fields: [{ field: 'email', message: 'Un compte utilisateur existe déjà avec cette adresse e-mail.' }],
             });
             return;
           }
@@ -909,6 +914,7 @@ staffRouter.post('/:userId/pin', async (req, res, next) => {
           code: 'INVALID_PIN_FORMAT',
           message: 'Le code PIN doit contenir exactement 4 chiffres numériques (ex: 4829).',
         },
+        fields: [{ field: 'pin', message: 'Le code PIN doit contenir exactement 4 chiffres numériques (ex: 4829).' }],
       });
       return;
     }

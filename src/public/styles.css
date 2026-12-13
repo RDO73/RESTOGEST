@@ -1869,3 +1869,66 @@ textarea:focus-visible,
 .pw-toggle-btn svg {
   pointer-events: none;
 }
+
+/* ===== Erreurs de saisie sous le champ (composant js/form-errors.js) ===== */
+.field-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 2px 0 0;
+  color: var(--danger, #dc2626);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.field-error::before {
+  content: '!';
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--danger, #dc2626);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+/* Ligne horizontale (champ + bouton) : le message passe à la ligne, sous la ligne entière */
+.has-field-error-row {
+  flex-wrap: wrap;
+}
+.has-field-error-row > .field-error {
+  flex: 1 0 100%;
+  order: 99;
+}
+input.is-invalid,
+select.is-invalid,
+textarea.is-invalid,
+.field input.is-invalid,
+.field select.is-invalid,
+.field textarea.is-invalid,
+.input-inline.is-invalid {
+  border-color: var(--danger, #dc2626) !important;
+  background-color: #fff;
+}
+input.is-invalid:focus,
+select.is-invalid:focus,
+textarea.is-invalid:focus,
+.field input.is-invalid:focus,
+.field select.is-invalid:focus,
+.field textarea.is-invalid:focus,
+.input-inline.is-invalid:focus {
+  border-color: var(--danger, #dc2626) !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16) !important;
+}
+input[type='checkbox'].is-invalid,
+input[type='radio'].is-invalid {
+  outline: 2px solid var(--danger, #dc2626);
+  outline-offset: 2px;
+}

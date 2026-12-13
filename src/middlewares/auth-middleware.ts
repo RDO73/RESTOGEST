@@ -81,6 +81,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   if (!token) {
     res.status(401).json({
       success: false,
+      code: 'AUTH_REQUIRED',
       error: 'Authentification requise : session manquante',
     });
     return;
@@ -105,6 +106,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     if (isTokenRevoked(session.tokenHash)) {
       res.status(401).json({
         success: false,
+        code: 'SESSION_EXPIRED',
         error: 'Session révoquée',
       });
       return;
@@ -126,6 +128,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
             markTokenRevoked(session.tokenHash);
             res.status(401).json({
               success: false,
+              code: 'SESSION_EXPIRED',
               error: 'Session Super-Admin révoquée. Veuillez vous reconnecter.',
             });
             return;
@@ -173,6 +176,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
             evictHydratedSession(session.tokenHash);
             res.status(401).json({
               success: false,
+              code: 'SESSION_EXPIRED',
               error: 'Session révoquée, expirée ou compte désactivé',
             });
             return;
@@ -204,6 +208,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
         evictHydratedSession(session.tokenHash);
         res.status(401).json({
           success: false,
+          code: 'SESSION_EXPIRED',
           error: 'Session inconnue ou expirée. Veuillez vous reconnecter.',
         });
         return;
@@ -226,6 +231,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   } catch {
     res.status(401).json({
       success: false,
+      code: 'SESSION_EXPIRED',
       error: 'Session invalide ou expirée',
     });
   }
@@ -264,6 +270,7 @@ export function requirePermission(...required: PermissionKey[]) {
     if (!req.auth) {
       res.status(401).json({
         success: false,
+        code: 'AUTH_REQUIRED',
         error: 'Authentification requise',
       });
       return;

@@ -108,6 +108,8 @@ superAdminRouter.post('/auth/login', checkLoginRateLimit('admin_login'), async (
           code: 'INVALID_SUPER_ADMIN_CREDENTIALS',
           message: 'Identifiants invalides.',
         },
+        code: 'INVALID_CREDENTIALS',
+        fields: [{ field: 'password', message: 'E-mail ou mot de passe incorrect.' }],
       });
       return;
     }
@@ -281,6 +283,7 @@ superAdminRouter.post('/establishments/demo', requireAuth, requireSuperAdmin, as
           code: 'EMAIL_ALREADY_EXISTS',
           message: 'Un compte utilisateur existe déjà avec cet e-mail.',
         },
+        fields: [{ field: 'email', message: 'Un compte utilisateur existe déjà avec cet e-mail.' }],
       });
       return;
     }

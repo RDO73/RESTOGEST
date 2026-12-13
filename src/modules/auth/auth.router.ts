@@ -68,8 +68,22 @@ const RegisterSchema = z.object({
 
 const LoginSchema = z.object({
   email: z.string().email(),
-  password: z.string(),
+  password: z.string().min(1),
   companyId: z.string().uuid().optional(),
+});
+
+/**
+ * Échec de connexion : réponse identique quel que soit le motif (compte inconnu, inactif, mauvais mot de
+ * passe), pour ne jamais révéler quels comptes existent. Le message neutre est rattaché au champ mot de passe.
+ * `error` reste inchangé pour les appels existants ; `code` et `fields` sont des ajouts.
+ */
+const INVALID_CREDENTIALS_MESSAGE = 'E-mail ou mot de passe incorrect.';
+const INVALID_CREDENTIALS_BODY = Object.freeze({
+  success: false,
+  error: 'Identifiants invalides',
+  code: 'INVALID_CREDENTIALS',
+  message: INVALID_CREDENTIALS_MESSAGE,
+  fields: [{ field: 'password', message: INVALID_CREDENTIALS_MESSAGE }],
 });
 
 async function issueDemoSessionResponse(res: Response, statusCode: number): Promise<void> {
@@ -167,6 +181,7 @@ authRouter.post('/register', async (req, res, next) => {
           message:
             "Vous devez accepter explicitement les Conditions Générales d'Utilisation (CGU) et les Conditions Générales de Vente (CGV) pour créer votre établissement sur MyRestoGest.",
         },
+        fields: [{ field: 'acceptTerms', message: "Vous devez accepter explicitement les Conditions Générales d'Utilisation (CGU) et les Conditions Générales de Vente (CGV) pour créer votre établissement sur MyRestoGest." }],
       });
       return;
     }
@@ -195,6 +210,7 @@ authRouter.post('/register', async (req, res, next) => {
           code: 'INVALID_WHATSAPP_PHONE',
           message: waCheck.errorMessage,
         },
+        fields: [{ field: 'whatsappPhone', message: waCheck.errorMessage }],
       });
       return;
     }
@@ -323,14 +339,14 @@ authRouter.post('/login', checkLoginRateLimit('client_login'), async (req, res, 
 
     if (userResult.rows.length === 0) {
       recordLoginFailure(req, 'client_login');
-      res.status(401).json({ success: false, error: 'Identifiants invalides' });
+      res.status(401).json(INVALID_CREDENTIALS_BODY);
       return;
     }
 
     const user = userResult.rows[0];
     if (!user.is_active) {
       recordLoginFailure(req, 'client_login');
-      res.status(401).json({ success: false, error: 'Identifiants invalides' });
+      res.status(401).json(INVALID_CREDENTIALS_BODY);
       return;
     }
 
@@ -358,7 +374,7 @@ authRouter.post('/login', checkLoginRateLimit('client_login'), async (req, res, 
       } catch {
         // non-blocking
       }
-      res.status(401).json({ success: false, error: 'Identifiants invalides' });
+      res.status(401).json(INVALID_CREDENTIALS_BODY);
       return;
     }
 
@@ -544,6 +560,7 @@ authRouter.post('/accept-terms', requireAuth, async (req, res, next) => {
           message:
             "Vous devez cocher la case d'acceptation des Conditions Générales d'Utilisation (CGU) et des Conditions Générales de Vente (CGV).",
         },
+        fields: [{ field: 'acceptTerms', message: "Vous devez cocher la case d'acceptation des Conditions Générales d'Utilisation (CGU) et des Conditions Générales de Vente (CGV)." }],
       });
       return;
     }
@@ -892,6 +909,7 @@ authRouter.post('/pin-switch', requireAuth, async (req, res, next) => {
           code: 'INVALID_PIN_FORMAT',
           message: 'Saisissez un code PIN valide à 4 chiffres.',
         },
+        fields: [{ field: 'pin', message: 'Saisissez un code PIN valide à 4 chiffres.' }],
       });
       return;
     }
