@@ -107,9 +107,10 @@ export function esc(value) {
     .replace(/'/g, '&#39;');
 }
 
-export function showToast(message, type = 'info') {
+export function showToast(message, type = 'info', { force = false } = {}) {
   // Erreur déjà affichée sous le champ concerné : pas de notification en double en haut de l'écran.
-  if ((type === 'error' || type === 'warning') && isAlreadyShownInline(message)) return;
+  // force : l'écran va être redessiné, le message sous le champ disparaîtrait avec lui.
+  if (!force && (type === 'error' || type === 'warning') && isAlreadyShownInline(message)) return;
   const container = document.getElementById('toast-container');
   if (!container) return;
   const el = document.createElement('div');

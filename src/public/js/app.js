@@ -99,7 +99,6 @@ const state = {
   },
   tableZone: 'all',
   billingCycle: 'monthly',
-  checkoutMethod: 'wave',
   categories: [],
   products: [],
   posProducts: [],
@@ -2919,10 +2918,9 @@ function bindPos() {
         const existing = (state.activeSale.items || []).find((it) => it.product_id === prodId);
         if (existing) {
           const nextQty = Math.round((parseFloat(existing.quantity) + 1) * 1000) / 1000;
-          await apiFetch(`/api/sales/${state.activeSale.id}/items/${existing.id}`, { method: 'DELETE' });
-          await apiFetch(`/api/sales/${state.activeSale.id}/items`, {
-            method: 'POST',
-            body: { productId: prodId, quantity: nextQty, unitPrice: parseFloat(existing.unit_price) },
+          await apiFetch(`/api/sales/${state.activeSale.id}/items/${existing.id}`, {
+            method: 'PUT',
+            body: { quantity: nextQty },
           });
         } else {
           await apiFetch(`/api/sales/${state.activeSale.id}/items`, {
@@ -2963,12 +2961,14 @@ function bindPos() {
 
       try {
         const itemId = btn.dataset.stepItem;
-        await apiFetch(`/api/sales/${state.activeSale.id}/items/${itemId}`, { method: 'DELETE' });
+        if (String(itemId).startsWith('draft-')) return; // ligne de panier en cours d'enregistrement
         if (nextQty > 0) {
-          await apiFetch(`/api/sales/${state.activeSale.id}/items`, {
-            method: 'POST',
-            body: { productId: prodId, quantity: nextQty, unitPrice },
+          await apiFetch(`/api/sales/${state.activeSale.id}/items/${itemId}`, {
+            method: 'PUT',
+            body: { quantity: nextQty },
           });
+        } else {
+          await apiFetch(`/api/sales/${state.activeSale.id}/items/${itemId}`, { method: 'DELETE' });
         }
         await refreshAllData();
       } catch (err) {
@@ -3000,6 +3000,7 @@ function bindPos() {
         renderRoute();
         return;
       }
+      if (String(btn.dataset.delSaleItem).startsWith('draft-')) return; // ligne de panier en cours d'enregistrement
       try {
         await apiFetch(`/api/sales/${state.activeSale.id}/items/${btn.dataset.delSaleItem}`, {
           method: 'DELETE',
@@ -3105,7 +3106,6 @@ function bindPos() {
         method: 'POST',
         body: {
           notes: serializeSaleMeta(latestMeta),
-          discountAmount: ctx.summary.discount,
           deliveryFee: latestMeta.serviceMode === 'delivery' ? latestMeta.deliveryFee : 0,
         },
       });
@@ -3116,11 +3116,22 @@ function bindPos() {
           body: { productId: it.product_id, quantity: it.quantity, unitPrice: it.unit_price },
         });
       }
+      // La remise s'enregistre une fois les articles en place : le serveur la contrôle contre le sous-total
+      // et le plafond de l'utilisateur. Refusée, le ticket reste enregistré sans remise.
+      if (ctx.summary.discount > 0) {
+        try {
+          await apiFetch(`/api/sales/${saleId}`, { method: 'PUT', body: { discountAmount: ctx.summary.discount } });
+        } catch (discountErr) {
+          showToast(`Ticket enregistré sans la remise : ${discountErr.message}`, 'warning', { force: true });
+        }
+      }
       const detail = await apiFetch(`/api/sales/${saleId}`);
       state.activeSale = detail.data;
       state.draftCart = createEmptyDraftCart();
       state.posTenderedOverride = null;
       showToast(`Ticket ${created.data.invoice_number} enregistré en attente`, 'success');
+      // Lignes du ticket affichées tout de suite avec leurs vrais identifiants (et non ceux du panier)
+      renderRoute();
       await refreshAllData();
     } catch (err) {
       showToast(err.message, 'error');
@@ -5242,213 +5253,6 @@ function bindCash() {
       } catch (err) {
         showToast(err.message, 'error');
       }
-    });
-  });
-}
-
-// ---------------- 7. ABONNEMENT SAAS & MULTI-DEVISES XOF / GNF ----------------
-function getPlanPriceInCurrency(plan, cycle, cur) {
-  const f = plan.features || {};
-  if (cur === 'GNF') {
-    return cycle === 'yearly' ? Number(f.gnf_yearly || plan.yearly_price * 15) : Number(f.gnf_monthly || plan.monthly_price * 15);
-  }
-  return cycle === 'yearly' ? Number(plan.yearly_price) : Number(plan.monthly_price);
-}
-
-function renderSubscription() {
-  const cur = CURRENCY();
-  const sub = state.subscriptionData?.subscription;
-  const plans = state.subscriptionData?.plans || [];
-  const comp = state.subscriptionData?.company || state.company || {};
-  const isYearly = state.billingCycle === 'yearly';
-
-  return `
-    <div class="license-hero">
-      <div>
-        <div class="brand-badge" style="margin-bottom:8px;">
-          <span class="brand-dot"></span>
-          <span>Licence MyRestoGest</span>
-        </div>
-        <h3 style="margin:0 0 4px;font-family:var(--font-display);font-size:20px;">
-          ${sub ? esc(sub.plan_name) : 'Essai Gratuit Cloud'} — ${statusBadge(sub?.status || 'trial')}
-        </h3>
-        <p style="margin:0;color:#cbd5e1;font-size:13px;">
-          Établissement : <strong>${esc(comp.name || 'Mon Établissement')}</strong> • Devise active : <strong>${esc(cur)}</strong>
-          ${sub?.ends_at ? ` • Échéance : ${esc(fmtDate(sub.ends_at))}` : ''}
-        </p>
-      </div>
-      <div class="tabs-segmented" style="background:rgba(255,255,255,0.1);min-width:220px;">
-        <button type="button" class="seg-btn ${!isYearly ? 'active' : ''}" data-bill-cycle="monthly">Mensuel</button>
-        <button type="button" class="seg-btn ${isYearly ? 'active' : ''}" data-bill-cycle="yearly">Annuel (-17%)</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="section-head">
-        <h3>Paramètres Établissement &amp; Multi-Devises (Sénégal / Guinée)</h3>
-      </div>
-      <form id="company-settings-form" class="form-stack">
-        <div class="field-row">
-          <div class="field">
-            <label>Nom de l'établissement</label>
-            <input id="set-comp-name" data-field="name" required value="${esc(comp.name || '')}" />
-          </div>
-          <div class="field">
-            <label>Devise principale (XOF / GNF)</label>
-            <select id="set-comp-currency" data-field="currency">
-              <option value="XOF" ${cur === 'XOF' ? 'selected' : ''}>XOF — Franc CFA (Sénégal / UEMOA)</option>
-              <option value="GNF" ${cur === 'GNF' ? 'selected' : ''}>GNF — Franc Guinéen (Guinée)</option>
-              <option value="EUR" ${cur === 'EUR' ? 'selected' : ''}>EUR — Euro (€)</option>
-              <option value="USD" ${cur === 'USD' ? 'selected' : ''}>USD — Dollar ($)</option>
-              <option value="MAD" ${cur === 'MAD' ? 'selected' : ''}>MAD — Dirham (DH)</option>
-              <option value="CAD" ${cur === 'CAD' ? 'selected' : ''}>CAD — Dollar CAD</option>
-            </select>
-          </div>
-        </div>
-        <div class="field-row">
-          <div class="field">
-            <label>Taux TVA par défaut (%)</label>
-            <input id="set-comp-tax" data-field="defaultTaxRate" type="number" step="0.1" min="0" max="100" value="${esc(comp.default_tax_rate ?? 0)}" />
-          </div>
-          <div class="field" style="justify-content:flex-end;">
-            <label style="display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;">
-              <input id="set-comp-neg" data-field="allowNegativeStock" type="checkbox" ${comp.allow_negative_stock ? 'checked' : ''} style="width:18px;height:18px;" />
-              Autoriser la vente même en stock négatif
-            </label>
-          </div>
-        </div>
-        <div class="toolbar">
-          <button type="submit" class="btn btn-primary">Enregistrer la devise &amp; les paramètres</button>
-        </div>
-      </form>
-    </div>
-
-    <div class="card">
-      <div class="section-head">
-        <h3>Choisissez votre moyen de paiement de licence</h3>
-        <span class="muted-text">Validation après réception du paiement (Sénégal &amp; Guinée)</span>
-      </div>
-      <div class="service-mode-pills">
-        <button type="button" class="service-pill ${state.checkoutMethod === 'wave' ? 'active' : ''}" data-sub-method="wave">Wave Mobile</button>
-        <button type="button" class="service-pill ${state.checkoutMethod === 'orange_money' ? 'active' : ''}" data-sub-method="orange_money">Orange Money</button>
-        <button type="button" class="service-pill ${state.checkoutMethod === 'card_visa_uba' ? 'active' : ''}" data-sub-method="card_visa_uba">Carte Visa / UBA</button>
-      </div>
-    </div>
-
-    <div class="pricing-grid">
-      ${plans
-      .map((plan) => {
-        const price = getPlanPriceInCurrency(plan, state.billingCycle, cur);
-        const highlights = plan.features?.highlights || [];
-        const isRec = Boolean(plan.features?.recommended);
-        const isCurrent = sub?.plan_id === plan.id && sub?.status === 'active';
-        return `<div class="pricing-card ${isRec ? 'is-recommended' : ''}">
-            <div class="section-head" style="margin-bottom:0;">
-              <h3>${esc(plan.name)}</h3>
-              ${isCurrent ? '<span class="status-pill status-open">Plan Actif</span>' : isRec ? '<span class="status-pill status-info">Recommandé</span>' : ''}
-            </div>
-            <p class="muted-text">${esc(plan.description || '')}</p>
-            <div>
-              <div class="pricing-price">${esc(fmtMoney(price, cur))}</div>
-              <span class="muted-text">${isYearly ? 'par an' : 'par mois'}</span>
-            </div>
-            <ul class="pricing-features">
-              ${highlights.map((h) => `<li>${esc(h)}</li>`).join('')}
-            </ul>
-            <button type="button" class="btn ${isRec ? 'btn-primary' : 'btn-outline'} btn-full" data-subscribe-plan="${esc(plan.id)}" data-plan-name="${esc(plan.name)}" data-plan-price="${price}">
-              ${isCurrent ? 'Renouveler la licence' : 'Souscrire maintenant'}
-            </button>
-          </div>`;
-      })
-      .join('')}
-    </div>
-  `;
-}
-
-function bindSubscription() {
-  document.querySelectorAll('[data-bill-cycle]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.billingCycle = btn.dataset.billCycle;
-      renderRoute();
-    });
-  });
-
-  document.querySelectorAll('[data-sub-method]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.checkoutMethod = btn.dataset.subMethod;
-      renderRoute();
-    });
-  });
-
-  document.getElementById('company-settings-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      const res = await apiFetch('/api/subscriptions/company-settings', {
-        method: 'PUT',
-        body: {
-          name: document.getElementById('set-comp-name').value,
-          currency: document.getElementById('set-comp-currency').value,
-          defaultTaxRate: parseFloat(document.getElementById('set-comp-tax').value || '0'),
-          allowNegativeStock: document.getElementById('set-comp-neg').checked,
-        },
-      });
-      state.company = res.data;
-      showToast(`Devise (${res.data.currency}) et paramètres mis à jour`, 'success');
-      await refreshAllData();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  });
-
-  document.querySelectorAll('[data-subscribe-plan]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const planId = btn.dataset.subscribePlan;
-      const planName = btn.dataset.planName;
-      const price = Number(btn.dataset.planPrice || 0);
-      const cur = CURRENCY();
-      const methodNames = {
-        wave: 'Wave Mobile',
-        orange_money: 'Orange Money',
-        card_visa_uba: 'Carte Bancaire (Visa / UBA)',
-      };
-
-      openModal(
-        `Souscription • ${planName}`,
-        `
-          <form id="sub-checkout-form" class="form-stack">
-            <div class="summary-lines">
-              <div class="summary-line"><span>Formule</span><strong>${esc(planName)} (${state.billingCycle === 'yearly' ? 'Annuel' : 'Mensuel'})</strong></div>
-              <div class="summary-line"><span>Mode choisi</span><strong>${esc(methodNames[state.checkoutMethod] || state.checkoutMethod)}</strong></div>
-              <div class="summary-line summary-total"><span>Total à régler</span><span class="mono">${esc(fmtMoney(price, cur))}</span></div>
-            </div>
-            <div class="field">
-              <label>${state.checkoutMethod === 'card_visa_uba' ? '4 derniers chiffres carte / Réf. autorisation' : 'Numéro téléphone Wave / Orange Money'}</label>
-              <input id="sub-payer-ref" data-field="payerReference payerPhone" required placeholder="+221 77 ... ou +224 62 ..." />
-            </div>
-            <button type="submit" class="btn btn-success btn-full">Transmettre la demande de paiement</button>
-          </form>
-        `
-      );
-
-      document.getElementById('sub-checkout-form')?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        try {
-          const res = await apiFetch('/api/subscriptions/checkout', {
-            method: 'POST',
-            body: {
-              planId,
-              billingPeriod: state.billingCycle,
-              paymentMethod: state.checkoutMethod,
-              payerReference: document.getElementById('sub-payer-ref').value,
-            },
-          });
-          closeModal();
-          showToast(`Demande d'abonnement enregistrée en attente de validation (${res.data.licenseReference}) !`, 'info');
-          await refreshAllData();
-        } catch (err) {
-          showToast(err.message, 'error');
-        }
-      });
     });
   });
 }

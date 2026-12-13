@@ -89,6 +89,26 @@ function assertDiscountAllowed(auth: any, subtotal: number, discountAmount: numb
   }
 }
 
+/**
+ * Ticket ouvert (table, ticket en attente) : la remise enregistrée doit déjà respecter le sous-total
+ * et le plafond de l'utilisateur, pour qu'aucune addition ne circule avec une remise non autorisée.
+ * Appelé après la modification, dans la même transaction : une erreur l'annule.
+ */
+async function assertOpenSaleDiscountWithinCap(client: any, auth: any, saleId: string): Promise<void> {
+  const locked = await fetchSaleStateWithLock(client, saleId);
+  if (!locked || locked.sale.status !== 'pending') return;
+  const { subtotal, discountAmount } = locked.totals;
+  if (!(discountAmount > 0)) return;
+  if (discountAmount > subtotal + 1e-9) {
+    throw createHttpError(
+      400,
+      'La remise ne peut pas dépasser le sous-total des articles.',
+      'DISCOUNT_EXCEEDS_SUBTOTAL', 'discountAmount'
+    );
+  }
+  assertDiscountAllowed(auth, subtotal, discountAmount);
+}
+
 salesRouter.use(requireAuth);
 salesRouter.use(requireActiveSubscriptionWriteAccess);
 salesRouter.use((req, res, next) => {
@@ -508,6 +528,9 @@ salesRouter.post('/', async (req, res, next) => {
       deliveryFee: z.number().min(0).default(0),
     });
     const data = schema.parse(req.body);
+    // Ticket encore vide : sans le droit de dépasser le plafond, aucune remise ne peut être posée à ce stade
+    // (elle s'enregistre après l'ajout des articles, via PUT /:id, et y est contrôlée).
+    assertDiscountAllowed(req.auth, 0, data.discountAmount);
 
     const sale = await withTenantContext(req.auth!, async (client) => {
       const sessionId = await resolveOpenCashSessionId(client, data.cashSessionId || null);
@@ -897,6 +920,9 @@ salesRouter.put('/:id', async (req, res, next) => {
         `UPDATE public.sales SET ${sets.join(', ')} WHERE id = $${idx} RETURNING *`,
         values
       );
+      if (result.rows[0] && data.discountAmount !== undefined) {
+        await assertOpenSaleDiscountWithinCap(client, req.auth, saleId);
+      }
       return result.rows[0] || null;
     });
 
@@ -977,6 +1003,52 @@ salesRouter.post('/:id/items', async (req, res, next) => {
 });
 
 // -------------------------------------------------------------
+// 5B. CHANGEMENT DE QUANTITÉ D'UNE LIGNE (prix de la ligne conservé)
+// -------------------------------------------------------------
+salesRouter.put('/:id/items/:itemId', async (req, res, next) => {
+  try {
+    const { id: saleId, itemId } = req.params;
+    const data = z
+      .object({ quantity: z.number().positive({ message: 'La quantité doit être strictement positive' }) })
+      .parse(req.body);
+
+    const item = await withTenantContext(req.auth!, async (client) => {
+      const sale = await client.query(`SELECT status FROM public.sales WHERE id = $1 FOR UPDATE`, [saleId]);
+      if (sale.rows.length === 0) return null;
+      if (sale.rows[0].status !== 'pending') {
+        throw createHttpError(409, 'Cette vente n’est plus modifiable.', 'SALE_NOT_PENDING');
+      }
+      const result = await client.query(
+        `UPDATE public.sale_items
+         SET quantity = $1, subtotal = ROUND(($1::numeric * unit_price)::numeric, 2)
+         WHERE id = $2 AND sale_id = $3
+         RETURNING *`,
+        [data.quantity, itemId, saleId]
+      );
+      if (result.rows.length === 0) return null;
+      try {
+        await assertOpenSaleDiscountWithinCap(client, req.auth, saleId);
+      } catch (err: any) {
+        if (err?.code === 'DISCOUNT_APPROVAL_REQUIRED' || err?.code === 'DISCOUNT_EXCEEDS_SUBTOTAL') {
+          err.message = `Quantité non modifiée : ${err.message.charAt(0).toLowerCase()}${err.message.slice(1)} Réduisez d'abord la remise.`;
+          if (Array.isArray(err.fields)) err.fields = err.fields.map((fe: any) => ({ ...fe, message: err.message }));
+        }
+        throw err;
+      }
+      return result.rows[0];
+    });
+
+    if (!item) {
+      res.status(404).json({ success: false, error: 'Ligne d\'article introuvable' });
+      return;
+    }
+    res.json({ success: true, data: item });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// -------------------------------------------------------------
 // 6. SUPPRESSION D'UNE LIGNE D'ARTICLE
 // -------------------------------------------------------------
 salesRouter.delete('/:id/items/:itemId', async (req, res, next) => {
@@ -988,6 +1060,18 @@ salesRouter.delete('/:id/items/:itemId', async (req, res, next) => {
         `DELETE FROM public.sale_items WHERE id = $1 AND sale_id = $2 RETURNING id`,
         [itemId, saleId]
       );
+      if (result.rows.length > 0) {
+        // Retirer un article fait monter la part de la remise : elle doit rester dans le plafond.
+        try {
+          await assertOpenSaleDiscountWithinCap(client, req.auth, saleId);
+        } catch (err: any) {
+          if (err?.code === 'DISCOUNT_APPROVAL_REQUIRED' || err?.code === 'DISCOUNT_EXCEEDS_SUBTOTAL') {
+            err.message = `Impossible de retirer cet article : ${err.message.charAt(0).toLowerCase()}${err.message.slice(1)} Réduisez d'abord la remise.`;
+            if (Array.isArray(err.fields)) err.fields = err.fields.map((fe: any) => ({ ...fe, message: err.message }));
+          }
+          throw err;
+        }
+      }
       return result.rows.length > 0;
     });
 

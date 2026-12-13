@@ -98,6 +98,16 @@ describe('Erreurs de champ et notification en haut de l’écran', () => {
     expect(toasts).toEqual([{ message: 'Produit enregistré', type: 'success' }]);
   });
 
+  it('écran redessiné juste après (force) : la notification est affichée malgré l’erreur sous le champ', async () => {
+    api.setFieldErrorReporter(() => true);
+    globalThis.fetch = vi.fn(async () => jsonResponse(403, { success: false, error: { code: 'DISCOUNT_APPROVAL_REQUIRED', message: 'Remise refusée.' }, fields: [{ field: 'discountAmount', message: 'Remise refusée.' }] })) as any;
+    const err: any = await api.apiFetch('/api/sales/x', { method: 'PUT', body: { discountAmount: 900 } }).catch((e) => e);
+    expect(err.shownInline).toBe(true);
+    api.showToast(`Ticket enregistré sans la remise : ${err.message}`, 'warning', { force: true });
+    expect(toasts.length).toBe(1);
+    expect(toasts[0].message).toMatch(/Remise refusée/);
+  });
+
   it('erreur sans champ (serveur indisponible) : notification en haut conservée', async () => {
     api.setFieldErrorReporter(() => true);
     globalThis.fetch = vi.fn(async () => jsonResponse(503, { success: false, error: 'Service indisponible' })) as any;

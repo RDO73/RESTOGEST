@@ -1374,6 +1374,21 @@ tbody tr:hover {
   .ticket-panel { position: static; }
 }
 
+/* Barre du haut sur tablette (barre latérale affichée, place réduite) : boutons en icône seule
+   (nom accessible conservé par title / aria-label), le titre de la page garde sa place. */
+.topbar-left { flex: 1 1 auto; }
+@media (min-width: 769px) and (max-width: 1199px) {
+  .topbar { padding: 10px 16px; }
+  .topbar-actions { gap: 6px; }
+  .topbar-actions .topbar-label { display: none; }
+  .topbar-actions .btn-refresh { padding-left: 11px; padding-right: 11px; }
+  .topbar-titles { min-width: 96px; }
+}
+/* Tablette portrait : le badge d'abonnement laisse la place (l'abonnement expiré reste signalé par le bandeau) */
+@media (min-width: 769px) and (max-width: 1023px) {
+  #license-status-pill { display: none; }
+}
+
 @media (max-width: 768px) {
   input, select, textarea, .field input, .field select, .field textarea {
     font-size: 16px !important;

@@ -49,6 +49,11 @@ qrAdminRouter.use((req, res, next) => {
     requirePermission('tables:read', 'qr_orders:read', 'catalog:read')(req, res, next);
     return;
   }
+  // Coordonnées exigées du client (nom, téléphone) : propriétaire ou compte détenant settings:manage
+  if (/^\/settings\/customer-info\/?$/i.test(pathStr)) {
+    requirePermission('settings:manage')(req, res, next);
+    return;
+  }
   if (/\/close-session$/i.test(pathStr)) {
     requirePermission('tables:write', 'pos:write', 'pos:pay')(req, res, next);
     return;
@@ -653,6 +658,52 @@ qrAdminRouter.get('/settings', async (req, res, next) => {
     });
 
     res.json({ success: true, data: settings });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * Coordonnées exigées du client pour une commande par QR Code (nom, téléphone).
+ * Réservé au propriétaire ou à un compte disposant de settings:manage (contrôle dans le middleware ci-dessus).
+ */
+qrAdminRouter.put('/settings/customer-info', async (req, res, next) => {
+  try {
+    const schema = z
+      .object({
+        requireCustomerName: z.boolean().optional(),
+        requireCustomerPhone: z.boolean().optional(),
+      })
+      .refine((d) => d.requireCustomerName !== undefined || d.requireCustomerPhone !== undefined, {
+        message: 'Indiquez au moins un réglage.',
+      });
+    const data = schema.parse(req.body);
+
+    const updated = await withTenantContext(req.auth!, async (client) => {
+      await ensureDefaultCompanyTablesAndSettings(client, req.auth!.companyId);
+      const result = await client.query(
+        `UPDATE public.qr_menu_settings
+         SET require_customer_name = COALESCE($1, require_customer_name),
+             require_customer_phone = COALESCE($2, require_customer_phone),
+             updated_at = NOW()
+         WHERE company_id = $3
+         RETURNING require_customer_name, require_customer_phone`,
+        [
+          typeof data.requireCustomerName === 'boolean' ? data.requireCustomerName : null,
+          typeof data.requireCustomerPhone === 'boolean' ? data.requireCustomerPhone : null,
+          req.auth!.companyId,
+        ]
+      );
+      return result.rows[0];
+    });
+
+    res.json({
+      success: true,
+      data: {
+        requireCustomerName: Boolean(updated?.require_customer_name),
+        requireCustomerPhone: Boolean(updated?.require_customer_phone),
+      },
+    });
   } catch (error) {
     next(error);
   }

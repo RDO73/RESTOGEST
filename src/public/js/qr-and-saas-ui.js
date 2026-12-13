@@ -220,7 +220,39 @@ export function printCustomerQrReceipt(order, companyName, currency) {
 // -------------------------------------------------------------
 // MODULE 1 : TABLES, PLAN DE SALLE & QR CODES (ADMIN)
 // -------------------------------------------------------------
-export function renderTablesAndQrModule(state, { cur, parseSaleMeta }) {
+/**
+ * Coordonnées exigées du client pour commander par QR Code. Modifiable par le propriétaire ou un compte
+ * disposant de « Gérer les paramètres » (settings:manage) ; les autres comptes voient le réglage sans pouvoir le changer.
+ */
+function renderQrCustomerInfoSettings(qrSettings, canManage) {
+  const nameOn = qrSettings.require_customer_name === true;
+  const phoneOn = qrSettings.require_customer_phone === true;
+  if (!canManage) {
+    return `
+      <div class="qr-customer-info" style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
+        <h4 style="margin:0 0 6px;">Informations demandées au client</h4>
+        <p class="muted-text" style="margin:0;font-size:13px;">Nom : <strong>${nameOn ? 'obligatoire' : 'facultatif'}</strong> · Téléphone : <strong>${phoneOn ? 'obligatoire' : 'facultatif'}</strong>. Réglage modifiable par le propriétaire.</p>
+      </div>`;
+  }
+  return `
+    <form id="form-qr-customer-info" class="form-stack" style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
+      <div>
+        <h4 style="margin:0 0 4px;">Informations demandées au client</h4>
+        <p class="muted-text" style="margin:0;font-size:13px;">Une commande par QR Code sans ces informations est refusée, avec un message sous le champ à compléter.</p>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+        <input type="checkbox" id="qci-require-name" data-field="requireCustomerName" ${nameOn ? 'checked' : ''} />
+        Nom du client obligatoire
+      </label>
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+        <input type="checkbox" id="qci-require-phone" data-field="requireCustomerPhone" ${phoneOn ? 'checked' : ''} />
+        Téléphone du client obligatoire
+      </label>
+      <button type="submit" class="btn btn-outline">Enregistrer les informations demandées</button>
+    </form>`;
+}
+
+export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
   const subtab = state.subtabs.tables || 'floor';
   const qrTables = state.qrTables || [];
   const qrSettings = state.qrSettings || {};
@@ -521,6 +553,7 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta }) {
                 </div>
                 <button type="submit" class="btn btn-primary">Enregistrer la configuration du Menu Digital</button>
               </form>
+              ${renderQrCustomerInfoSettings(qrSettings, typeof can === 'function' && can('settings:manage'))}
             </div>
 
             <div class="card">
@@ -884,6 +917,27 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, refre
       await refreshAllData();
     } catch (err) {
       showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('form-qr-customer-info')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type="submit"]');
+    if (btn) btn.disabled = true;
+    try {
+      await apiFetch('/api/qr/settings/customer-info', {
+        method: 'PUT',
+        body: {
+          requireCustomerName: document.getElementById('qci-require-name').checked,
+          requireCustomerPhone: document.getElementById('qci-require-phone').checked,
+        },
+      });
+      showToast('Informations demandées au client enregistrées', 'success');
+      await refreshAllData();
+    } catch (err) {
+      if (!err.shownInline) showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   });
 
