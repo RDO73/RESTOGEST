@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { config } from './config/env.js';
-import { adminPool, ensureDatabaseReady } from './db/pool.js';
+import { adminPool, ensureDatabaseReady, getSchemaHealth } from './db/pool.js';
 import { authRouter } from './modules/auth/auth.router.js';
 import { catalogRouter } from './modules/catalog/catalog.router.js';
 import { salesRouter } from './modules/sales/sales.router.js';
@@ -212,11 +212,25 @@ app.get('/health', async (_req, res) => {
   try {
     await ensureDatabaseReady();
     await adminPool.query('SELECT 1');
+    let schema: Record<string, unknown> = { schemaStatus: 'unknown' };
+    try {
+      const s = await getSchemaHealth();
+      schema = {
+        schemaStatus: s.pendingMigrations.length === 0 ? 'ok' : 'pending',
+        schemaVersion: s.schemaVersion,
+        migrationsApplied: s.migrationsApplied,
+        migrationsExpected: s.migrationsExpected,
+        pendingMigrations: s.pendingMigrations,
+      };
+    } catch {
+      // l'état du schéma est informatif : il ne dégrade pas la sonde
+    }
     res.json({
       status: 'ok',
       server: 'ok',
       database: databaseMode,
       databaseStatus: 'ok',
+      ...schema,
       service: 'RESTOGEST API V1',
       timestamp: new Date().toISOString(),
     });

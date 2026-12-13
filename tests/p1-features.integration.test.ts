@@ -9,6 +9,8 @@ import type { IDbPool } from '../src/db/pool.js';
 let server: Server;
 let baseUrl: string;
 let ownerToken: string;
+let ownerEmail: string;
+const OWNER_PASSWORD = 'StrongPassword2026!';
 let companyId: string;
 let tempDataDir: string | null = null;
 let adminPoolRef: IDbPool | null = null;
@@ -85,8 +87,8 @@ beforeAll(async () => {
       businessType: 'both',
       countryCode: 'SN',
       whatsappPhone: '+221 77 444 55 66',
-      email: `p1_owner_${Date.now()}@dakar.sn`,
-      password: 'StrongPassword2026!',
+      email: (ownerEmail = `p1_owner_${Date.now()}@dakar.sn`),
+      password: OWNER_PASSWORD,
       fullName: 'Fatou Ndiaye',
       acceptTerms: true,
     },
@@ -371,6 +373,16 @@ describe('Suite P1 — Démo enrichie, Photos produits, CRUD Catégories/Recette
     const waiterToken = okSwitch.body.data.token;
     const forbiddenStaff = await api('/api/staff', { token: waiterToken });
     expect(forbiddenStaff.status).toBe(403);
+
+    // Lot 1 / étape 1 (L2) : la session d'origine est révoquée après une bascule réussie.
+    const oldSession = await api('/api/staff', { token: ownerToken });
+    expect(oldSession.status).toBe(401);
+    const relog = await api('/api/auth/login', {
+      method: 'POST',
+      body: { email: ownerEmail, password: OWNER_PASSWORD },
+    });
+    expect(relog.status).toBe(200);
+    ownerToken = relog.body.data.token;
 
     // 5 mauvais PIN consécutifs -> blocage temporaire 429 PIN_LOCKED
     for (let i = 1; i <= 4; i++) {

@@ -65,17 +65,19 @@ class PGlitePoolAdapter implements IDbPool {
         const reg = await db.query<{ mig: string | null; comp: string | null; dt: string | null; sc: string | null; uta: string | null }>(
           "SELECT to_regclass('public.schema_migrations') AS mig, to_regclass('public.companies') AS comp, to_regclass('public.dining_tables') AS dt, to_regclass('public.saas_countries') AS sc, to_regclass('public.user_terms_acceptances') AS uta"
         );
-        const { applyMigrations, getLatestMigrationFilename } = await import('./migrate.js');
-        const latestMigration = getLatestMigrationFilename();
-        let hasLatest = false;
+        const { applyMigrations, inspectMigrationState } = await import('./migrate.js');
+        // Lot 1 / étape 1 : on compare l'ensemble des migrations (et non la seule dernière).
+        let hasAllMigrations = false;
         if (reg.rows[0]?.mig) {
-          const mLatest = await db.query(
-            'SELECT 1 FROM public.schema_migrations WHERE filename = $1 LIMIT 1',
-            [latestMigration]
-          );
-          hasLatest = mLatest.rows.length > 0;
+          const state = await inspectMigrationState({
+            query: async (text: string, params?: any[]) => {
+              const res = await db.query(text, params);
+              return { rows: res.rows as any[], rowCount: res.rows.length };
+            },
+          });
+          hasAllMigrations = state.pending.length === 0;
         }
-        if (!reg.rows[0]?.mig || !reg.rows[0]?.comp || !reg.rows[0]?.dt || !reg.rows[0]?.sc || !reg.rows[0]?.uta || !hasLatest) {
+        if (!reg.rows[0]?.mig || !reg.rows[0]?.comp || !reg.rows[0]?.dt || !reg.rows[0]?.sc || !reg.rows[0]?.uta || !hasAllMigrations) {
           const bootstrapPool: IDbPool & { exec: (sql: string) => Promise<void> } = {
             query: async (text: string, params?: any[]) => {
               const res = await db.query(text, params);
@@ -163,6 +165,43 @@ class PGlitePoolAdapter implements IDbPool {
   }
 }
 
+/**
+ * Lot 1 / étape 1 : classe l'hôte d'une chaîne de connexion sans jamais l'afficher
+ * (ni l'URL, ni l'utilisateur, ni le mot de passe, ni le nom d'hôte).
+ */
+export function classifyConnectionHost(connectionString: string | undefined | null): 'pooler' | 'direct' | 'local' | 'invalid' {
+  if (!connectionString) return 'invalid';
+  try {
+    const host = new URL(connectionString).hostname.toLowerCase();
+    if (!host) return 'invalid';
+    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return 'local';
+    return /-pooler(\.|$)/.test(host) ? 'pooler' : 'direct';
+  } catch {
+    return 'invalid';
+  }
+}
+
+function resolveAdminUrlSource(): string {
+  if (process.env.DATABASE_ADMIN_URL) return 'DATABASE_ADMIN_URL';
+  if (process.env.DATABASE_URL_UNPOOLED) return 'DATABASE_URL_UNPOOLED';
+  if (process.env.POSTGRES_URL_NON_POOLING) return 'POSTGRES_URL_NON_POOLING';
+  return "repli sur l'URL applicative";
+}
+
+function logAdminConnectionKind(): void {
+  const kind = classifyConnectionHost(config.databaseAdminUrl);
+  const source = resolveAdminUrlSource();
+  const label = kind === 'pooler' ? '-pooler (PgBouncer)' : kind === 'direct' ? 'hôte direct' : kind === 'local' ? 'hôte local' : 'URL illisible';
+  console.log(`[DATABASE] Connexion d'administration (migrations) : ${label} — source : ${source}`);
+  if (kind === 'pooler') {
+    console.warn(
+      "[DATABASE WARNING] La connexion d'administration passe par un pooler : les migrations et le verrou consultatif exigent un hôte direct. Renseignez DATABASE_ADMIN_URL avec l'URL non poolée."
+    );
+  } else if (kind === 'invalid') {
+    console.warn("[DATABASE WARNING] La connexion d'administration n'a pas pu être analysée.");
+  }
+}
+
 let appPoolInstance: IDbPool;
 let adminPoolInstance: IDbPool;
 
@@ -173,6 +212,7 @@ if (config.databaseType === 'embedded') {
   adminPoolInstance = embeddedPool;
 } else {
   console.log(`[DATABASE] Mode PostgreSQL externe actif`);
+  logAdminConnectionKind();
   const buildPgConfig = (connectionString: string, max: number) => {
     const isLocal = /@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(connectionString);
     const disableSsl = /sslmode=disable/i.test(connectionString);
@@ -211,26 +251,47 @@ export async function ensureDatabaseReady(): Promise<void> {
   if (!pgReadyPromise) {
     pgReadyPromise = (async () => {
       try {
-        const { applyMigrations, getLatestMigrationFilename } = await import('./migrate.js');
-        const latestMigration = getLatestMigrationFilename();
+        const { applyMigrations, inspectMigrationState } = await import('./migrate.js');
         const probe = await adminPoolInstance.query(
           "SELECT to_regclass('public.schema_migrations') AS mig, to_regclass('public.companies') AS comp, to_regclass('public.dining_tables') AS dt, to_regclass('public.saas_countries') AS sc, to_regclass('public.user_terms_acceptances') AS uta"
         );
-        if (probe.rows[0]?.mig && probe.rows[0]?.comp && probe.rows[0]?.dt && probe.rows[0]?.sc && probe.rows[0]?.uta) {
-          const mLatest = await adminPoolInstance.query(
-            'SELECT 1 FROM public.schema_migrations WHERE filename = $1 LIMIT 1',
-            [latestMigration]
-          );
-          if (mLatest.rows.length > 0) {
+        const coreTablesPresent = Boolean(
+          probe.rows[0]?.mig && probe.rows[0]?.comp && probe.rows[0]?.dt && probe.rows[0]?.sc && probe.rows[0]?.uta
+        );
+        if (coreTablesPresent) {
+          // Lot 1 / étape 1 : comparaison de l'ENSEMBLE des migrations, empreintes comprises.
+          const state = await inspectMigrationState(adminPoolInstance, { verifyChecksums: true });
+          if (state.unknownRecorded.length > 0) {
+            console.warn(
+              `[MIGRATION WARNING] ${state.unknownRecorded.length} migration(s) enregistrée(s) en base mais absente(s) de ce déploiement : ${state.unknownRecorded.join(', ')}`
+            );
+          }
+          if (state.pending.length === 0) {
+            if (state.checksumMismatches.length > 0) {
+              console.error(
+                `[MIGRATION ERROR] Empreinte modifiée pour des migrations déjà appliquées : ${state.checksumMismatches.join(', ')}. Une migration publiée ne doit jamais être modifiée : créez une nouvelle migration.`
+              );
+            }
+            console.log(
+              `[MIGRATION] Schéma à jour : ${state.expected.length}/${state.expected.length} (dernière : ${state.schemaVersion})`
+            );
             return;
           }
+          console.log(
+            `[MIGRATION] ${state.pending.length} migration(s) en attente : ${state.pending.join(', ')}`
+          );
+        } else {
+          console.log('[MIGRATION] Base vierge ou incomplète : application du schéma complet.');
         }
 
         const lockClient = await adminPoolInstance.connect();
         try {
           await lockClient.query('SELECT pg_advisory_lock(73910421)');
           try {
-            await applyMigrations(adminPoolInstance);
+            const { applied, skipped } = await applyMigrations(adminPoolInstance);
+            console.log(
+              `[MIGRATION] Terminé : ${applied.length} appliquée(s) [${applied.join(', ') || 'aucune'}], ${skipped.length} déjà à jour.`
+            );
           } finally {
             await lockClient.query('SELECT pg_advisory_unlock(73910421)').catch(() => {});
           }
@@ -238,6 +299,7 @@ export async function ensureDatabaseReady(): Promise<void> {
           lockClient.release();
         }
       } catch (err) {
+        console.error('[MIGRATION ERROR]', (err as Error)?.message || err);
         pgReadyPromise = null;
         throw err;
       }
@@ -246,7 +308,34 @@ export async function ensureDatabaseReady(): Promise<void> {
   return pgReadyPromise;
 }
 
+/**
+ * Lot 1 / étape 1 : état du schéma exposé par /health (noms de fichiers uniquement,
+ * aucune donnée sensible). Mis en cache 30 s pour ne pas solliciter la base à chaque sonde.
+ */
+export interface SchemaHealth {
+  schemaVersion: string | null;
+  migrationsApplied: number;
+  migrationsExpected: number;
+  pendingMigrations: string[];
+}
+let schemaHealthCache: { at: number; value: SchemaHealth } | null = null;
+
+export async function getSchemaHealth(): Promise<SchemaHealth> {
+  if (schemaHealthCache && Date.now() - schemaHealthCache.at < 30_000) return schemaHealthCache.value;
+  const { inspectMigrationState } = await import('./migrate.js');
+  const state = await inspectMigrationState(adminPoolInstance);
+  const value: SchemaHealth = {
+    schemaVersion: state.schemaVersion,
+    migrationsApplied: state.expected.length - state.pending.length,
+    migrationsExpected: state.expected.length,
+    pendingMigrations: state.pending,
+  };
+  schemaHealthCache = { at: Date.now(), value };
+  return value;
+}
+
 export async function resetEmbeddedDatabaseForColdStartSimulation(): Promise<void> {
+  schemaHealthCache = null;
   pgReadyPromise = null;
   try {
     const { clearHydrationCaches } = await import('./demo-seed.js');

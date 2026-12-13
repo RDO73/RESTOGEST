@@ -188,7 +188,7 @@ beforeAll(async () => {
   const tablesRes = await api('/api/qr/tables', { token });
   expect(tablesRes.status).toBe(200);
   qrToken = tablesRes.body.data[0].qr_token;
-}, 30000);
+}, 60_000); // aligné sur hookTimeout (vitest.config.ts) : 15 fichiers en parallèle
 
 afterAll(async () => {
   await new Promise<void>((resolve) => {

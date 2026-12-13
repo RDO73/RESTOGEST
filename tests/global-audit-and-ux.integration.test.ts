@@ -360,7 +360,7 @@ describe('Mission Globale — XLSX/CSV, Dashboard complet, Essai 14j, QR ISO/jsQ
   it('3. Permissions personnalisées sur 14 domaines : sauvegarde réelle, application granulaire (suppression / recettes / dépenses) et blocage API', async () => {
     const presetsRes = await api('/api/staff/presets', { token: ownerAToken });
     expect(presetsRes.status).toBe(200);
-    expect(presetsRes.body.data.permissions.length).toBe(26);
+    expect(presetsRes.body.data.permissions.length).toBe(32); // lot 1 / étape 1 : +6 permissions (abonnement, annulation, remboursement, remise, coûts, finances)
 
     // Créer un employé personnalisé : peut créer/modifier des produits (catalog:write) et consulter les dépenses (expenses:read),
     // MAIS n'a PAS catalog:delete, PAS recipes:write, et PAS expenses:write

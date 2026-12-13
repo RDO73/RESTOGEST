@@ -15,6 +15,9 @@ import {
   buildCatalogTemplateXlsx,
   parseCatalogSpreadsheet,
 } from './spreadsheet-import.js';
+import { canSeeCostData, maskCostFields } from '../../auth/permissions.js';
+
+const PRODUCT_COST_FIELDS = ['cost_price'];
 
 export const catalogRouter = Router();
 
@@ -208,7 +211,8 @@ catalogRouter.get('/products', async (req, res, next) => {
       );
       return result.rows;
     });
-    res.json({ success: true, data: products });
+    const showCost = canSeeCostData(req.auth);
+    res.json({ success: true, data: showCost ? products : products.map((p: any) => maskCostFields(p, PRODUCT_COST_FIELDS)) });
   } catch (error) {
     next(error);
   }
@@ -268,7 +272,10 @@ catalogRouter.post('/products', async (req, res, next) => {
       });
     });
 
-    res.status(201).json({ success: true, data: product });
+    res.status(201).json({
+      success: true,
+      data: canSeeCostData(req.auth) ? product : maskCostFields(product, PRODUCT_COST_FIELDS),
+    });
   } catch (error) {
     next(error);
   }
@@ -344,7 +351,8 @@ catalogRouter.put('/products/:id', async (req, res, next) => {
             data.productType ?? cur.product_type,
             data.unit ?? cur.unit,
             data.sellingPrice !== undefined ? data.sellingPrice : cur.selling_price,
-            data.costPrice !== undefined ? data.costPrice : cur.cost_price,
+            // Sans catalog:cost, le coût n'est ni visible ni modifiable : il est conservé tel quel.
+            data.costPrice !== undefined && canSeeCostData(req.auth) ? data.costPrice : cur.cost_price,
             data.inventoryTracking ?? cur.inventory_tracking,
             data.minStockAlert !== undefined ? data.minStockAlert : cur.min_stock_alert,
             data.isActive !== undefined ? data.isActive : cur.is_active,
@@ -361,7 +369,11 @@ catalogRouter.put('/products/:id', async (req, res, next) => {
       return;
     }
 
-    res.json({ success: true, message: 'Produit mis à jour avec succès', data: updated });
+    res.json({
+      success: true,
+      message: 'Produit mis à jour avec succès',
+      data: canSeeCostData(req.auth) ? updated : maskCostFields(updated, PRODUCT_COST_FIELDS),
+    });
   } catch (error) {
     next(error);
   }
@@ -466,7 +478,18 @@ catalogRouter.get('/recipes', async (req, res, next) => {
       );
       return result.rows;
     });
-    res.json({ success: true, data: recipes });
+    const showRecipeCost = canSeeCostData(req.auth);
+    res.json({
+      success: true,
+      data: showRecipeCost
+        ? recipes
+        : recipes.map((r: any) => ({
+          ...r,
+          ingredients: Array.isArray(r.ingredients)
+            ? r.ingredients.map((ing: any) => maskCostFields(ing, ['costPrice']))
+            : r.ingredients,
+        })),
+    });
   } catch (error) {
     next(error);
   }

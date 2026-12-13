@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAuth, requirePermission } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import { requireActiveSubscriptionWriteAccess } from '../subscriptions/subscription-guard.service.js';
+import { canSeeCostData, maskCostFields } from '../../auth/permissions.js';
 
 export const purchasesRouter = Router();
 
@@ -317,9 +318,10 @@ purchasesRouter.get('/:id', async (req, res, next) => {
         [purchaseId]
       );
 
+      const showPmp = canSeeCostData(req.auth);
       return {
         ...pRes.rows[0],
-        items: itemsRes.rows,
+        items: showPmp ? itemsRes.rows : itemsRes.rows.map((it: any) => maskCostFields(it, ['current_product_pmp'])),
       };
     });
 
