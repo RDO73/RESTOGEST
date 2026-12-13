@@ -51,8 +51,8 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=20261214" />
-  <link rel="stylesheet" href="/landing.css?v=20261214" />
+  <link rel="stylesheet" href="/styles.css?v=20261215" />
+  <link rel="stylesheet" href="/landing.css?v=20261215" />
 </head>
 
 <body>
@@ -865,11 +865,11 @@
           <form id="login-form" class="form-stack">
             <div class="field">
               <label for="login-email">Adresse e-mail</label>
-              <input id="login-email" type="email" required placeholder="chef@monresto.sn" autocomplete="email" />
+              <input id="login-email" data-field="email" type="email" required placeholder="chef@monresto.sn" autocomplete="email" />
             </div>
             <div class="field">
               <label for="login-password">Mot de passe</label>
-              <input id="login-password" type="password" required placeholder="••••••••"
+              <input id="login-password" data-field="password" type="password" required placeholder="••••••••"
                 autocomplete="current-password" />
             </div>
             <button type="submit" class="btn btn-primary btn-full">Se connecter à mon espace</button>
@@ -882,11 +882,11 @@
             <div class="field-row">
               <div class="field">
                 <label for="reg-company">Nom du restaurant / fournil</label>
-                <input id="reg-company" type="text" required minlength="2" placeholder="Le Palais Gourmand" />
+                <input id="reg-company" data-field="companyName" type="text" required minlength="2" placeholder="Le Palais Gourmand" />
               </div>
               <div class="field">
                 <label for="reg-type">Activité</label>
-                <select id="reg-type">
+                <select id="reg-type" data-field="businessType">
                   <option value="both">Restaurant &amp; Pâtisserie</option>
                   <option value="restaurant">Restaurant</option>
                   <option value="pastry_shop">Pâtisserie / Boulangerie</option>
@@ -896,11 +896,11 @@
             <div class="field-row">
               <div class="field">
                 <label for="reg-fullname">Nom complet du gérant</label>
-                <input id="reg-fullname" type="text" required minlength="2" placeholder="Mamadou Kane" />
+                <input id="reg-fullname" data-field="fullName" type="text" required minlength="2" placeholder="Mamadou Kane" />
               </div>
               <div class="field">
                 <label for="reg-country">Pays de l'établissement</label>
-                <select id="reg-country">
+                <select id="reg-country" data-field="countryCode">
                   <option value="SN" data-currency="XOF">🇸🇳 Sénégal (XOF — FCFA)</option>
                   <option value="GN" data-currency="GNF">🇬🇳 Guinée (GNF — FG)</option>
                 </select>
@@ -910,24 +910,24 @@
             <div class="field-row">
               <div class="field">
                 <label for="reg-email">E-mail professionnel</label>
-                <input id="reg-email" type="email" required placeholder="contact@palaisgourmand.sn"
+                <input id="reg-email" data-field="email" type="email" required placeholder="contact@palaisgourmand.sn"
                   autocomplete="email" />
               </div>
               <div class="field">
                 <label for="reg-whatsapp">Numéro WhatsApp gérant (international)</label>
-                <input id="reg-whatsapp" type="tel" placeholder="+221 77 123 45 67"
+                <input id="reg-whatsapp" data-field="whatsappPhone" type="tel" placeholder="+221 77 123 45 67"
                   autocomplete="tel" />
               </div>
             </div>
             <div class="field">
               <label for="reg-password">Mot de passe (8 caractères min.)</label>
-              <input id="reg-password" type="password" required minlength="8" placeholder="Minimum 8 caractères"
+              <input id="reg-password" data-field="password" type="password" required minlength="8" placeholder="Minimum 8 caractères"
                 autocomplete="new-password" />
             </div>
             <div class="field" style="margin-top:4px;">
               <label for="reg-accept-terms"
                 style="display:flex;align-items:flex-start;gap:10px;font-size:12.5px;line-height:1.5;font-weight:500;cursor:pointer;">
-                <input id="reg-accept-terms" type="checkbox" required
+                <input id="reg-accept-terms" data-field="acceptTerms acceptCgu acceptCgv" type="checkbox" required
                   style="width:18px;height:18px;margin-top:2px;flex-shrink:0;" />
                 <span>
                   J’ai lu et j’accepte sans réserve les
@@ -1207,8 +1207,8 @@
     </div>
   </div>
 
-  <script type="module" src="/js/app.js?v=20261214"></script>
-  <script type="module" src="/js/landing.js?v=20261214"></script>
+  <script type="module" src="/js/app.js?v=20261215"></script>
+  <script type="module" src="/js/landing.js?v=20261215"></script>
 </body>
 
 </html>

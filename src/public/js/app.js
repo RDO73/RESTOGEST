@@ -29,6 +29,7 @@ import {
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
 import './password-toggle.js';
+import './form-errors.js';
 
 const FLOOR_TABLES = [
   ...Array.from({ length: 12 }, (_, idx) => ({
@@ -187,6 +188,20 @@ const IMPLIED_PERMISSIONS = {
 // Lot 1 / étape 1 : sans catalog:cost, le serveur renvoie null pour les coûts / PMP / valorisations.
 function fmtCost(val, cur) {
   return val === null || val === undefined ? '—' : fmtMoney(val, cur);
+}
+
+/**
+ * Plafond de remise contrôlé dès la saisie (le serveur garde sa propre vérification) :
+ * jamais plus que le sous-total ; sans « sales:discount_override », 10 % du sous-total au maximum.
+ */
+const DEFAULT_MAX_DISCOUNT_PCT = 10;
+function discountMaxAttrs(subtotal, cur) {
+  const base = Math.max(0, Number(subtotal) || 0);
+  if (can('sales:discount_override')) {
+    return `max="${base}" data-max-message="${esc(`La remise ne peut pas dépasser le sous-total (${fmtMoney(base, cur)}).`)}"`;
+  }
+  const cap = Math.floor((base * DEFAULT_MAX_DISCOUNT_PCT) / 100 * 100) / 100;
+  return `max="${cap}" data-max-message="${esc(`Remise limitée à ${DEFAULT_MAX_DISCOUNT_PCT} % (${fmtMoney(cap, cur)}) : au-delà, la validation d’un gérant est requise.`)}"`;
 }
 
 function can(required) {
@@ -2287,27 +2302,27 @@ function renderPos() {
                       <div class="field-row">
                         <div class="field">
                           <label>Client</label>
-                          <input id="deliv-name" class="input-inline" placeholder="Nom client" value="${esc(meta.customerName)}" />
+                          <input id="deliv-name" data-field="customerName" class="input-inline" placeholder="Nom client" value="${esc(meta.customerName)}" />
                         </div>
                         <div class="field">
                           <label>Tél WhatsApp (+221 / +224)</label>
-                          <input id="deliv-phone" class="input-inline" placeholder="+221 77 000 00 00" value="${esc(meta.customerPhone)}" />
+                          <input id="deliv-phone" data-field="customerPhone" class="input-inline" placeholder="+221 77 000 00 00" value="${esc(meta.customerPhone)}" />
                         </div>
                       </div>
                       ${meta.serviceMode === 'delivery'
             ? `<div class="field-row">
                               <div class="field">
                                 <label>Zone / Quartier</label>
-                                <input id="deliv-zone" class="input-inline" placeholder="Ex: Almadies / Kaloum" value="${esc(meta.deliveryZone)}" />
+                                <input id="deliv-zone" data-field="deliveryZone" class="input-inline" placeholder="Ex: Almadies / Kaloum" value="${esc(meta.deliveryZone)}" />
                               </div>
                               <div class="field">
                                 <label>Frais livraison inclus (${esc(cur)})</label>
-                                <input id="deliv-fee" class="input-inline" type="number" min="0" step="100" value="${esc(summary.deliveryFee)}" />
+                                <input id="deliv-fee" data-field="deliveryFee" class="input-inline" type="number" min="0" step="100" value="${esc(summary.deliveryFee)}" />
                               </div>
                             </div>
                             <div class="field">
                               <label>Livreur assigné</label>
-                              <input id="deliv-courier" class="input-inline" placeholder="Ex: Moussa (Moto 2)" value="${esc(meta.courierName)}" />
+                              <input id="deliv-courier" data-field="courierName" class="input-inline" placeholder="Ex: Moussa (Moto 2)" value="${esc(meta.courierName)}" />
                             </div>`
             : ''
           }
@@ -2361,7 +2376,7 @@ function renderPos() {
 
         ${ctx.status === 'pending' && items.length > 0
       ? `<form id="sale-discount-form" class="toolbar">
-                <input id="sale-discount-input" class="input-inline" type="number" step="0.01" min="0" value="${esc(summary.discount)}" placeholder="Remise" style="flex:1;" />
+                <input id="sale-discount-input" data-field="discountAmount" class="input-inline" type="number" step="0.01" min="0" value="${esc(summary.discount)}" placeholder="Remise" aria-label="Montant de la remise" style="flex:1;" ${discountMaxAttrs(summary.subtotal, cur)} />
                 <button type="submit" class="btn btn-outline">Appliquer remise</button>
               </form>`
       : ''
@@ -2424,7 +2439,7 @@ function renderPos() {
         )
         .join('')}
                   </div>
-                  <input id="pay-amount" type="number" step="0.01" min="0.01" required value="${esc(defaultTenderedVal)}" ${items.length === 0 ? 'disabled' : ''} />
+                  <input id="pay-amount" data-field="amount tenderedAmount" type="number" step="0.01" min="0.01" required value="${esc(defaultTenderedVal)}" ${items.length === 0 ? 'disabled' : ''} />
                 </div>
 
                 <div id="pos-change-banner" class="pos-change-banner ${bannerState.cls}">
@@ -3286,7 +3301,7 @@ function bindPos() {
         `<form id="modal-cancel-sale-form" class="form-stack">
           <div class="field">
             <label>Motif d'annulation (3 caractères min.)</label>
-            <input id="cancel-sale-reason" required minlength="3" placeholder="Ex: Erreur de saisie client" />
+            <input id="cancel-sale-reason" data-field="reason" required minlength="3" placeholder="Ex: Erreur de saisie client" />
           </div>
           <button type="submit" class="btn btn-danger">Confirmer l'annulation</button>
         </form>`
@@ -3336,11 +3351,11 @@ function renderCatalog() {
                 <div class="field-row">
                   <div class="field">
                     <label>Nom du produit</label>
-                    <input id="prod-name" required placeholder="Ex: Tarte au citron" />
+                    <input id="prod-name" data-field="name" required placeholder="Ex: Tarte au citron" />
                   </div>
                   <div class="field">
                     <label>Catégorie</label>
-                    <select id="prod-cat">
+                    <select id="prod-cat" data-field="categoryId">
                       <option value="">Sans catégorie</option>
                       ${state.categories.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}
                     </select>
@@ -3349,7 +3364,7 @@ function renderCatalog() {
                 <div class="field-row">
                   <div class="field">
                     <label>Type</label>
-                    <select id="prod-type">
+                    <select id="prod-type" data-field="productType">
                       <option value="finished_good">Produit fini (vente)</option>
                       <option value="raw_material">Matière première</option>
                       <option value="semi_finished">Préparation intermédiaire</option>
@@ -3358,7 +3373,7 @@ function renderCatalog() {
                   </div>
                   <div class="field">
                     <label>Mode de suivi stock</label>
-                    <select id="prod-tracking">
+                    <select id="prod-tracking" data-field="inventoryTracking">
                       <option value="direct">Direct (stock produit)</option>
                       <option value="recipe_on_sale">Recette à la vente</option>
                       <option value="none">Sans suivi stock</option>
@@ -3368,31 +3383,31 @@ function renderCatalog() {
                 <div class="field-row">
                   <div class="field">
                     <label>Prix de vente (${esc(cur)})</label>
-                    <input id="prod-sell" type="number" step="0.01" min="0" value="0" />
+                    <input id="prod-sell" data-field="sellingPrice" type="number" step="0.01" min="0" value="0" />
                   </div>
                   <div class="field">
                     <label>Coût unitaire initial (${esc(cur)})</label>
-                    <input id="prod-cost" type="number" step="0.01" min="0" value="0" />
+                    <input id="prod-cost" data-field="costPrice" type="number" step="0.01" min="0" value="0" />
                   </div>
                 </div>
                 <div class="field-row">
                   <div class="field">
                     <label>Unité</label>
-                    <input id="prod-unit" value="unit" placeholder="kg, L, part..." />
+                    <input id="prod-unit" data-field="unit" value="unit" required placeholder="kg, L, part..." />
                   </div>
                   <div class="field">
                     <label>Seuil alerte stock</label>
-                    <input id="prod-alert" type="number" step="0.01" min="0" value="5" />
+                    <input id="prod-alert" data-field="minStockAlert" type="number" step="0.01" min="0" value="5" />
                   </div>
                 </div>
                 <div class="field">
                   <label>Description courte (optionnel)</label>
-                  <input id="prod-desc" placeholder="Ex: Feuilletage pur beurre, pâte à choux..." />
+                  <input id="prod-desc" data-field="description" placeholder="Ex: Feuilletage pur beurre, pâte à choux..." />
                 </div>
                 <div class="field">
                   <label>Photo du produit (JPG, PNG, WebP — optionnel)</label>
                   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                    <input id="prod-photo-file" type="file" accept="image/jpeg,image/png,image/webp" style="flex:1;" />
+                    <input id="prod-photo-file" data-field="imageDataUrl imageUrl image" type="file" accept="image/jpeg,image/png,image/webp" style="flex:1;" />
                     ${state.prodDraftImageUrl ? `<button type="button" id="btn-prod-photo-clear" class="btn btn-outline btn-sm">Supprimer photo</button>` : ''}
                   </div>
                   <div id="prod-photo-preview-wrap" style="margin-top:6px;">
@@ -3459,11 +3474,11 @@ function renderCatalog() {
               <form id="category-create-form" class="form-stack">
                 <div class="field">
                   <label>Nom</label>
-                  <input id="cat-name" required placeholder="Boissons chaudes" />
+                  <input id="cat-name" data-field="name" required placeholder="Boissons chaudes" />
                 </div>
                 <div class="field">
                   <label>Description</label>
-                  <input id="cat-desc" placeholder="Optionnel" />
+                  <input id="cat-desc" data-field="description" placeholder="Optionnel" />
                 </div>
                 <button type="submit" class="btn btn-primary">Créer la catégorie</button>
               </form>
@@ -3501,7 +3516,7 @@ function renderCatalog() {
               <form id="recipe-create-form" class="form-stack">
                 <div class="field">
                   <label>Produit fini</label>
-                  <select id="rec-finished" required>
+                  <select id="rec-finished" data-field="finishedProductId" required>
                     <option value="">Choisir un produit...</option>
                     ${state.products.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(fmtTrackingLabel(p.inventory_tracking))})</option>`).join('')}
                   </select>
@@ -3509,11 +3524,11 @@ function renderCatalog() {
                 <div class="field-row">
                   <div class="field">
                     <label>Nom de la fiche</label>
-                    <input id="rec-name" required placeholder="Recette standard" />
+                    <input id="rec-name" data-field="name" required placeholder="Recette standard" />
                   </div>
                   <div class="field">
                     <label>Quantité produite</label>
-                    <input id="rec-output" type="number" step="0.001" min="0.001" value="1" />
+                    <input id="rec-output" data-field="outputQuantity" type="number" step="0.001" min="0.001" value="1" />
                   </div>
                 </div>
                 <div class="field">
@@ -4065,11 +4080,11 @@ function bindCatalog() {
             <div class="field-row">
               <div class="field">
                 <label for="pe-name">Nom du produit</label>
-                <input id="pe-name" required value="${esc(prod.name)}" />
+                <input id="pe-name" data-field="name" required value="${esc(prod.name)}" />
               </div>
               <div class="field">
                 <label for="pe-cat">Catégorie</label>
-                <select id="pe-cat">
+                <select id="pe-cat" data-field="categoryId">
                   <option value="">Sans catégorie</option>
                   ${state.categories.map((c) => `<option value="${esc(c.id)}" ${prod.category_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
                 </select>
@@ -4078,31 +4093,31 @@ function bindCatalog() {
             <div class="field-row">
               <div class="field">
                 <label for="pe-sell">Prix de vente (${esc(cur)})</label>
-                <input id="pe-sell" type="number" step="0.01" min="0" value="${Number(prod.selling_price || 0)}" required />
+                <input id="pe-sell" data-field="sellingPrice" type="number" step="0.01" min="0" value="${Number(prod.selling_price || 0)}" required />
               </div>
               <div class="field">
                 <label for="pe-cost">Coût / PMP (${esc(cur)})</label>
-                ${prod.cost_price === null || prod.cost_price === undefined ? `<input id="pe-cost" type="number" value="" placeholder="Masqué (droit « prix de revient » requis)" disabled />` : `<input id="pe-cost" type="number" step="0.01" min="0" value="${Number(prod.cost_price || 0)}" required />`}
+                ${prod.cost_price === null || prod.cost_price === undefined ? `<input id="pe-cost" data-field="costPrice" type="number" value="" placeholder="Masqué (droit « prix de revient » requis)" disabled />` : `<input id="pe-cost" data-field="costPrice" type="number" step="0.01" min="0" value="${Number(prod.cost_price || 0)}" required />`}
               </div>
             </div>
             <div class="field-row">
               <div class="field">
                 <label for="pe-unit">Unité</label>
-                <input id="pe-unit" value="${esc(prod.unit || 'unit')}" required />
+                <input id="pe-unit" data-field="unit" value="${esc(prod.unit || 'unit')}" required />
               </div>
               <div class="field">
                 <label for="pe-alert">Seuil d'alerte stock</label>
-                <input id="pe-alert" type="number" step="0.01" min="0" value="${Number(prod.min_stock_alert || 0)}" required />
+                <input id="pe-alert" data-field="minStockAlert" type="number" step="0.01" min="0" value="${Number(prod.min_stock_alert || 0)}" required />
               </div>
             </div>
             <div class="field">
               <label for="pe-desc">Description</label>
-              <input id="pe-desc" value="${esc(prod.description || '')}" placeholder="Description visible sur le menu QR" />
+              <input id="pe-desc" data-field="description" value="${esc(prod.description || '')}" placeholder="Description visible sur le menu QR" />
             </div>
             <div class="field">
               <label for="pe-photo-file">Photo du produit (JPG, PNG, WebP)</label>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <input id="pe-photo-file" type="file" accept="image/jpeg,image/png,image/webp" style="flex:1;" />
+                <input id="pe-photo-file" data-field="imageDataUrl imageUrl image" type="file" accept="image/jpeg,image/png,image/webp" style="flex:1;" />
                 <button type="button" id="btn-pe-photo-del" class="btn btn-outline btn-sm" ${pendingImageUrl ? '' : 'style="display:none;"'}>Retirer photo</button>
               </div>
               <div id="pe-photo-preview" style="margin-top:6px;">
@@ -4176,8 +4191,8 @@ function bindCatalog() {
       openModal(
         `Modifier la catégorie • ${cat.name}`,
         `<form id="cat-edit-form" class="form-stack">
-          <div class="field"><label>Nom</label><input id="ce-name" required value="${esc(cat.name)}" /></div>
-          <div class="field"><label>Description</label><input id="ce-desc" value="${esc(cat.description || '')}" placeholder="Optionnel" /></div>
+          <div class="field"><label>Nom</label><input id="ce-name" data-field="name" required value="${esc(cat.name)}" /></div>
+          <div class="field"><label>Description</label><input id="ce-desc" data-field="description" value="${esc(cat.description || '')}" placeholder="Optionnel" /></div>
           <div style="display:flex;gap:8px;justify-content:flex-end;">
             <button type="button" id="btn-ce-cancel" class="btn btn-outline">Annuler</button>
             <button type="submit" class="btn btn-primary">Enregistrer</button>
@@ -4242,10 +4257,10 @@ function bindCatalog() {
         `Modifier la recette • ${rec.recipe_name}`,
         `<form id="recipe-edit-form" class="form-stack">
           <div class="field-row">
-            <div class="field"><label>Nom de la fiche</label><input id="re-name" required value="${esc(rec.recipe_name)}" /></div>
-            <div class="field"><label>Quantité produite</label><input id="re-output" type="number" step="0.001" min="0.001" required value="${Number(rec.output_quantity || 1)}" /></div>
+            <div class="field"><label>Nom de la fiche</label><input id="re-name" data-field="name" required value="${esc(rec.recipe_name)}" /></div>
+            <div class="field"><label>Quantité produite</label><input id="re-output" data-field="outputQuantity" type="number" step="0.001" min="0.001" required value="${Number(rec.output_quantity || 1)}" /></div>
           </div>
-          <div class="field"><label>Instructions</label><input id="re-inst" value="${esc(rec.instructions || '')}" placeholder="Optionnel" /></div>
+          <div class="field"><label>Instructions</label><input id="re-inst" data-field="instructions" value="${esc(rec.instructions || '')}" placeholder="Optionnel" /></div>
           <div class="field">
             <label>Ingrédients</label>
             <div id="re-ing-rows" class="form-stack">
@@ -4397,7 +4412,7 @@ function renderInventory() {
         <form id="inv-adjust-form" class="form-stack">
           <div class="field">
             <label>Produit concerné</label>
-            <select id="adj-product" required>
+            <select id="adj-product" data-field="productId" required>
               <option value="">Sélectionner un produit...</option>
               ${state.products
       .filter((p) => p.inventory_tracking === 'direct')
@@ -4408,7 +4423,7 @@ function renderInventory() {
           <div class="field-row">
             <div class="field">
               <label>Type de mouvement</label>
-              <select id="adj-type">
+              <select id="adj-type" data-field="movementType">
                 <option value="production_in">Entrée production (+)</option>
                 <option value="adjustment">Ajustement inventaire (+/-)</option>
                 <option value="loss">Perte / Casse (-)</option>
@@ -4416,12 +4431,12 @@ function renderInventory() {
             </div>
             <div class="field">
               <label>Quantité delta</label>
-              <input id="adj-qty" type="number" step="0.001" required placeholder="Ex: 10 ou -2" />
+              <input id="adj-qty" data-field="quantityDelta quantity" type="number" step="0.001" required data-nonzero placeholder="Ex: 10 ou -2" />
             </div>
           </div>
           <div class="field">
             <label>Justification obligatoire</label>
-            <input id="adj-notes" required minlength="2" placeholder="Ex: Cuisson matin ou perte service" />
+            <input id="adj-notes" data-field="notes reason" required minlength="2" placeholder="Ex: Cuisson matin ou perte service" />
           </div>
           <button type="submit" class="btn btn-primary">Enregistrer le mouvement</button>
         </form>
@@ -4558,11 +4573,11 @@ function renderPurchases() {
                   <div class="field-row">
                     <div class="field">
                       <label>Référence</label>
-                      <input id="purch-ref" required value="${esc(state.draftPurchaseRef)}" />
+                      <input id="purch-ref" data-field="reference" required value="${esc(state.draftPurchaseRef)}" />
                     </div>
                     <div class="field">
                       <label>Fournisseur</label>
-                      <select id="purch-sup">
+                      <select id="purch-sup" data-field="supplierId">
                         <option value="">Optionnel...</option>
                         ${state.suppliers.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}
                       </select>
@@ -4570,7 +4585,7 @@ function renderPurchases() {
                   </div>
                   <div class="field">
                     <label>Notes</label>
-                    <input id="purch-notes" placeholder="Livraison prévue matin" />
+                    <input id="purch-notes" data-field="notes" placeholder="Livraison prévue matin" />
                   </div>
                   <button type="submit" class="btn btn-primary">Créer commande d'achat</button>
                 </form>
@@ -4640,7 +4655,7 @@ function renderPurchases() {
           ? `<form id="purch-add-item-form" class="form-stack" style="margin-bottom:14px;">
                             <div class="field">
                               <label>Ajouter un article</label>
-                              <select id="purch-item-prod" required>
+                              <select id="purch-item-prod" data-field="productId" required>
                                 <option value="">Choisir un produit...</option>
                                 ${state.products
             .filter((p) => p.inventory_tracking === 'direct')
@@ -4649,8 +4664,8 @@ function renderPurchases() {
                               </select>
                             </div>
                             <div class="field-row">
-                              <div class="field"><label>Quantité</label><input id="purch-item-qty" type="number" step="0.001" min="0.001" required /></div>
-                              <div class="field"><label>Prix unitaire HT</label><input id="purch-item-cost" type="number" step="0.01" min="0" required /></div>
+                              <div class="field"><label>Quantité</label><input id="purch-item-qty" data-field="quantity" type="number" step="0.001" min="0.001" required /></div>
+                              <div class="field"><label>Prix unitaire HT</label><input id="purch-item-cost" data-field="unitCost" type="number" step="0.01" min="0" required /></div>
                             </div>
                             <button type="submit" class="btn btn-outline">+ Ajouter ligne</button>
                           </form>
@@ -4668,12 +4683,12 @@ function renderPurchases() {
             <div class="card">
               <div class="section-head"><h3>Nouveau fournisseur</h3></div>
               <form id="supplier-create-form" class="form-stack">
-                <div class="field"><label>Nom</label><input id="sup-name" required placeholder="Grands Moulins" /></div>
+                <div class="field"><label>Nom</label><input id="sup-name" data-field="name" required placeholder="Grands Moulins" /></div>
                 <div class="field-row">
-                  <div class="field"><label>Téléphone</label><input id="sup-phone" placeholder="+221..." /></div>
-                  <div class="field"><label>E-mail</label><input id="sup-email" type="email" placeholder="contact@fournisseur.sn" /></div>
+                  <div class="field"><label>Téléphone</label><input id="sup-phone" data-field="phone" placeholder="+221..." /></div>
+                  <div class="field"><label>E-mail</label><input id="sup-email" data-field="email" type="email" placeholder="contact@fournisseur.sn" /></div>
                 </div>
-                <div class="field"><label>Adresse</label><input id="sup-addr" placeholder="Zone industrielle" /></div>
+                <div class="field"><label>Adresse</label><input id="sup-addr" data-field="address" placeholder="Zone industrielle" /></div>
                 <button type="submit" class="btn btn-primary">Enregistrer fournisseur</button>
               </form>
             </div>
@@ -4769,12 +4784,12 @@ function bindPurchases() {
       openModal(
         `Modifier le fournisseur • ${sup.name}`,
         `<form id="sup-edit-form" class="form-stack">
-          <div class="field"><label>Nom</label><input id="se-name" required value="${esc(sup.name)}" /></div>
+          <div class="field"><label>Nom</label><input id="se-name" data-field="name" required value="${esc(sup.name)}" /></div>
           <div class="field-row">
-            <div class="field"><label>Téléphone</label><input id="se-phone" value="${esc(sup.phone || '')}" /></div>
-            <div class="field"><label>E-mail</label><input id="se-email" type="email" value="${esc(sup.email || '')}" /></div>
+            <div class="field"><label>Téléphone</label><input id="se-phone" data-field="phone" value="${esc(sup.phone || '')}" /></div>
+            <div class="field"><label>E-mail</label><input id="se-email" data-field="email" type="email" value="${esc(sup.email || '')}" /></div>
           </div>
-          <div class="field"><label>Adresse</label><input id="se-addr" value="${esc(sup.address || '')}" /></div>
+          <div class="field"><label>Adresse</label><input id="se-addr" data-field="address" value="${esc(sup.address || '')}" /></div>
           <div style="display:flex;gap:8px;justify-content:flex-end;">
             <button type="button" id="btn-se-cancel" class="btn btn-outline">Annuler</button>
             <button type="submit" class="btn btn-primary">Enregistrer</button>
@@ -4999,7 +5014,7 @@ function renderCash() {
             <form id="cash-open-form" class="form-stack">
               <div class="field">
                 <label>Fond de caisse initial (${esc(cur)})</label>
-                <input id="cash-opening-amount" type="number" step="0.01" min="0" value="50000" required />
+                <input id="cash-opening-amount" data-field="openingAmount" type="number" step="0.01" min="0" value="50000" required />
               </div>
               <button type="submit" class="btn btn-primary">Ouvrir la caisse</button>
             </form>
@@ -5064,16 +5079,16 @@ function renderCash() {
                   <div class="field-row">
                     <div class="field">
                       <label>Catégorie</label>
-                      <input id="exp-cat" required placeholder="Fournitures / Glaçons" />
+                      <input id="exp-cat" data-field="category" required placeholder="Fournitures / Glaçons" />
                     </div>
                     <div class="field">
                       <label>Montant (${esc(cur)})</label>
-                      <input id="exp-amount" type="number" step="0.01" min="0.01" required />
+                      <input id="exp-amount" data-field="amount" type="number" step="0.01" min="0.01" required />
                     </div>
                   </div>
                   <div class="field">
                     <label>Description / Motif</label>
-                    <input id="exp-desc" required placeholder="Achat urgent en espèces" />
+                    <input id="exp-desc" data-field="description" required placeholder="Achat urgent en espèces" />
                   </div>
                   <button type="submit" class="btn btn-amber">Décaisser dépense</button>
                 </form>
@@ -5084,7 +5099,7 @@ function renderCash() {
                 <form id="cash-close-form" class="form-stack">
                   <div class="field">
                     <label>Montant réel compté dans le tiroir (${esc(cur)})</label>
-                    <input id="cash-actual-amount" type="number" step="0.01" min="0" required value="" placeholder="Saisissez le montant physique compté en espèces" />
+                    <input id="cash-actual-amount" data-field="actualAmount countedAmount" type="number" step="0.01" min="0" required value="" placeholder="Saisissez le montant physique compté en espèces" />
                   </div>
                   <p class="muted-text" style="font-size:12px;">
                     🔒 Comptage à l’aveugle : saisissez uniquement les espèces physiquement comptées. Le solde théorique et l’écart exact s’afficheront dans le rapport Z juste après la clôture.
@@ -5276,11 +5291,11 @@ function renderSubscription() {
         <div class="field-row">
           <div class="field">
             <label>Nom de l'établissement</label>
-            <input id="set-comp-name" required value="${esc(comp.name || '')}" />
+            <input id="set-comp-name" data-field="name" required value="${esc(comp.name || '')}" />
           </div>
           <div class="field">
             <label>Devise principale (XOF / GNF)</label>
-            <select id="set-comp-currency">
+            <select id="set-comp-currency" data-field="currency">
               <option value="XOF" ${cur === 'XOF' ? 'selected' : ''}>XOF — Franc CFA (Sénégal / UEMOA)</option>
               <option value="GNF" ${cur === 'GNF' ? 'selected' : ''}>GNF — Franc Guinéen (Guinée)</option>
               <option value="EUR" ${cur === 'EUR' ? 'selected' : ''}>EUR — Euro (€)</option>
@@ -5293,11 +5308,11 @@ function renderSubscription() {
         <div class="field-row">
           <div class="field">
             <label>Taux TVA par défaut (%)</label>
-            <input id="set-comp-tax" type="number" step="0.1" min="0" max="100" value="${esc(comp.default_tax_rate ?? 0)}" />
+            <input id="set-comp-tax" data-field="defaultTaxRate" type="number" step="0.1" min="0" max="100" value="${esc(comp.default_tax_rate ?? 0)}" />
           </div>
           <div class="field" style="justify-content:flex-end;">
             <label style="display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;">
-              <input id="set-comp-neg" type="checkbox" ${comp.allow_negative_stock ? 'checked' : ''} style="width:18px;height:18px;" />
+              <input id="set-comp-neg" data-field="allowNegativeStock" type="checkbox" ${comp.allow_negative_stock ? 'checked' : ''} style="width:18px;height:18px;" />
               Autoriser la vente même en stock négatif
             </label>
           </div>
@@ -5408,7 +5423,7 @@ function bindSubscription() {
             </div>
             <div class="field">
               <label>${state.checkoutMethod === 'card_visa_uba' ? '4 derniers chiffres carte / Réf. autorisation' : 'Numéro téléphone Wave / Orange Money'}</label>
-              <input id="sub-payer-ref" required placeholder="+221 77 ... ou +224 62 ..." />
+              <input id="sub-payer-ref" data-field="payerReference payerPhone" required placeholder="+221 77 ... ou +224 62 ..." />
             </div>
             <button type="submit" class="btn btn-success btn-full">Transmettre la demande de paiement</button>
           </form>
@@ -5552,7 +5567,7 @@ async function init() {
         `<form id="pin-switch-form" class="form-stack">
           <div class="field">
             <label for="pin-switch-user">Membre de l’équipe</label>
-            <select id="pin-switch-user" required>
+            <select id="pin-switch-user" data-field="targetUserId" required>
               ${members
                 .map(
                   (m) =>
@@ -5563,7 +5578,7 @@ async function init() {
           </div>
           <div class="field">
             <label for="pin-switch-code">Code PIN (4 chiffres)</label>
-            <input id="pin-switch-code" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" minlength="4" required placeholder="••••" autocomplete="off" />
+            <input id="pin-switch-code" data-field="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" minlength="4" required placeholder="••••" autocomplete="off" />
           </div>
           <button type="submit" class="btn btn-primary btn-full">Basculer de session</button>
         </form>`
@@ -5665,7 +5680,7 @@ async function init() {
           <p class="muted-text">Saisissez l'adresse e-mail de votre compte gérant pour recevoir un lien sécurisé de réinitialisation.</p>
           <div class="field">
             <label>Adresse e-mail professionnelle</label>
-            <input id="forgot-email" type="email" required placeholder="chef@monresto.sn" />
+            <input id="forgot-email" data-field="email" type="email" required placeholder="chef@monresto.sn" />
           </div>
           <button type="submit" class="btn btn-primary btn-full">Envoyer les instructions</button>
         </form>
@@ -5854,11 +5869,11 @@ async function init() {
           <p class="muted-text" style="margin:0;">Choisissez un nouveau mot de passe d’au moins 8 caractères pour votre compte MyRestoGest.</p>
           <div class="field">
             <label for="reset-new-pw">Nouveau mot de passe</label>
-            <input id="reset-new-pw" type="password" minlength="8" required autocomplete="new-password" />
+            <input id="reset-new-pw" data-field="newPassword password" type="password" minlength="8" required autocomplete="new-password" />
           </div>
           <div class="field">
             <label for="reset-confirm-pw">Confirmer le mot de passe</label>
-            <input id="reset-confirm-pw" type="password" minlength="8" required autocomplete="new-password" />
+            <input id="reset-confirm-pw" type="password" minlength="8" required autocomplete="new-password" data-match="#reset-new-pw" data-match-message="Les deux mots de passe ne correspondent pas." />
           </div>
           <button type="submit" class="btn btn-primary btn-full">Enregistrer le nouveau mot de passe</button>
         </form>`

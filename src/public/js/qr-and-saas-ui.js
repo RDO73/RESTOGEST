@@ -383,26 +383,26 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta }) {
                 <div class="field-row">
                   <div class="field">
                     <label>Code unique (ex: T15, VIP2)</label>
-                    <input id="qt-code" required placeholder="T15" />
+                    <input id="qt-code" data-field="code" required placeholder="T15" />
                   </div>
                   <div class="field">
                     <label>Nom affiché</label>
-                    <input id="qt-name" required placeholder="Table 15" />
+                    <input id="qt-name" data-field="name" required placeholder="Table 15" />
                   </div>
                 </div>
                 <div class="field-row">
                   <div class="field">
                     <label>Zone / Espace</label>
-                    <input id="qt-zone" required value="Salle intérieure" placeholder="Salle intérieure, Terrasse, VIP..." />
+                    <input id="qt-zone" data-field="zone" required value="Salle intérieure" placeholder="Salle intérieure, Terrasse, VIP..." />
                   </div>
                   <div class="field">
                     <label>Nombre de places</label>
-                    <input id="qt-seats" type="number" min="1" max="50" value="4" required />
+                    <input id="qt-seats" data-field="seats" type="number" min="1" max="50" value="4" required />
                   </div>
                 </div>
                 <div class="field">
                   <label>Type de QR Code</label>
-                  <select id="qt-type">
+                  <select id="qt-type" data-field="tableType">
                     <option value="table">🍽️ Table de salle / terrasse (service à table)</option>
                     <option value="takeaway_qr">🛍️ QR Code général « À Emporter » (Pâtisserie / Fast-food)</option>
                     <option value="counter">🏪 QR Code Comptoir</option>
@@ -474,30 +474,30 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta }) {
                 <div class="field-row">
                   <div class="field">
                     <label>Nom de l'établissement affiché</label>
-                    <input id="qms-name" required value="${esc(qrSettings.display_name || state.company?.name || '')}" />
+                    <input id="qms-name" data-field="displayName" required value="${esc(qrSettings.display_name || state.company?.name || '')}" />
                   </div>
                   <div class="field">
                     <label>Slogan / Sous-titre</label>
-                    <input id="qms-tagline" value="${esc(qrSettings.tagline || 'Commandez directement depuis votre table')}" />
+                    <input id="qms-tagline" data-field="tagline" value="${esc(qrSettings.tagline || 'Commandez directement depuis votre table')}" />
                   </div>
                 </div>
                 <div class="field-row">
                   <div class="field">
                     <label>Téléphone / Contact</label>
-                    <input id="qms-phone" value="${esc(qrSettings.phone || '')}" placeholder="+221 77 000 00 00" />
+                    <input id="qms-phone" data-field="phone" value="${esc(qrSettings.phone || '')}" placeholder="+221 77 000 00 00" />
                   </div>
                   <div class="field">
                     <label>WhatsApp Commandes</label>
-                    <input id="qms-wa" value="${esc(qrSettings.whatsapp_phone || '')}" placeholder="+221 77 000 00 00" />
+                    <input id="qms-wa" data-field="whatsappPhone" value="${esc(qrSettings.whatsapp_phone || '')}" placeholder="+221 77 000 00 00" />
                   </div>
                 </div>
                 <div class="field">
                   <label>Adresse / Informations pratiques</label>
-                  <input id="qms-address" value="${esc(qrSettings.address || '')}" placeholder="Dakar Plateau / Conakry Kaloum — Ouvert 7j/7 de 08h à 23h" />
+                  <input id="qms-address" data-field="address" value="${esc(qrSettings.address || '')}" placeholder="Dakar Plateau / Conakry Kaloum — Ouvert 7j/7 de 08h à 23h" />
                 </div>
                 <div class="field">
                   <label>Message de bienvenue sur le menu QR</label>
-                  <input id="qms-welcome" value="${esc(qrSettings.welcome_message || '')}" placeholder="Bienvenue ! Scannez, personnalisez vos plats et envoyez votre commande en cuisine." />
+                  <input id="qms-welcome" data-field="welcomeMessage" value="${esc(qrSettings.welcome_message || '')}" placeholder="Bienvenue ! Scannez, personnalisez vos plats et envoyez votre commande en cuisine." />
                 </div>
                 <div class="field-row">
                   <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
@@ -529,7 +529,7 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta }) {
                 <div class="field-row">
                   <div class="field">
                     <label>Produit ciblé (ou tous les produits)</label>
-                    <select id="og-product">
+                    <select id="og-product" data-field="productId">
                       <option value="">✨ Global (Tous les produits finis)</option>
                       ${state.products
         .filter((p) => ['finished_good', 'service'].includes(p.product_type))
@@ -539,7 +539,7 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta }) {
                   </div>
                   <div class="field">
                     <label>Nom du groupe (ex: Cuisson, Taille, Parfum)</label>
-                    <input id="og-name" required placeholder="Ex: Cuisson / Suppléments / Format" />
+                    <input id="og-name" data-field="name" required placeholder="Ex: Cuisson / Suppléments / Format" />
                   </div>
                 </div>
                 <div class="field-row">
@@ -563,7 +563,7 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta }) {
                 </label>
                 <div class="field">
                   <label>Valeurs &amp; Suppléments (Format : Libellé:Prix séparés par virgule)</label>
-                  <input id="og-values" required placeholder="Ex: Bien cuit:0, À point:0, Supplément Fromage:1000" />
+                  <input id="og-values" data-field="values" required placeholder="Ex: Bien cuit:0, À point:0, Supplément Fromage:1000" />
                 </div>
                 <button type="submit" class="btn btn-primary">Ajouter ce groupe d'options</button>
               </form>
@@ -1367,7 +1367,7 @@ export function bindQrOrdersAndKdsModule(state, { cur, openModal, closeModal, re
         `<form id="form-reject-qro" class="form-stack">
           <div class="field">
             <label>Motif du refus (visible par le client sur son téléphone)</label>
-            <input id="qro-reject-reason" required placeholder="Ex: Rupture exceptionnelle de cet ingrédient..." />
+            <input id="qro-reject-reason" data-field="reason" required placeholder="Ex: Rupture exceptionnelle de cet ingrédient..." />
           </div>
           <button type="submit" class="btn btn-danger btn-full">Confirmer le refus</button>
         </form>`
@@ -1409,7 +1409,7 @@ export function bindQrOrdersAndKdsModule(state, { cur, openModal, closeModal, re
           </div>
           <div class="field">
             <label>Moyen de paiement</label>
-            <select id="qro-pay-method">
+            <select id="qro-pay-method" data-field="paymentMethod">
               <option value="cash">💵 Espèces (Caisse)</option>
               <option value="wave">🌊 Wave Mobile Money</option>
               <option value="orange_money">🍊 Orange Money</option>
@@ -1419,7 +1419,7 @@ export function bindQrOrdersAndKdsModule(state, { cur, openModal, closeModal, re
           </div>
           <div class="field">
             <label>Référence transaction (optionnel)</label>
-            <input id="qro-pay-ref" placeholder="Ex: Réf Wave ou ticket TPE..." />
+            <input id="qro-pay-ref" data-field="reference" placeholder="Ex: Réf Wave ou ticket TPE..." />
           </div>
           <p class="muted-text" style="font-size:12px;">
             L'encaissement valide définitivement la vente dans la session de caisse ouverte et déduit les stocks (directs ou par recette) une seule fois.
@@ -1760,7 +1760,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
           <div class="field-row">
             <div class="field">
               <label>Pays de facturation (Afrique)</label>
-              <select id="scs-country">
+              <select id="scs-country" data-field="country countryCode">
                 ${countries
       .map(
         (c) =>
@@ -1771,12 +1771,12 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
             </div>
             <div class="field">
               <label>Devise officielle associée</label>
-              <input id="scs-currency" readonly value="${esc(selectedCountry.currency_code || cur)}" />
+              <input id="scs-currency" data-field="currency" readonly value="${esc(selectedCountry.currency_code || cur)}" />
             </div>
           </div>
           <div class="field">
             <label>Numéro WhatsApp du Gérant (Rapports Z &amp; Commandes)</label>
-            <input id="scs-whatsapp" value="${esc(settings.whatsapp_phone || '')}" placeholder="${esc(selectedCountry.dial_code || '+221')} ..." />
+            <input id="scs-whatsapp" data-field="whatsappPhone" value="${esc(settings.whatsapp_phone || '')}" placeholder="${esc(selectedCountry.dial_code || '+221')} ..." />
           </div>
           <button type="submit" class="btn btn-primary">Mettre à jour mon pays &amp; devise</button>
         </form>
@@ -1925,25 +1925,25 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
 
           <div class="field">
             <label>Moyen de paiement disponible (${esc(selectedCountry.name)})</label>
-            <select id="wiz-pay-method">${methodOptionsHtml}</select>
+            <select id="wiz-pay-method" data-field="paymentMethod">${methodOptionsHtml}</select>
           </div>
 
           <div id="wiz-reception-box" style="padding:10px;border-radius:8px;background:rgba(249,115,22,0.1);border:1px solid rgba(249,115,22,0.35);font-size:12px;"></div>
 
           <div class="field">
             <label>Téléphone payeur ou contact</label>
-            <input id="wiz-payer-phone" required placeholder="${esc(selectedCountry.dial_code || '+221')} ..." />
+            <input id="wiz-payer-phone" data-field="payerPhone" required placeholder="${esc(selectedCountry.dial_code || '+221')} ..." />
           </div>
 
           <div class="field" id="wiz-manual-ref-wrap">
             <label>Référence de transaction (Wave / Orange Money / Carte UBA / Virement)</label>
-            <input id="wiz-manual-ref" placeholder="Ex: TX-WAVE-88412, OM-224-9910" />
+            <input id="wiz-manual-ref" data-field="manualReference" placeholder="Ex: TX-WAVE-88412, OM-224-9910" />
           </div>
 
           <div class="field">
             <label>Code promotionnel (optionnel, ex: BIENVENUE10)</label>
             <div style="display:flex;gap:8px;align-items:center;">
-              <input id="wiz-promo" placeholder="BIENVENUE10 (-10%)" style="flex:1;" />
+              <input id="wiz-promo" data-field="promoCode" placeholder="BIENVENUE10 (-10%)" style="flex:1;" />
               <button id="btn-wiz-apply-promo" type="button" class="btn btn-outline btn-sm">Appliquer</button>
             </div>
             <div id="wiz-promo-feedback" style="font-size:11px;margin-top:4px;min-height:14px;"></div>
@@ -2314,19 +2314,19 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                 <div class="field-row">
                   <div class="field">
                     <label>Pays</label>
-                    <select id="cp-country">
+                    <select id="cp-country" data-field="countryCode">
                       ${countries.map((c) => `<option value="${esc(c.code)}" data-cur="${esc(c.currency_code)}">${esc(c.name)} (${esc(c.currency_code)})</option>`).join('')}
                     </select>
                   </div>
                   <div class="field">
                     <label>Devise</label>
-                    <input id="cp-currency" required value="XOF" />
+                    <input id="cp-currency" data-field="currencyCode" required value="XOF" />
                   </div>
                 </div>
                 <div class="field-row">
                   <div class="field">
                     <label>Plan</label>
-                    <select id="cp-plan">
+                    <select id="cp-plan" data-field="planCode">
                       <option value="ESSENTIEL">ESSENTIEL</option>
                       <option value="PRO">PRO</option>
                       <option value="ENTREPRISE">ENTREPRISE</option>
@@ -2334,7 +2334,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                   </div>
                   <div class="field">
                     <label>Périodicité</label>
-                    <select id="cp-period">
+                    <select id="cp-period" data-field="billingPeriod">
                       <option value="monthly">Mensuel</option>
                       <option value="quarterly">Trimestriel</option>
                       <option value="semiannual">Semestriel</option>
@@ -2345,11 +2345,11 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                 <div class="field-row">
                   <div class="field">
                     <label>Prix local officiel</label>
-                    <input id="cp-price" type="number" min="0" required placeholder="29000" />
+                    <input id="cp-price" data-field="localPrice" type="number" min="0" required placeholder="29000" />
                   </div>
                   <div class="field">
                     <label>Frais d'installation</label>
-                    <input id="cp-setup" type="number" min="0" value="0" />
+                    <input id="cp-setup" data-field="setupFee" type="number" min="0" value="0" />
                   </div>
                 </div>
                 <button type="submit" class="btn btn-primary">Enregistrer ce tarif local</button>
@@ -2383,16 +2383,16 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                 <div class="field-row">
                   <div class="field">
                     <label>Devise cible (ISO 4217)</label>
-                    <input id="er-target" required placeholder="GNF, NGN, GHS, KES..." />
+                    <input id="er-target" data-field="targetCurrency" required placeholder="GNF, NGN, GHS, KES..." />
                   </div>
                   <div class="field">
                     <label>Taux (1 XOF = ?)</label>
-                    <input id="er-rate" type="number" step="0.000001" min="0.000001" required placeholder="15" />
+                    <input id="er-rate" data-field="rate" type="number" step="0.000001" min="0.000001" required placeholder="15" />
                   </div>
                 </div>
                 <div class="field">
                   <label>Source du taux</label>
-                  <input id="er-source" required value="BCEAO / Mise à jour Super-Admin" />
+                  <input id="er-source" data-field="source" required value="BCEAO / Mise à jour Super-Admin" />
                 </div>
                 <button type="submit" class="btn btn-primary">Mettre à jour le taux &amp; journaliser</button>
               </form>
@@ -2450,28 +2450,28 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                 <div class="field-row">
                   <div class="field">
                     <label>Pays</label>
-                    <select id="ra-country">
+                    <select id="ra-country" data-field="countryCode">
                       ${countries.map((c) => `<option value="${esc(c.code)}" data-cur="${esc(c.currency_code)}">${esc(c.name)}</option>`).join('')}
                     </select>
                   </div>
                   <div class="field">
                     <label>Devise</label>
-                    <input id="ra-currency" required value="XOF" />
+                    <input id="ra-currency" data-field="currencyCode" required value="XOF" />
                   </div>
                 </div>
                 <div class="field-row">
                   <div class="field">
                     <label>Prestataire / Méthode</label>
-                    <input id="ra-provider" required placeholder="wave, orange_money, bank_transfer" />
+                    <input id="ra-provider" data-field="providerCode methodCode" required placeholder="wave, orange_money, bank_transfer" />
                   </div>
                   <div class="field">
                     <label>Numéro Marchand ou IBAN</label>
-                    <input id="ra-number" required placeholder="+221788979342" />
+                    <input id="ra-number" data-field="merchantNumberOrIban" required placeholder="+221788979342" />
                   </div>
                 </div>
                 <div class="field">
                   <label>Libellé du compte</label>
-                  <input id="ra-label" required placeholder="Compte Marchand MyRestoGest" />
+                  <input id="ra-label" data-field="accountLabel" required placeholder="Compte Marchand MyRestoGest" />
                 </div>
                 <button type="submit" class="btn btn-primary">Ajouter / Mettre à jour ce compte de réception</button>
               </form>
@@ -2514,30 +2514,30 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
               <div class="field-row">
                 <div class="field">
                   <label>Prestataire source</label>
-                  <input id="po-provider" required value="PayDunya / Wave Business" />
+                  <input id="po-provider" data-field="paymentProvider" required value="PayDunya / Wave Business" />
                 </div>
                 <div class="field">
                   <label>Compte récepteur MyRestoGest</label>
-                  <input id="po-dest" required value="UBA / Wave +221788979342" />
+                  <input id="po-dest" data-field="destinationAccount" required value="UBA / Wave +221788979342" />
                 </div>
                 <div class="field">
                   <label>Devise</label>
-                  <input id="po-currency" required value="XOF" />
+                  <input id="po-currency" data-field="currency" required value="XOF" />
                 </div>
               </div>
               <div class="field-row">
                 <div class="field">
                   <label>Montant brut collecté</label>
-                  <input id="po-gross" type="number" min="1" required placeholder="100000" />
+                  <input id="po-gross" data-field="grossCollectedAmount" type="number" min="1" required placeholder="100000" />
                 </div>
                 <div class="field">
                   <label>Frais retenus</label>
-                  <input id="po-fees" type="number" min="0" value="0" />
+                  <input id="po-fees" data-field="providerFeesAmount" type="number" min="0" value="0" />
                 </div>
               </div>
               <div class="field">
                 <label>Notes / Référence bordereau bancaire</label>
-                <input id="po-notes" placeholder="Ex: Virement hebdomadaire PayDunya #882" />
+                <input id="po-notes" data-field="notes" placeholder="Ex: Virement hebdomadaire PayDunya #882" />
               </div>
               <button type="submit" class="btn btn-primary">Enregistrer le reversement effectif</button>
             </form>
@@ -2678,7 +2678,7 @@ export function bindSaasFinancesAdminModule(state, { openModal, closeModal, refr
         `<form id="form-sa-override-sub" class="form-stack">
           <div class="field">
             <label>Statut de l'abonnement</label>
-            <select id="sao-status">
+            <select id="sao-status" data-field="status">
               ${['trial', 'active', 'pending_payment', 'past_due', 'suspended', 'cancelled', 'expired']
           .map((st) => `<option value="${st}" ${currStatus === st ? 'selected' : ''}>${st}</option>`)
           .join('')}
@@ -2686,11 +2686,11 @@ export function bindSaasFinancesAdminModule(state, { openModal, closeModal, refr
           </div>
           <div class="field">
             <label>Prolongation exceptionnelle (en jours, optionnel)</label>
-            <input id="sao-days" type="number" min="0" max="365" value="0" />
+            <input id="sao-days" data-field="extendDays" type="number" min="0" max="365" value="0" />
           </div>
           <div class="field">
             <label>Motif obligatoire (Journalisé dans l'audit de sécurité)</label>
-            <input id="sao-reason" required minlength="4" placeholder="Ex: Geste commercial / Validation contrat annuel..." />
+            <input id="sao-reason" data-field="reason" required minlength="4" placeholder="Ex: Geste commercial / Validation contrat annuel..." />
           </div>
           <button type="submit" class="btn btn-primary btn-full">Appliquer et journaliser</button>
         </form>`

@@ -35,11 +35,14 @@ export interface TenderedSplitResult {
 export function createHttpError(
   statusCode: number,
   message: string,
-  code: string
-): Error & { statusCode: number; code: string } {
-  const err = new Error(message) as Error & { statusCode: number; code: string };
+  code: string,
+  field?: string
+): Error & { statusCode: number; code: string; fields?: Array<{ field: string; message: string }> } {
+  const err = new Error(message) as Error & { statusCode: number; code: string; fields?: Array<{ field: string; message: string }> };
   err.statusCode = statusCode;
   err.code = code;
+  // Champ du formulaire concerné (nom de la propriété du corps JSON), relayé par le gestionnaire d'erreurs.
+  if (field) err.fields = [{ field, message }];
   return err;
 }
 
@@ -79,7 +82,7 @@ export function normalizeDbPaymentMethod(rawMethod: string): {
   ) {
     return { paymentMethod: m, inferredReference: null };
   }
-  throw createHttpError(400, `Mode de paiement non reconnu : ${rawMethod}`, 'INVALID_PAYMENT_METHOD');
+  throw createHttpError(400, `Mode de paiement non reconnu : ${rawMethod}`, 'INVALID_PAYMENT_METHOD', 'paymentMethod');
 }
 
 /**
@@ -132,7 +135,7 @@ export function computeTenderedAndChange(params: {
     throw createHttpError(
       400,
       'Le montant saisi doit être strictement supérieur à 0.',
-      'INVALID_PAYMENT_AMOUNT'
+      'INVALID_PAYMENT_AMOUNT', 'amount'
     );
   }
 
@@ -164,7 +167,7 @@ export function computeTenderedAndChange(params: {
     throw createHttpError(
       400,
       'Le montant saisi dépasse le reste à payer. Le rendu de monnaie est réservé aux paiements en espèces.',
-      'OVERPAYMENT_NON_CASH_NOT_ALLOWED'
+      'OVERPAYMENT_NON_CASH_NOT_ALLOWED', 'amount'
     );
   }
 

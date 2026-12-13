@@ -62,11 +62,11 @@
     <form id="admin-login-form" class="form-stack">
       <div class="field">
         <label for="sa-email">E-mail Propriétaire / Super-Admin</label>
-        <input id="sa-email" type="email" required placeholder="admin@myrestogest.com" autocomplete="email" />
+        <input id="sa-email" data-field="email" type="email" required placeholder="admin@myrestogest.com" autocomplete="email" />
       </div>
       <div class="field">
         <label for="sa-password">Mot de passe Super-Admin</label>
-        <input id="sa-password" type="password" required placeholder="••••••••" autocomplete="current-password" />
+        <input id="sa-password" data-field="password" type="password" required placeholder="••••••••" autocomplete="current-password" />
       </div>
       <button type="submit" class="btn btn-primary btn-full">Connexion Espace Propriétaire</button>
     </form>
@@ -110,7 +110,7 @@
     </div>
   </div>
 
-  <script type="module" src="/js/admin.js?v=20261214"></script>
+  <script type="module" src="/js/admin.js?v=20261215"></script>
 </body>
 
 </html>

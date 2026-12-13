@@ -10,9 +10,63 @@ try {
 
 let sessionAuthenticated = false;
 let onUnauthorizedHandler = null;
+let fieldErrorReporter = null;
+const inlineErrorMessages = new Map(); // message → expiration (ms) : notification déjà affichée sous un champ
+
+/** Codes serveur signifiant qu'une session ouverte n'est plus valide (et non un simple refus d'identifiants). */
+const SESSION_LOSS_CODES = new Set(['SESSION_EXPIRED', 'AUTH_REQUIRED']);
 
 export function setOnUnauthorized(handler) {
   onUnauthorizedHandler = handler;
+}
+
+/** Branché par form-errors.js : affiche les erreurs de champ sous le formulaire envoyé (true si affichées). */
+export function setFieldErrorReporter(fn) {
+  fieldErrorReporter = fn;
+}
+
+/**
+ * « Session expirée » uniquement si l'interface avait une session ouverte ET que le serveur dit qu'elle
+ * n'est plus valide. Un mauvais mot de passe (401 INVALID_CREDENTIALS) ne déclenche jamais ce message.
+ */
+export function isSessionLoss(status, code, wasAuthenticated = sessionAuthenticated) {
+  return status === 401 && wasAuthenticated && SESSION_LOSS_CODES.has(code);
+}
+
+/**
+ * Complète une erreur avec le code et les champs renvoyés par le serveur, puis tente de les afficher
+ * sous les champs du formulaire envoyé. Utilisé par apiFetch et par le client Super-Admin.
+ */
+export function attachServerFieldErrors(err, payload) {
+  const code = payload?.code || (typeof payload?.error === 'object' ? payload?.error?.code : undefined);
+  if (code) err.code = code;
+  let fields = Array.isArray(payload?.fields) ? payload.fields : null;
+  if (!fields && Array.isArray(payload?.issues)) {
+    fields = payload.issues.filter((i) => i && i.path).map((i) => ({ field: i.path, message: i.message }));
+  }
+  if (fields && fields.length) {
+    err.fields = fields;
+    if (fieldErrorReporter && fieldErrorReporter(err)) {
+      err.shownInline = true;
+      inlineErrorMessages.set(err.message, Date.now() + 3000);
+    }
+  }
+  return err;
+}
+
+function isAlreadyShownInline(message) {
+  const now = Date.now();
+  for (const [msg, exp] of inlineErrorMessages) {
+    if (exp < now) {
+      inlineErrorMessages.delete(msg);
+      continue;
+    }
+    if (msg && String(message).includes(msg)) {
+      inlineErrorMessages.delete(msg);
+      return true;
+    }
+  }
+  return false;
 }
 
 export function getToken() {
@@ -54,6 +108,8 @@ export function esc(value) {
 }
 
 export function showToast(message, type = 'info') {
+  // Erreur déjà affichée sous le champ concerné : pas de notification en double en haut de l'écran.
+  if ((type === 'error' || type === 'warning') && isAlreadyShownInline(message)) return;
   const container = document.getElementById('toast-container');
   if (!container) return;
   const el = document.createElement('div');
@@ -234,11 +290,13 @@ export async function apiFetch(url, options = {}) {
   }
 
   if (!res.ok) {
-    if (res.status === 401 && !ignoreUnauthorized && onUnauthorizedHandler) {
+    const errCode = payload?.code || (typeof payload?.error === 'object' ? payload?.error?.code : undefined);
+    if (!ignoreUnauthorized && onUnauthorizedHandler && isSessionLoss(res.status, errCode)) {
       onUnauthorizedHandler('Votre session a expiré. Veuillez vous reconnecter.');
     }
     const issueMsg = payload?.issues?.[0]?.message || null;
     const rawMsg =
+      (Array.isArray(payload?.fields) && payload.fields[0]?.message) ||
       issueMsg ||
       (typeof payload?.error === 'object' ? payload?.error?.message : null) ||
       payload?.message ||
@@ -255,6 +313,8 @@ export async function apiFetch(url, options = {}) {
     err.status = res.status;
     if (res.status >= 500) {
       err.connectionState = 'service_degraded';
+    } else {
+      attachServerFieldErrors(err, payload);
     }
     throw err;
   }

@@ -84,7 +84,7 @@ function assertDiscountAllowed(auth: any, subtotal: number, discountAmount: numb
     throw createHttpError(
       403,
       `Remise de ${ratio.toFixed(1)} % : au-delà de ${DEFAULT_MAX_DISCOUNT_PCT} %, la validation d'un gérant est requise.`,
-      'DISCOUNT_APPROVAL_REQUIRED'
+      'DISCOUNT_APPROVAL_REQUIRED', 'discountAmount'
     );
   }
 }
@@ -630,7 +630,7 @@ async function applyMultiOrSinglePaymentsAndComplete(
     throw createHttpError(
       400,
       'La remise ne peut pas dépasser le sous-total des articles.',
-      'DISCOUNT_EXCEEDS_SUBTOTAL'
+      'DISCOUNT_EXCEEDS_SUBTOTAL', 'discountAmount'
     );
   }
   assertDiscountAllowed(params.auth, locked.totals.subtotal, locked.totals.discountAmount);
@@ -651,7 +651,7 @@ async function applyMultiOrSinglePaymentsAndComplete(
 
   if (remaining > 0) {
     if (!params.paymentLines || params.paymentLines.length === 0) {
-      throw createHttpError(400, 'Veuillez indiquer le mode et le montant du règlement.', 'PAYMENT_REQUIRED');
+      throw createHttpError(400, 'Veuillez indiquer le mode et le montant du règlement.', 'PAYMENT_REQUIRED', 'amount');
     }
 
     // Traiter les modes non-espèces en premier pour calculer exactement le reste espèces + rendu monnaie
@@ -694,7 +694,7 @@ async function applyMultiOrSinglePaymentsAndComplete(
     throw createHttpError(
       400,
       `Montant encaissé insuffisant : il manque ${remaining.toFixed(0)} pour finaliser le ticket.`,
-      'INSUFFICIENT_PAYMENT'
+      'INSUFFICIENT_PAYMENT', 'amount'
     );
   }
 

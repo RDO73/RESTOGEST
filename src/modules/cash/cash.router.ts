@@ -7,10 +7,17 @@ import { requireActiveSubscriptionWriteAccess } from '../subscriptions/subscript
 
 export const cashRouter = Router();
 
-function createHttpError(statusCode: number, message: string, code: string): Error & { statusCode: number; code: string } {
-  const err = new Error(message) as Error & { statusCode: number; code: string };
+function createHttpError(
+  statusCode: number,
+  message: string,
+  code: string,
+  field?: string
+): Error & { statusCode: number; code: string; fields?: Array<{ field: string; message: string }> } {
+  const err = new Error(message) as Error & { statusCode: number; code: string; fields?: Array<{ field: string; message: string }> };
   err.statusCode = statusCode;
   err.code = code;
+  // Champ du formulaire concerné (nom de la propriété du corps JSON), relayé par le gestionnaire d'erreurs.
+  if (field) err.fields = [{ field, message }];
   return err;
 }
 

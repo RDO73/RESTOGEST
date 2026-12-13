@@ -731,8 +731,15 @@ qrPublicRouter.post('/menu/:qrToken/orders', publicOrderSubmitLimiter, async (re
     });
 
     if ('errorStatus' in result && result.errorStatus) {
+      const qrField =
+        result.errorCode === 'CUSTOMER_NAME_REQUIRED'
+          ? 'customerName'
+          : result.errorCode === 'CUSTOMER_PHONE_REQUIRED'
+            ? 'customerPhone'
+            : null;
       res.status(result.errorStatus).json({
         error: { code: result.errorCode, message: result.errorMessage },
+        ...(qrField ? { fields: [{ field: qrField, message: result.errorMessage }] } : {}),
       });
       return;
     }

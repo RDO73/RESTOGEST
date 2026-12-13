@@ -18,6 +18,18 @@ import {
 import { DEMO_TENANT_ID } from '../../db/demo-seed.js';
 import { hasPermission } from '../../auth/permissions.js';
 
+/** Erreurs de paiement d’abonnement liées à un champ du formulaire (ajout de `fields`, sans changer `error`). */
+const SUBSCRIPTION_ERROR_FIELDS: Record<string, string> = {
+  INVALID_PROMO_CODE: 'promoCode',
+  PROMO_ALREADY_USED: 'promoCode',
+  MANUAL_REFERENCE_REQUIRED: 'manualReference',
+  INVALID_COUNTRY_PAYMENT_METHOD: 'paymentMethod',
+};
+function subscriptionErrorFields(code?: string, message?: string): { fields?: Array<{ field: string; message: string }> } {
+  const field = code ? SUBSCRIPTION_ERROR_FIELDS[code] : undefined;
+  return field ? { fields: [{ field, message: message || 'Valeur invalide.' }] } : {};
+}
+
 export const subscriptionsRouter = Router();
 
 async function withAdminTransaction<T>(fn: (client: IDbClient) => Promise<T>): Promise<T> {
@@ -809,7 +821,7 @@ subscriptionsRouter.post('/validate-promo', requirePermission('subscription:mana
     });
 
     if ('errorStatus' in out && out.errorStatus) {
-      res.status(out.errorStatus).json({ error: { code: out.errorCode, message: out.errorMessage } });
+      res.status(out.errorStatus).json({ error: { code: out.errorCode, message: out.errorMessage }, ...subscriptionErrorFields(out.errorCode, out.errorMessage) });
       return;
     }
 
@@ -1375,6 +1387,7 @@ subscriptionsRouter.post('/transactions', requirePermission('subscription:manage
     if ('errorStatus' in result && result.errorStatus) {
       res.status(result.errorStatus).json({
         error: { code: result.errorCode, message: result.errorMessage },
+        ...subscriptionErrorFields(result.errorCode, result.errorMessage),
       });
       return;
     }
@@ -2309,7 +2322,7 @@ subscriptionsRouter.post('/admin/transactions/:id/refund', async (req, res, next
     const txId = req.params.id;
     const reason = String(req.body?.reason || '').trim();
     if (reason.length < 4) {
-      res.status(400).json({ error: { code: 'REFUND_REASON_REQUIRED', message: 'Un motif explicite (4 caractères min.) est obligatoire.' } });
+      res.status(400).json({ error: { code: 'REFUND_REASON_REQUIRED', message: 'Un motif explicite (4 caractères min.) est obligatoire.' }, fields: [{ field: 'reason', message: 'Un motif explicite (4 caractères min.) est obligatoire.' }] });
       return;
     }
 
