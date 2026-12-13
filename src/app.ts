@@ -19,6 +19,7 @@ import { superAdminRouter } from './modules/admin/super-admin.router.js';
 import { staffRouter } from './modules/staff/staff.router.js';
 import { customersRouter } from './modules/customers/customers.router.js';
 import { errorHandler } from './middlewares/error-handler.js';
+import { demoMenuRedirect } from './modules/qr/demo-menu.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -71,6 +72,12 @@ const publicCandidates = [
 const publicDir = publicCandidates.find((dir) => fs.existsSync(path.join(dir, 'index.html')));
 
 if (publicDir) {
+  // Images de la vitrine : chaque nom contient l'empreinte du fichier (ex. 01-restaurant-ensemble-1600.3f4b60bf.webp),
+  // une image modifiée change donc d'adresse : cache long et immuable sans risque d'image périmée.
+  app.use(
+    '/img/vitrine',
+    express.static(path.join(publicDir, 'img', 'vitrine'), { maxAge: '365d', immutable: true, index: false })
+  );
   app.use(express.static(publicDir));
 }
 
@@ -195,6 +202,9 @@ app.get('/admin', (_req, res) => {
   }
   res.status(404).json({ error: { code: 'ADMIN_UI_NOT_FOUND', message: 'Interface Super-Admin introuvable' } });
 });
+
+// Menu QR de démonstration : adresse stable imprimée dans la vitrine, redirige vers une table active du compte démo
+app.get('/menu-demo', demoMenuRedirect);
 
 // Interface Menu Digital Client sur /menu/:qrToken
 app.get('/menu/:qrToken', (_req, res) => {

@@ -51,8 +51,9 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=20261216" />
-  <link rel="stylesheet" href="/landing.css?v=20261216" />
+  <link rel="stylesheet" href="/styles.css?v=20261217" />
+  <link rel="stylesheet" href="/landing.css?v=20261217" />
+  <link rel="preload" as="image" href="/img/vitrine/01-restaurant-ensemble-1200.55089025.webp" imagesrcset="/img/vitrine/01-restaurant-ensemble-800.774e7948.webp 800w, /img/vitrine/01-restaurant-ensemble-1200.55089025.webp 1200w, /img/vitrine/01-restaurant-ensemble-1600.d6217d07.webp 1600w" imagesizes="(min-width: 1224px) 1152px, (min-width: 641px) calc(100vw - 48px), calc(100vw - 32px)" fetchpriority="high" />
 </head>
 
 <body>
@@ -64,9 +65,9 @@
     <!-- 1. MENU FIXE EN PILULE -->
     <div class="lp-nav-wrap">
       <header id="lp-navbar" class="lp-navbar" role="banner">
-        <a href="#top" class="lp-brand" aria-label="MyRestoGest Accueil">
-          <span class="lp-brand-mark">RG</span>
-          <span>MyRestoGest</span>
+        <a href="#top" class="lp-brand">
+          <span class="lp-brand-mark" aria-hidden="true">RG</span>
+          <span>MyRestoGest<span class="vt-sr"> : accueil</span></span>
         </a>
 
         <nav class="lp-nav-links" aria-label="Navigation vitrine">
@@ -101,7 +102,7 @@
       </div>
     </div>
 
-    <!-- 2. HERO (PREMIER ÉCRAN) -->
+    <!-- 2. HERO (PREMIER ÉCRAN) : titre, boutons et vitrine « Une journée de service » -->
     <section id="top" class="lp-hero">
       <div class="lp-container lp-hero-inner">
         <div class="lp-hero-copy">
@@ -127,136 +128,229 @@
           </h1>
 
           <p class="lp-hero-sub">
-            Solution de gestion de restaurant, café et pâtisserie : caisse tactile, menu digital sur table, livraisons
-            WhatsApp, fiches recettes anti-coulage et clôture Z Wave &amp; Orange Money.
+            Pour restaurants, cafés et pâtisseries : caisse tactile, menu QR sur table, écran cuisine, stocks
+            et clôture Z avec Wave &amp; Orange Money.
           </p>
 
           <div class="lp-hero-ctas">
-            <button id="btn-demo-quickstart" type="button" class="lp-btn lp-btn-primary lp-btn-lg">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18">
+            <button type="button" class="lp-btn lp-btn-primary lp-btn-lg" data-open-auth="register">Commencer l’essai</button>
+            <button type="button" class="lp-btn lp-btn-light lp-btn-lg" data-open-auth="login">Se connecter</button>
+            <button id="btn-demo-quickstart" type="button" class="lp-btn lp-btn-secondary-hero lp-btn-lg">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18" aria-hidden="true">
                 <polygon points="5 3 19 12 5 21 5 3" />
               </svg>
               Tester la démo gratuite
             </button>
-            <a href="#fonctionnalites" class="lp-btn lp-btn-secondary-hero lp-btn-lg">
-              Découvrir les fonctionnalités
-            </a>
           </div>
         </div>
 
-        <!-- GRANDE MAQUETTE ANIMÉE DU PRODUIT (HTML/CSS) -->
-        <div class="lp-hero-stage"
-          aria-label="Aperçu de l’interface MyRestoGest : caisse, tickets, paiements et menu QR">
-          <div class="lp-mockup-pos">
-            <div class="lp-pos-topbar">
-              <div class="lp-pos-dots"><span></span><span></span><span></span></div>
-              <span>Aperçu MyRestoGest · Caisse &amp; Salle — Dakar (FCFA)</span>
-              <span class="lp-pos-live-pill"><i></i> Caisse ouverte</span>
+        <!-- VITRINE : 6 scènes, cartes HTML posées sur les écrans dessinés (données de démonstration) -->
+        <div id="vitrine" class="vt" role="region" aria-roledescription="carrousel" aria-labelledby="vt-heading">
+          <h2 id="vt-heading" class="vt-heading">Une journée de service avec MyRestoGest</h2>
+          <div class="vt-stage">
+        <div class="vt-scene is-active" data-scene="0" data-cap="bl" style="--ox:66.04%;--oy:58.50%" role="group" aria-roledescription="scène" aria-label="01 sur 06 : Salle">
+          <div class="vt-frame">
+            <div class="vt-camera">
+              <img class="vt-img" src="/img/vitrine/01-restaurant-ensemble-1200.55089025.webp" srcset="/img/vitrine/01-restaurant-ensemble-800.774e7948.webp 800w, /img/vitrine/01-restaurant-ensemble-1200.55089025.webp 1200w, /img/vitrine/01-restaurant-ensemble-1600.d6217d07.webp 1600w" sizes="(min-width: 1224px) 1152px, (min-width: 641px) calc(100vw - 48px), calc(100vw - 32px)" width="1600" height="900" alt="Salle de restaurant animée : une cliente commande avec son téléphone, un serveur apporte les plats, le chef cuisine et le propriétaire suit son activité sur un écran." fetchpriority="high" decoding="async" />
             </div>
-            <div class="lp-pos-body">
-              <div>
-                <div class="lp-pos-floor-title">
-                  <span>Plan de salle en direct</span>
-                  <span>6 tables</span>
-                </div>
-                <div class="lp-pos-tables">
-                  <div class="lp-table-tile is-busy">
-                    <strong>Table 1</strong>
-                    <span>En service · 14 500 F</span>
-                  </div>
-                  <div class="lp-table-tile">
-                    <strong>Table 2</strong>
-                    <span>Libre · 4 places</span>
-                  </div>
-                  <div class="lp-table-tile is-qr">
-                    <strong>Table 3 · QR</strong>
-                    <span>Commande reçue</span>
-                  </div>
-                  <div class="lp-table-tile is-busy">
-                    <strong>Terrasse 1</strong>
-                    <span>À encaisser · 9 000 F</span>
-                  </div>
-                  <div class="lp-table-tile">
-                    <strong>VIP 1</strong>
-                    <span>Libre · 6 places</span>
-                  </div>
-                  <div class="lp-table-tile is-qr">
-                    <strong>Livraison WA</strong>
-                    <span>Plateau · En cours</span>
-                  </div>
-                </div>
-              </div>
-
-              <div class="lp-pos-ticket">
-                <div class="lp-ticket-head">
-                  <span>Ticket #042 · Table 1</span>
-                  <span style="color:#059669;">Cuisine prête</span>
-                </div>
-                <div class="lp-ticket-lines">
-                  <div class="lp-ticket-line">
-                    <span>1× Thiéboudienne Royal</span>
-                    <strong class="mono">4 500 F</strong>
-                  </div>
-                  <div class="lp-ticket-line">
-                    <span>2× Poulet Yassa braisé</span>
-                    <strong class="mono">7 000 F</strong>
-                  </div>
-                  <div class="lp-ticket-line">
-                    <span>2× Jus de Bissap frais</span>
-                    <strong class="mono">2 000 F</strong>
-                  </div>
-                  <div class="lp-ticket-line">
-                    <span>1× Pastels maison (×6)</span>
-                    <strong class="mono">1 000 F</strong>
-                  </div>
-                </div>
-                <div class="lp-ticket-total">
-                  <span>Total à encaisser</span>
-                  <span class="mono">14 500 FCFA</span>
-                </div>
-                <div class="lp-pay-grid">
-                  <span class="lp-pay-pill is-cash">Espèces</span>
-                  <span class="lp-pay-pill is-wave">Wave</span>
-                  <span class="lp-pay-pill is-om">Orange Money</span>
-                  <span class="lp-pay-pill is-uba">Carte UBA</span>
+          </div>
+          <div class="vt-caption">
+            <p class="vt-kicker"><span>01</span> Salle</p>
+            <h3 class="vt-title">Tout votre établissement au même endroit</h3>
+            <p class="vt-text">Caisse, tables, commandes QR, cuisine, stocks et clôture de caisse : chaque poste travaille sur le même outil, en temps réel.</p>
+          </div>
+          <div class="vt-overlay">
+            <div class="vt-screen" data-quad="55.86,42.93 77.15,42.72 75.48,74.07 55.68,74.28" data-w="320" data-h="264">
+              <div class="vt-card vt-card--global">
+                <div class="vt-bar"><span class="vt-logo" aria-hidden="true">RG</span><span>MyRestoGest</span><span class="vt-pill vt-pill--ok">Caisse ouverte</span></div>
+                <div class="vt-tiles">
+                  <div class="vt-tile vt-a1"><b>Caisse</b><span>3 tickets en cours</span></div>
+                  <div class="vt-tile vt-a2"><b>Tables &amp; QR</b><span>6 tables occupées</span></div>
+                  <div class="vt-tile vt-tile--hl vt-a3"><b>Cuisine</b><span>1 commande QR reçue</span></div>
+                  <div class="vt-tile vt-a4"><b>Stocks</b><span>2 alertes</span></div>
+                  <div class="vt-tile vt-a5"><b>Clôture Z</b><span>Espèces · Wave · OM</span></div>
+                  <div class="vt-tile vt-a6"><b>Équipe</b><span>Rôles et accès</span></div>
                 </div>
               </div>
             </div>
           </div>
-
-          <div class="lp-mockup-phone" aria-hidden="true">
-            <div class="lp-phone-screen">
-              <div class="lp-phone-notch"></div>
-              <div class="lp-phone-header">
-                <strong>Menu Digital · Table 3</strong>
-                <span class="lp-phone-badge">QR actif</span>
-              </div>
-              <div class="lp-phone-dish">
-                <div>
-                  <strong>Poulet Yassa</strong>
-                  <span>+ Riz blanc, piment</span>
-                </div>
-                <strong class="mono">3 500 F</strong>
-              </div>
-              <div class="lp-phone-dish">
-                <div>
-                  <strong>Dibi d’Agneau</strong>
-                  <span>+ Alloco, moutarde</span>
-                </div>
-                <strong class="mono">5 500 F</strong>
-              </div>
-              <div class="lp-phone-dish">
-                <div>
-                  <strong>Jus de Bouye</strong>
-                  <span>Bien glacé</span>
-                </div>
-                <strong class="mono">1 000 F</strong>
-              </div>
-              <div class="lp-phone-cta">Envoyer en cuisine · 10 000 F</div>
+        </div>
+        <div class="vt-scene" data-scene="1" data-cap="br" style="--ox:47.30%;--oy:64.91%" role="group" aria-roledescription="scène" aria-label="02 sur 06 : Menu QR" aria-hidden="true" inert>
+          <div class="vt-frame">
+            <div class="vt-camera">
+              <img class="vt-img" data-src="/img/vitrine/02-menu-qr-1200.0b7dd8c8.webp" data-srcset="/img/vitrine/02-menu-qr-800.82b580bc.webp 800w, /img/vitrine/02-menu-qr-1200.0b7dd8c8.webp 1200w, /img/vitrine/02-menu-qr-1600.138b5eb4.webp 1600w" sizes="(min-width: 1224px) 1152px, (min-width: 641px) calc(100vw - 48px), calc(100vw - 32px)" width="1600" height="900" alt="À table, un client scanne le QR code et consulte le menu du restaurant sur son téléphone." decoding="async" />
             </div>
           </div>
+          <div class="vt-caption">
+            <p class="vt-kicker"><span>02</span> Menu QR</p>
+            <h3 class="vt-title">Le client commande depuis sa table</h3>
+            <p class="vt-text">Il scanne le QR, choisit ses plats et envoie la commande en cuisine. Aucun paiement à cette étape : l’addition se règle ensuite avec l’équipe.</p>
+            <div class="vt-qr">
+              <svg class="vt-qr-svg" role="img" aria-label="QR code du menu de démonstration" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 33 33" shape-rendering="crispEdges"><path fill="#ffffff" d="M0 0h33v33H0z"/><path stroke="#0f172a" d="M2 2.5h7m3 0h2m2 0h1m2 0h3m2 0h7M2 3.5h1m5 0h1m2 0h1m2 0h1m3 0h3m1 0h1m1 0h1m5 0h1M2 4.5h1m1 0h3m1 0h1m2 0h3m2 0h2m1 0h1m1 0h2m1 0h1m1 0h3m1 0h1M2 5.5h1m1 0h3m1 0h1m2 0h2m2 0h1m2 0h1m5 0h1m1 0h3m1 0h1M2 6.5h1m1 0h3m1 0h1m2 0h2m6 0h2m3 0h1m1 0h3m1 0h1M2 7.5h1m5 0h1m1 0h1m2 0h2m2 0h5m2 0h1m5 0h1M2 8.5h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7M12 9.5h2m1 0h1m1 0h5M2 10.5h1m2 0h1m1 0h2m1 0h1m1 0h2m2 0h1m1 0h1m4 0h1m1 0h1M6 11.5h1m2 0h1m1 0h1m2 0h2m1 0h2m3 0h1m1 0h1m2 0h1m2 0h1M2 12.5h3m1 0h3m3 0h6m3 0h2m2 0h5M2 13.5h1m4 0h1m2 0h1m1 0h2m1 0h1m2 0h1m1 0h1m3 0h2m2 0h2M3 14.5h3m2 0h1m2 0h2m1 0h1m1 0h4m1 0h4m2 0h1m1 0h2M4 15.5h3m2 0h1m4 0h6m1 0h1M4 16.5h2m2 0h5m1 0h3m2 0h1m3 0h3m1 0h4M6 17.5h2m1 0h3m6 0h6m1 0h1m1 0h1m1 0h1M3 18.5h1m2 0h3m1 0h2m1 0h3m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m3 0h1M3 19.5h1m1 0h2m3 0h3m2 0h2m1 0h2m3 0h3m1 0h1m2 0h1M2 20.5h1m1 0h2m1 0h2m2 0h1m2 0h1m1 0h1m2 0h1m3 0h1m1 0h2m2 0h2M4 21.5h1m5 0h1m1 0h1m3 0h2m1 0h1m1 0h1m3 0h2m2 0h2M2 22.5h1m2 0h1m2 0h3m6 0h2m3 0h5m1 0h1M10 23.5h4m2 0h1m1 0h3m1 0h1m3 0h1m1 0h3M2 24.5h7m2 0h4m3 0h1m3 0h1m1 0h1m1 0h1m2 0h1M2 25.5h1m5 0h1m1 0h1m2 0h2m1 0h3m1 0h1m1 0h1m3 0h3M2 26.5h1m1 0h3m1 0h1m2 0h3m4 0h3m1 0h5m3 0h1M2 27.5h1m1 0h3m1 0h1m1 0h4m1 0h1m5 0h1m2 0h1m1 0h4M2 28.5h1m1 0h3m1 0h1m3 0h1m3 0h1m1 0h2m1 0h1m4 0h3m1 0h1M2 29.5h1m5 0h1m5 0h1m2 0h6m6 0h1M2 30.5h7m1 0h1m1 0h3m4 0h1m2 0h4m1 0h1m1 0h1"/></svg>
 
-          <div class="lp-hero-fade-bottom"></div>
+              <p><b>Scannez pour essayer</b> le vrai menu de la démo sur votre téléphone.</p>
+            </div>
+          </div>
+          <div class="vt-overlay">
+            <div class="vt-screen vt-screen--phone" data-quad="46.77,51.22 53.35,52.82 47.97,78.85 41.09,76.73" data-w="120" data-h="280">
+              <div class="vt-card vt-card--phone">
+                <div class="vt-phone-head"><b>Menu · Table 04</b></div>
+                <div class="vt-dish vt-a1"><span>Poulet yassa</span><b class="vt-mono">3 500 F</b><em>× 2</em></div>
+                <div class="vt-dish vt-a2"><span>Jus de bissap</span><b class="vt-mono">1 000 F</b><em>× 1</em></div>
+                <div class="vt-phone-total vt-a3"><span>Total</span><b class="vt-mono">8 000 F</b></div>
+                <div class="vt-swap">
+                  <span class="vt-send vt-swap-a">✅ Confirmer et envoyer en cuisine</span>
+                  <span class="vt-sent vt-swap-b">Commande envoyée · Reçue</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="vt-scene" data-scene="2" data-cap="tl" style="--ox:36.18%;--oy:66.16%" role="group" aria-roledescription="scène" aria-label="03 sur 06 : Cuisine" aria-hidden="true" inert>
+          <div class="vt-frame">
+            <div class="vt-camera">
+              <img class="vt-img" data-src="/img/vitrine/03-cuisine-commande-1200.72f15c22.webp" data-srcset="/img/vitrine/03-cuisine-commande-800.29730e08.webp 800w, /img/vitrine/03-cuisine-commande-1200.72f15c22.webp 1200w, /img/vitrine/03-cuisine-commande-1600.4ddf0629.webp 1600w" sizes="(min-width: 1224px) 1152px, (min-width: 641px) calc(100vw - 48px), calc(100vw - 32px)" width="1600" height="900" alt="En cuisine, la responsable valide une commande sur l’écran, le chef cuisine et le serveur emporte les plats." decoding="async" />
+            </div>
+          </div>
+          <div class="vt-caption">
+            <p class="vt-kicker"><span>03</span> Cuisine</p>
+            <h3 class="vt-title">Commande RG-2026-00024 · Table 04</h3>
+            <p class="vt-text">La commande arrive sur l’écran cuisine. On l’accepte, on lance la préparation, puis on la passe « Prête à servir » : le serveur sait quand partir.</p>
+          </div>
+          <div class="vt-overlay">
+            <div class="vt-screen" data-quad="34.71,57.25 40.22,60.20 38.20,74.90 31.58,72.29" data-w="128" data-h="200">
+              <div class="vt-card vt-card--kds">
+                <div class="vt-kds-head"><b>Commandes QR</b></div>
+                <div class="vt-kds-id">RG-2026-00024 · Table 04</div>
+                <div class="vt-kds-line vt-a1">2× Poulet yassa</div>
+                <div class="vt-kds-line vt-a2">1× Jus de bissap</div>
+                <div class="vt-seq vt-status">
+                  <span class="vt-st vt-st--new vt-s1">Reçue</span>
+                  <span class="vt-st vt-st--ok vt-s2">Acceptée</span>
+                  <span class="vt-st vt-st--prep vt-s3">En préparation</span>
+                  <span class="vt-st vt-st--ready vt-s4">Prête à servir</span>
+                </div>
+                <div class="vt-seq vt-kds-actions">
+                  <span class="vt-btn vt-btn--ok vt-s1">✓ Accepter</span>
+                  <span class="vt-btn vt-btn--fire vt-s2">🔥 Lancer préparation</span>
+                  <span class="vt-btn vt-btn--fire vt-s3">🔔 Prête à servir</span>
+                  <span class="vt-btn vt-btn--done vt-s4">🍽️ Marquer servie</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="vt-scene" data-scene="3" data-cap="tl" style="--ox:46.83%;--oy:64.38%" role="group" aria-roledescription="scène" aria-label="04 sur 06 : Caisse" aria-hidden="true" inert>
+          <div class="vt-frame">
+            <div class="vt-camera">
+              <img class="vt-img" data-src="/img/vitrine/04-caisse-table-1200.1171adf2.webp" data-srcset="/img/vitrine/04-caisse-table-800.1a5a6377.webp 800w, /img/vitrine/04-caisse-table-1200.1171adf2.webp 1200w, /img/vitrine/04-caisse-table-1600.09cd538d.webp 1600w" sizes="(min-width: 1224px) 1152px, (min-width: 641px) calc(100vw - 48px), calc(100vw - 32px)" width="1600" height="900" alt="Encaissement à table : la caissière valide le paiement sur l’écran de caisse, le client paie et le ticket s’imprime." decoding="async" />
+            </div>
+          </div>
+          <div class="vt-caption">
+            <p class="vt-kicker"><span>04</span> Caisse</p>
+            <h3 class="vt-title">Encaissement en quelques secondes</h3>
+            <p class="vt-text">Espèces, Wave, Orange Money ou carte : la caisse calcule la monnaie à rendre et imprime le ticket (58 ou 80 mm).</p>
+          </div>
+          <div class="vt-overlay">
+            <div class="vt-screen" data-quad="39.34,51.96 56.43,54.25 55.51,76.80 36.03,74.51" data-w="300" data-h="230">
+              <div class="vt-card vt-card--pos">
+                <div class="vt-bar"><b>Caisse · Table 04</b><span class="vt-pill">Ticket ouvert</span></div>
+                <div class="vt-line vt-a1"><span>2× Poulet yassa</span><b class="vt-mono">7 000</b></div>
+                <div class="vt-line vt-a2"><span>1× Jus de bissap</span><b class="vt-mono">1 000</b></div>
+                <div class="vt-total vt-a3"><span>Total</span><b class="vt-mono">8 000 FCFA</b></div>
+                <div class="vt-pays">
+                  <span>Espèces</span><span class="vt-pay-on">Wave</span><span>Orange Money</span><span>Carte</span>
+                </div>
+                <div class="vt-swap">
+                  <span class="vt-btn vt-btn--ok vt-swap-a">Encaisser 8 000 FCFA</span>
+                  <span class="vt-btn vt-btn--done vt-swap-b">Payé · ticket imprimé ✓</span>
+                </div>
+              </div>
+            </div>
+            <div class="vt-screen vt-screen--ticket" data-quad="57.83,77.25 65.37,77.25 65.37,85.75 57.83,85.75" data-w="120" data-h="136">
+              <div class="vt-ticket" aria-hidden="true">
+                <div class="vt-ticket-paper">
+                  <b>Le Palais Gourmand</b>
+                  <span>Table 04 · Ticket 0142</span>
+                  <i></i>
+                  <span class="vt-tl"><em>2× Poulet yassa</em><em>7 000</em></span>
+                  <span class="vt-tl"><em>1× Jus de bissap</em><em>1 000</em></span>
+                  <i></i>
+                  <span class="vt-tl"><em><b>Total</b></em><em><b>8 000</b></em></span>
+                  <span class="vt-tl"><em>Wave</em><em>8 000</em></span>
+                  <span class="vt-thanks">Merci de votre visite</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="vt-scene" data-scene="4" data-cap="br" style="--ox:51.05%;--oy:63.89%" role="group" aria-roledescription="scène" aria-label="05 sur 06 : Stocks" aria-hidden="true" inert>
+          <div class="vt-frame">
+            <div class="vt-camera">
+              <img class="vt-img" data-src="/img/vitrine/05-stocks-alertes-1200.b65ad81d.webp" data-srcset="/img/vitrine/05-stocks-alertes-800.04ca5573.webp 800w, /img/vitrine/05-stocks-alertes-1200.b65ad81d.webp 1200w, /img/vitrine/05-stocks-alertes-1600.5ba6a0af.webp 1600w" sizes="(min-width: 1224px) 1152px, (min-width: 641px) calc(100vw - 48px), calc(100vw - 32px)" width="1600" height="900" alt="Dans la réserve, le responsable vérifie les niveaux de stock et les alertes sur sa tablette." decoding="async" />
+            </div>
+          </div>
+          <div class="vt-caption">
+            <p class="vt-kicker"><span>05</span> Stocks</p>
+            <h3 class="vt-title">Une alerte avant la rupture</h3>
+            <p class="vt-text">Chaque produit a son seuil d’alerte. Sous le seuil, il passe en « Stock bas » ; à zéro, en « Rupture ». Vous commandez avant de manquer.</p>
+          </div>
+          <div class="vt-overlay">
+            <div class="vt-screen" data-quad="45.88,53.59 59.04,55.56 57.28,75.49 42.02,70.92" data-w="260" data-h="206">
+              <div class="vt-card vt-card--stock">
+                <div class="vt-bar"><b>Stocks &amp; Alertes</b><span class="vt-pill vt-pill--warn">2 alertes</span></div>
+                <div class="vt-srow vt-a1"><span>Huile d’arachide</span><em class="vt-mono">2 L / seuil 5 L</em><span class="vt-tag vt-tag--low">Stock bas</span></div>
+                <div class="vt-srow vt-a2"><span>Riz brisé</span><em class="vt-mono">0 kg / seuil 10 kg</em><span class="vt-tag vt-tag--out">Rupture</span></div>
+                <div class="vt-srow vt-a3"><span>Oignons</span><em class="vt-mono">18 kg / seuil 5 kg</em><span class="vt-tag vt-tag--ok">OK</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="vt-scene" data-scene="5" data-cap="br" style="--ox:56.48%;--oy:49.25%" role="group" aria-roledescription="scène" aria-label="06 sur 06 : Bilan" aria-hidden="true" inert>
+          <div class="vt-frame">
+            <div class="vt-camera">
+              <img class="vt-img" data-src="/img/vitrine/06-tableau-de-bord-1200.d938fa27.webp" data-srcset="/img/vitrine/06-tableau-de-bord-800.ca6b5082.webp 800w, /img/vitrine/06-tableau-de-bord-1200.d938fa27.webp 1200w, /img/vitrine/06-tableau-de-bord-1600.9d554d21.webp 1600w" sizes="(min-width: 1224px) 1152px, (min-width: 641px) calc(100vw - 48px), calc(100vw - 32px)" width="1600" height="900" alt="Dans son bureau, le propriétaire consulte le tableau de bord de son restaurant sur un ordinateur." decoding="async" />
+            </div>
+          </div>
+          <div class="vt-caption">
+            <p class="vt-kicker"><span>06</span> Bilan</p>
+            <h3 class="vt-title">Vos chiffres du jour, en un coup d’œil</h3>
+            <p class="vt-text">Chiffre d’affaires, comparaison avec la veille, panier moyen et répartition des paiements : vous pilotez sans attendre la fin du mois.</p>
+            <button type="button" class="lp-btn lp-btn-primary vt-cta" data-open-auth="register">Commencer l’essai</button>
+          </div>
+          <div class="vt-overlay">
+            <div class="vt-screen" data-quad="44.93,34.25 68.20,33.92 67.57,66.60 45.22,62.22" data-w="370" data-h="250">
+              <div class="vt-card vt-card--dash">
+                <div class="vt-bar"><b>Tableau de bord · Aujourd’hui</b></div>
+                <div class="vt-kpis">
+                  <div class="vt-kpi vt-a1"><span>CA aujourd’hui (37)</span><b class="vt-mono">248 500 F</b></div>
+                  <div class="vt-kpi vt-a2"><span>vs hier</span><b class="vt-mono vt-up">+12 %</b></div>
+                  <div class="vt-kpi vt-a3"><span>Panier moyen</span><b class="vt-mono">6 716 F</b></div>
+                </div>
+                <div class="vt-paybar vt-a4" aria-hidden="true"><i style="--p:38%"></i><i style="--p:34%"></i><i style="--p:18%"></i><i style="--p:10%"></i></div>
+                <div class="vt-paylegend vt-a4"><span>Espèces 38 %</span><span>Wave 34 %</span><span>OM 18 %</span><span>Carte 10 %</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+          </div>
+          <div class="vt-nav">
+            <ol class="vt-steps" aria-label="Choisir une scène">
+          <li><button type="button" class="vt-step is-active" data-go="0" aria-label="Scène 01 : Salle" aria-current="step"><span class="vt-step-n">01</span><span class="vt-step-l">Salle</span><span class="vt-step-bar" aria-hidden="true"><i></i></span></button></li>
+          <li><button type="button" class="vt-step" data-go="1" aria-label="Scène 02 : Menu QR"><span class="vt-step-n">02</span><span class="vt-step-l">Menu QR</span><span class="vt-step-bar" aria-hidden="true"><i></i></span></button></li>
+          <li><button type="button" class="vt-step" data-go="2" aria-label="Scène 03 : Cuisine"><span class="vt-step-n">03</span><span class="vt-step-l">Cuisine</span><span class="vt-step-bar" aria-hidden="true"><i></i></span></button></li>
+          <li><button type="button" class="vt-step" data-go="3" aria-label="Scène 04 : Caisse"><span class="vt-step-n">04</span><span class="vt-step-l">Caisse</span><span class="vt-step-bar" aria-hidden="true"><i></i></span></button></li>
+          <li><button type="button" class="vt-step" data-go="4" aria-label="Scène 05 : Stocks"><span class="vt-step-n">05</span><span class="vt-step-l">Stocks</span><span class="vt-step-bar" aria-hidden="true"><i></i></span></button></li>
+          <li><button type="button" class="vt-step" data-go="5" aria-label="Scène 06 : Bilan"><span class="vt-step-n">06</span><span class="vt-step-l">Bilan</span><span class="vt-step-bar" aria-hidden="true"><i></i></span></button></li>
+            </ol>
+            <div class="vt-controls">
+              <button type="button" class="vt-ctrl" data-prev aria-label="Scène précédente"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="vt-ctrl-l">Précédent</span></button>
+              <button type="button" class="vt-ctrl vt-play" data-toggle aria-pressed="false"><svg class="vt-ico-pause" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><svg class="vt-ico-play" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg><span class="vt-play-l">Pause</span></button>
+              <button type="button" class="vt-ctrl" data-next aria-label="Scène suivante"><span class="vt-ctrl-l">Suivant</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            </div>
+          </div>
+          <p class="vt-sr" aria-live="polite" aria-atomic="true" data-live></p>
+          <p class="vt-note">Données de démonstration. Images d’illustration.</p>
         </div>
       </div>
     </section>
@@ -788,7 +882,7 @@
           </div>
 
           <div class="lp-footer-col">
-            <h4>Fonctionnalités</h4>
+            <h3>Fonctionnalités</h3>
             <ul class="lp-footer-links">
               <li><a href="#fonctionnalites">Caisse &amp; Clôture Z</a></li>
               <li><a href="#menu-qr">Menu QR Code</a></li>
@@ -798,7 +892,7 @@
           </div>
 
           <div class="lp-footer-col">
-            <h4>Pays &amp; Devises</h4>
+            <h3>Pays &amp; Devises</h3>
             <ul class="lp-footer-links">
               <li><a href="#tarifs">🇸🇳 Sénégal (FCFA / XOF)</a></li>
               <li><a href="#tarifs">🇬🇳 Guinée (GNF)</a></li>
@@ -806,7 +900,7 @@
           </div>
 
           <div class="lp-footer-col">
-            <h4>Contact</h4>
+            <h3>Contact</h3>
             <ul class="lp-footer-links">
               <li>
                 <a href="https://wa.me/221788979342?text=Bonjour%20MyRestoGest%2C%20je%20souhaite%20des%20informations%20pour%20mon%20%C3%A9tablissement."
@@ -825,7 +919,7 @@
           </div>
 
           <div class="lp-footer-col">
-            <h4>Légal</h4>
+            <h3>Légal</h3>
             <ul class="lp-footer-links">
               <li><a href="/mentions-legales">Mentions légales</a></li>
               <li><a href="/cgu">CGU</a></li>
@@ -1207,8 +1301,9 @@
     </div>
   </div>
 
-  <script type="module" src="/js/app.js?v=20261216"></script>
-  <script type="module" src="/js/landing.js?v=20261216"></script>
+  <script type="module" src="/js/app.js?v=20261217"></script>
+  <script type="module" src="/js/landing.js?v=20261217"></script>
+  <script src="/js/vitrine.js?v=20261217" defer></script>
 </body>
 
 </html>

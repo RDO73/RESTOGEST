@@ -20,3 +20,6 @@ coverage/
 .vitest/
 .vercel/
 .neon
+
+# Originaux des images de la vitrine (lourds, jamais commités ni servis)
+assets-src/

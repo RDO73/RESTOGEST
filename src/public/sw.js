@@ -2,7 +2,7 @@
 // Les requêtes /api/* et /health passent systématiquement par le réseau (aucune vente hors-ligne simulée).
 // ASSET_VERSION doit rester identique au paramètre ?v= utilisé dans index.html : les URLs
 // mises en cache correspondent ainsi exactement à celles demandées par la page.
-const ASSET_VERSION = '20261216';
+const ASSET_VERSION = '20261217';
 const CACHE_NAME = `myrestogest-shell-${ASSET_VERSION}`;
 const SHELL_ASSETS = [
   '/',
@@ -53,6 +53,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/health')) return;
+  // Images de la vitrine : noms versionnés et cache HTTP long, inutile de les copier dans le cache de l'application
+  if (url.pathname.startsWith('/img/vitrine/')) return;
 
   // Network-first avec repli sur le cache local pour l'interface statique
   event.respondWith(
