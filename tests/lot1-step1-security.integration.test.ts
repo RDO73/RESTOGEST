@@ -545,7 +545,12 @@ describe('Lot 1 / étape 1 — failles fermées', () => {
     const draft = await api('/api/sales', { method: 'POST', token: cashier.token, body: {} });
     const draftId = draft.body.data.id;
     expect((await api(`/api/sales/${draftId}/items`, { method: 'POST', token: cashier.token, body: { productId, quantity: 2 } })).status).toBe(201);
-    expect((await api(`/api/sales/${draftId}`, { method: 'PUT', token: cashier.token, body: { discountAmount: 1500 } })).status).toBe(200);
+    // Ticket ouvert : le caissier ne peut pas enregistrer la remise au-delà de son plafond…
+    const putStep = await api(`/api/sales/${draftId}`, { method: 'PUT', token: cashier.token, body: { discountAmount: 1500 } });
+    expect(putStep.status).toBe(403);
+    expect(putStep.body.error.code).toBe('DISCOUNT_APPROVAL_REQUIRED');
+    // …et si un compte autorisé l'a posée, le caissier ne peut pas pour autant l'encaisser
+    expect((await api(`/api/sales/${draftId}`, { method: 'PUT', token: ownerA, body: { discountAmount: 1500 } })).status).toBe(200);
     const payStep = await api(`/api/sales/${draftId}/payments`, {
       method: 'POST',
       token: cashier.token,
