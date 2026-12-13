@@ -2961,6 +2961,7 @@ function bindPos() {
 
       try {
         const itemId = btn.dataset.stepItem;
+        if (String(itemId).startsWith('draft-')) return; // ligne de panier en cours d'enregistrement
         if (nextQty > 0) {
           await apiFetch(`/api/sales/${state.activeSale.id}/items/${itemId}`, {
             method: 'PUT',
@@ -2999,6 +3000,7 @@ function bindPos() {
         renderRoute();
         return;
       }
+      if (String(btn.dataset.delSaleItem).startsWith('draft-')) return; // ligne de panier en cours d'enregistrement
       try {
         await apiFetch(`/api/sales/${state.activeSale.id}/items/${btn.dataset.delSaleItem}`, {
           method: 'DELETE',
@@ -3128,6 +3130,8 @@ function bindPos() {
       state.draftCart = createEmptyDraftCart();
       state.posTenderedOverride = null;
       showToast(`Ticket ${created.data.invoice_number} enregistré en attente`, 'success');
+      // Lignes du ticket affichées tout de suite avec leurs vrais identifiants (et non ceux du panier)
+      renderRoute();
       await refreshAllData();
     } catch (err) {
       showToast(err.message, 'error');
