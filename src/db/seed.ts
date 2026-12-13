@@ -1,3 +1,4 @@
+import { describeErrorForLog } from './pg-resilience.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,7 +34,7 @@ async function runSeed() {
     }
     console.log('[SEED] Données de démonstration injectées avec succès !');
   } catch (error) {
-    console.error('[SEED ERROR]', error);
+    console.error('[SEED ERROR]', describeErrorForLog(error));
     process.exit(1);
   } finally {
     await adminPool.end();

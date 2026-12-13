@@ -61,7 +61,7 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { key: 'pos:pay', label: 'Encaisser et finaliser des ventes', group: '7. Ventes (POS)' },
   { key: 'sales:cancel', label: 'Annuler une vente non encaissée', group: '7. Ventes (POS)' },
   { key: 'sales:refund', label: 'Annuler / rembourser une vente déjà encaissée (motif obligatoire)', group: '7. Ventes (POS)' },
-  { key: 'sales:discount_override', label: 'Accorder une remise au-delà du plafond (10 %)', group: '7. Ventes (POS)' },
+  { key: 'sales:discount_override', label: 'Accorder une remise au-delà du plafond (10 %) ou modifier le prix d’un article', group: '7. Ventes (POS)' },
   { key: 'qr_orders:read', label: 'Consulter commandes QR & écran cuisine (KDS)', group: '8. Commandes & Cuisine' },
   { key: 'qr_orders:write', label: 'Traiter commandes cuisine & appels serveur', group: '8. Commandes & Cuisine' },
   { key: 'tables:read', label: 'Consulter le plan de salle & les QR Codes', group: '9. Tables & QR Codes' },

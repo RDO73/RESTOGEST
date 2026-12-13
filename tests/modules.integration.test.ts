@@ -647,38 +647,44 @@ describe('Modules Métiers Backend RESTOGEST V1', () => {
     expect(proPlan).toBeDefined();
 
     // B. Multi-devises XOF -> GNF -> XOF
-    const gnfRes = await fetch(`${baseUrl}/api/subscriptions/company-settings`, {
+    const gnfRes = await fetch(`${baseUrl}/api/subscriptions/settings`, {
       method: 'PUT',
       headers: v11Headers,
-      body: JSON.stringify({ currency: 'GNF' }),
+      body: JSON.stringify({ country: 'GN', currency: 'GNF' }),
     });
     const gnfJson = await gnfRes.json();
     expect(gnfRes.status).toBe(200);
     expect(gnfJson.data.currency).toBe('GNF');
 
-    const xofRes = await fetch(`${baseUrl}/api/subscriptions/company-settings`, {
+    const xofRes = await fetch(`${baseUrl}/api/subscriptions/settings`, {
       method: 'PUT',
       headers: v11Headers,
-      body: JSON.stringify({ currency: 'XOF' }),
+      body: JSON.stringify({ country: 'SN', currency: 'XOF' }),
     });
     expect(xofRes.status).toBe(200);
 
     // C. Checkout Wave -> enregistre une demande en attente de validation Super-Admin (jamais d'auto-activation directe)
-    const checkoutRes = await fetch(`${baseUrl}/api/subscriptions/checkout`, {
+    const checkoutRes = await fetch(`${baseUrl}/api/subscriptions/transactions`, {
       method: 'POST',
       headers: v11Headers,
       body: JSON.stringify({
-        planId: proPlan.id,
+        planCode: proPlan.code || 'PRO',
         billingPeriod: 'yearly',
         paymentMethod: 'wave',
-        payerReference: '+221770000001',
+        payerPhone: '+221770000001',
+        manualReference: 'WAVE-MODULES-001',
       }),
     });
     const checkoutJson = await checkoutRes.json();
     expect(checkoutRes.status).toBe(201);
-    expect(checkoutJson.data.subscription.status).toBe('pending_payment');
     expect(checkoutJson.data.transaction.status).toBe('pending');
-    expect(checkoutJson.data.licenseReference).toMatch(/^LIC-RG-/);
+    expect(checkoutJson.data.transaction.transaction_ref).toMatch(/^TX-SAAS-/);
+    const subAfterCheckout = await (await fetch(`${baseUrl}/api/subscriptions/current`, { headers: v11Headers })).json();
+    expect(subAfterCheckout.data.subscription.status).not.toBe('active');
+
+    // Les anciennes routes sans écran n'existent plus
+    expect((await fetch(`${baseUrl}/api/subscriptions/checkout`, { method: 'POST', headers: v11Headers, body: '{}' })).status).toBe(404);
+    expect((await fetch(`${baseUrl}/api/subscriptions/company-settings`, { method: 'PUT', headers: v11Headers, body: '{}' })).status).toBe(404);
 
     // D. Rapport Z détaillé (Wave + Orange Money)
     await fetch(`${baseUrl}/api/cash/sessions/open`, {

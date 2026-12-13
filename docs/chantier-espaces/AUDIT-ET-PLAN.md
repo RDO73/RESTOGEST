@@ -225,7 +225,7 @@ Toutes ces routes passent par la RLS ✔.
   - pour le reste : `tables:write` ✔.
 
 **Abonnement (`/api/subscriptions`), après `requireAuth`**
-- `PUT /settings`, `PUT /company-settings`, `POST /checkout` : `settings:manage` ✔.
+- `PUT /settings` : `settings:manage` ✔ (`PUT /company-settings` et `POST /checkout`, sans écran, supprimées le 13/12/2026 ; paiement par `POST /transactions`, `subscription:manage`).
 - `POST /validate-promo`, `GET /current`, `POST /transactions`, `GET /invoices/:id` : **Auth seul**. N'importe quel employé peut créer une transaction d'abonnement, ce qui **abandonne** la transaction en attente du propriétaire portant le même code promo (faille M3). Sur `/invoices/:id`, le contrôle d'accès laisse passer tout rôle `owner`, c'est-à-dire tous les propriétaires de restaurant : **accès aux factures d'autres entreprises** (faille H1).
 - `/admin/*` (14 routes) : `ensurePlatformAdminAccess` (Super-Admin, identifiant fixe) ✔.
 

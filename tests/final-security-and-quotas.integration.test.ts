@@ -264,26 +264,31 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
     expect(blockedEstablishmentsDuringReaccept.status).toBe(403);
     expect(blockedEstablishmentsDuringReaccept.body.error.code).toBe('TERMS_REACCEPTANCE_REQUIRED');
 
-    const blockedOpSettingsDuringReaccept = await api('/api/subscriptions/company-settings', {
+    // L'écran Abonnement (PUT /api/subscriptions/settings) n'accepte jamais de paramètre d'exploitation
+    // (nom, TVA, stock négatif) : refusé, rien n'est modifié.
+    const nameBeforeReaccept = (await adminPoolRef!.query(`SELECT name, allow_negative_stock FROM public.companies WHERE id = $1`, [registeredCompanyId])).rows[0];
+    const blockedOpSettingsDuringReaccept = await api('/api/subscriptions/settings', {
       method: 'PUT',
       token: registeredToken,
       body: {
+        country: 'SN',
         currency: 'XOF',
         name: 'Tentative Renommage Sans Réacceptation',
         allowNegativeStock: true,
       },
     });
-    expect(blockedOpSettingsDuringReaccept.status).toBe(403);
-    expect(blockedOpSettingsDuringReaccept.body.error.code).toBe('TERMS_REACCEPTANCE_REQUIRED');
+    expect(blockedOpSettingsDuringReaccept.status).toBe(400);
+    const nameAfterReaccept = (await adminPoolRef!.query(`SELECT name, allow_negative_stock FROM public.companies WHERE id = $1`, [registeredCompanyId])).rows[0];
+    expect(nameAfterReaccept).toEqual(nameBeforeReaccept);
 
     // En revanche, les consultations GET et les paramètres de facturation pure (devise) restent autorisés
     const allowedGetDuringReaccept = await api('/api/catalog/products', { token: registeredToken });
     expect(allowedGetDuringReaccept.status).toBe(200);
 
-    const allowedBillingCurrencyDuringReaccept = await api('/api/subscriptions/company-settings', {
+    const allowedBillingCurrencyDuringReaccept = await api('/api/subscriptions/settings', {
       method: 'PUT',
       token: registeredToken,
-      body: { currency: 'XOF' },
+      body: { country: 'SN', currency: 'XOF' },
     });
     expect(allowedBillingCurrencyDuringReaccept.status).toBe(200);
 
@@ -454,7 +459,7 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
     expect(prodAfterExtend.status).toBe(201);
   });
 
-  it('3. SÉCURISATION DE POST /api/subscriptions/checkout : aucune activation immédiate sans validation Super-Admin et idempotence contre la double validation', async () => {
+  it('3. SÉCURISATION DE POST /api/subscriptions/transactions (parcours Abonnement) : aucune activation immédiate sans validation Super-Admin et idempotence contre la double validation', async () => {
     // Faire expirer à nouveau l'essai pour vérifier que checkout ne réactive PAS tout seul l'abonnement
     await adminPoolRef!.query(
       `UPDATE public.company_subscriptions
@@ -466,22 +471,37 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
       [registeredSubId]
     );
 
-    // 3a. Appel à l'ancienne route POST /api/subscriptions/checkout -> crée une transaction 'pending', jamais 'active'
-    const checkoutRes = await api('/api/subscriptions/checkout', {
+    // 3a. Paiement depuis l'écran Abonnement (POST /api/subscriptions/transactions) -> transaction 'pending', jamais 'active'
+    const checkoutRes = await api('/api/subscriptions/transactions', {
       method: 'POST',
       token: registeredToken,
       body: {
+        countryCode: 'SN',
         planCode: 'ESSENTIEL',
         billingPeriod: 'monthly',
         paymentMethod: 'wave',
-        payerReference: 'WAVE-CHECKOUT-TEST-001',
+        paymentMode: 'manual_proof',
+        payerPhone: '+221770000001',
+        manualReference: 'WAVE-CHECKOUT-TEST-001',
       },
     });
     expect(checkoutRes.status).toBe(201);
+    expect(['manual_proof', 'pending_webhook']).toContain(checkoutRes.body.data.mode);
     expect(checkoutRes.body.data.transaction.status).toBe('pending');
-    expect(checkoutRes.body.data.subscription.status).toBe('pending_payment');
-    expect(checkoutRes.body.data.invoice_number).toBeNull();
-    const pendingTxId = checkoutRes.body.data.transaction_id;
+    expect(checkoutRes.body.data.invoice).toBeNull();
+    const subAfterCheckout = (await adminPoolRef!.query(`SELECT status FROM public.company_subscriptions WHERE id = $1`, [registeredSubId])).rows[0];
+    expect(subAfterCheckout.status).toBe('pending_payment');
+    const pendingTxId = checkoutRes.body.data.transaction.id;
+
+    // Même en demandant une passerelle instantanée, rien n'est activé sans validation
+    const instantAttempt = await api('/api/subscriptions/transactions', {
+      method: 'POST',
+      token: registeredToken,
+      body: { planCode: 'ENTREPRISE', billingPeriod: 'yearly', paymentMethod: 'card_visa_uba', paymentMode: 'instant_gateway', manualReference: 'CARTE-TEST-001' },
+    });
+    expect(instantAttempt.status).toBe(201);
+    expect(instantAttempt.body.data.transaction.status).toBe('pending');
+    expect((await adminPoolRef!.query(`SELECT status, plan_code FROM public.company_subscriptions WHERE id = $1`, [registeredSubId])).rows[0].status).toBe('pending_payment');
 
     // Tant que le Super-Admin n'a pas validé, l'établissement expiré reste en Mode Lecture Seule (403)
     const stillReadOnly = await api('/api/sales', {
@@ -1126,7 +1146,7 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
     expect(staffLogin2.body.data.role.code).toBe('cashier');
   });
 
-  it('7. HÉRITAGE DU PLAN ENTREPRISE MULTI-SITES & PÉRIMÈTRE DE PUT /api/subscriptions/company-settings', async () => {
+  it('7. HÉRITAGE DU PLAN ENTREPRISE MULTI-SITES & PÉRIMÈTRE DE PUT /api/subscriptions/settings', async () => {
     // 7a. Vérifier qu'un employé non-propriétaire ne peut PAS créer de site supplémentaire même sur un établissement ENTREPRISE
     const empEmail = `caissier.multisite.${Date.now()}@myrestogest.com`;
     const empCreate = await api('/api/staff', {
@@ -1272,23 +1292,26 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
     expect(blockedSuspendedOnChildSite.status).toBe(403);
     expect(blockedSuspendedOnChildSite.body.error.code).toBe('SUBSCRIPTION_EXPIRED_READ_ONLY');
 
-    // 7g. Vérification du périmètre de PUT /api/subscriptions/company-settings en mode Lecture Seule :
-    // - Les paramètres opérationnels (name, defaultTaxRate, allowNegativeStock) sont BLOQUÉS (403 SUBSCRIPTION_EXPIRED_READ_ONLY)
-    const blockedOperationalSettings = await api('/api/subscriptions/company-settings', {
+    // 7g. Vérification du périmètre de PUT /api/subscriptions/settings (écran Abonnement) en mode Lecture Seule :
+    // - Les paramètres opérationnels (name, defaultTaxRate, allowNegativeStock) sont REFUSÉS et rien n'est modifié
+    const companyBeforeRO = (await adminPoolRef!.query(`SELECT name, default_tax_rate, allow_negative_stock FROM public.companies WHERE id = $1`, [registeredCompanyId])).rows[0];
+    const blockedOperationalSettings = await api('/api/subscriptions/settings', {
       method: 'PUT',
       token: registeredToken,
       body: {
+        country: 'SN',
         currency: 'XOF',
         name: 'Renommage Interdit En Lecture Seule',
         defaultTaxRate: 18,
         allowNegativeStock: true,
       },
     });
-    expect(blockedOperationalSettings.status).toBe(403);
-    expect(blockedOperationalSettings.body.error.code).toBe('SUBSCRIPTION_EXPIRED_READ_ONLY');
+    expect(blockedOperationalSettings.status).toBe(400);
+    const companyAfterRO = (await adminPoolRef!.query(`SELECT name, default_tax_rate, allow_negative_stock FROM public.companies WHERE id = $1`, [registeredCompanyId])).rows[0];
+    expect(companyAfterRO).toEqual(companyBeforeRO);
 
     // - Les paramètres de facturation pure (currency, country, whatsappPhone) restent AUTORISÉS (200) pour préparer le renouvellement
-    const allowedBillingSettings = await api('/api/subscriptions/company-settings', {
+    const allowedBillingSettings = await api('/api/subscriptions/settings', {
       method: 'PUT',
       token: registeredToken,
       body: {
@@ -1301,18 +1324,26 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
     expect(allowedBillingSettings.body.data.currency).toBe('GNF');
 
     // Remettre la devise en XOF et vérifier qu'un employé sans 'settings:manage' (cashier) est bloqué (403)
-    await api('/api/subscriptions/company-settings', {
+    await api('/api/subscriptions/settings', {
       method: 'PUT',
       token: registeredToken,
       body: { currency: 'XOF', country: 'SN' },
     });
 
-    const cashierSettingsAttempt = await api('/api/subscriptions/company-settings', {
+    const cashierSettingsAttempt = await api('/api/subscriptions/settings', {
       method: 'PUT',
       token: cashierToken,
-      body: { currency: 'GNF' },
+      body: { country: 'GN', currency: 'GNF' },
     });
     expect(cashierSettingsAttempt.status).toBe(403);
+
+    // …ni lancer un paiement d'abonnement depuis l'écran Abonnement (POST /api/subscriptions/transactions)
+    const cashierTransactionAttempt = await api('/api/subscriptions/transactions', {
+      method: 'POST',
+      token: cashierToken,
+      body: { planCode: 'ENTREPRISE', billingPeriod: 'yearly', paymentMethod: 'wave', manualReference: 'WAVE-CAISSIER-001' },
+    });
+    expect(cashierTransactionAttempt.status).toBe(403);
 
     // 7h. Changement de formule de l'abonnement principal (ENTREPRISE -> PRO) :
     // Le site secondaire reflète immédiatement la formule PRO et ses quotas (maxUsers: 10, maxTables: 50, maxProducts: 500)

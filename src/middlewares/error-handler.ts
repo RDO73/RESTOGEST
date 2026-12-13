@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
+import { describeErrorForLog, isConnectionLossError } from '../db/pg-resilience.js';
 
 /** Contraintes d'unicité de la base → champ du formulaire concerné et message en français clair. */
 const UNIQUE_CONSTRAINT_FIELDS: Record<string, { field: string; message: string }> = {
@@ -91,6 +92,17 @@ export function errorHandler(
     return;
   }
 
+  // Connexion à la base perdue en pleine requête (Neon, ECONNRESET…) : 503, l'utilisateur peut réessayer
+  if (isConnectionLossError(err)) {
+    console.error('[BASE] requête interrompue, connexion perdue :', describeErrorForLog(err));
+    res.status(503).json({
+      success: false,
+      code: 'DB_CONNECTION_LOST',
+      error: 'Connexion au serveur perdue, réessayez.',
+    });
+    return;
+  }
+
   // Erreurs levées par PostgreSQL
   if (err.code) {
     switch (err.code) {
@@ -163,7 +175,7 @@ export function errorHandler(
     }
   }
 
-  console.error('[UNHANDLED SERVER ERROR]', isProd ? err?.message || 'Internal error' : err);
+  console.error('[UNHANDLED SERVER ERROR]', describeErrorForLog(err));
 
   res.status(500).json({
     success: false,

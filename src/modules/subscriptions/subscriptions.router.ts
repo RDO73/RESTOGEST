@@ -11,11 +11,7 @@ import {
   computeConsolidatedMultiCurrencyFinances,
 } from './african-market.service.js';
 import { getPaymentProviderAdapter } from './providers/payment-adapters.js';
-import {
-  getUserTermsAcceptanceStatus,
-  resolveCompanySubscriptionState,
-} from './subscription-guard.service.js';
-import { DEMO_TENANT_ID } from '../../db/demo-seed.js';
+import { resolveCompanySubscriptionState } from './subscription-guard.service.js';
 import { hasPermission } from '../../auth/permissions.js';
 
 /** Erreurs de paiement d’abonnement liées à un champ du formulaire (ajout de `fields`, sans changer `error`). */
@@ -984,11 +980,16 @@ subscriptionsRouter.get('/current', async (req, res, next) => {
   }
 });
 
-const updateSettingsSchema = z.object({
-  country: z.string().min(2).max(10),
-  currency: z.string().min(2).max(10).optional(),
-  whatsappPhone: z.string().max(40).optional().nullable(),
-});
+// Paramètres de facturation de l'écran Abonnement (pays, devise, WhatsApp) : seuls champs acceptés,
+// y compris en lecture seule, pour permettre la régularisation. Les paramètres d'exploitation
+// (nom, TVA, stock négatif) ne passent jamais par cette route.
+const updateSettingsSchema = z
+  .object({
+    country: z.string().min(2).max(10),
+    currency: z.string().min(2).max(10).optional(),
+    whatsappPhone: z.string().max(40).optional().nullable(),
+  })
+  .strict();
 
 subscriptionsRouter.put('/settings', requirePermission('settings:manage'), async (req, res, next) => {
   try {
@@ -1024,113 +1025,6 @@ subscriptionsRouter.put('/settings', requirePermission('settings:manage'), async
       );
 
       return result.rows[0];
-    });
-    res.json({ data: updated });
-  } catch (err) {
-    next(err);
-  }
-});
-
-const updateCompanySettingsLegacySchema = z
-  .object({
-    // Paramètres de facturation nécessaires au renouvellement (autorisés en lecture seule)
-    currency: z.string().trim().toUpperCase().pipe(z.enum(['XOF', 'GNF', 'EUR', 'USD'])),
-    country: z.string().trim().min(2).max(10).optional(),
-    whatsappPhone: z.string().max(40).optional().nullable(),
-    // Paramètres opérationnels de l'établissement (bloqués en lecture seule et si réacceptation CGU/CGV exigée)
-    name: z.string().trim().min(2).max(200).optional(),
-    defaultTaxRate: z.number().min(0).max(100).optional(),
-    allowNegativeStock: z.boolean().optional(),
-  })
-  .strict();
-
-subscriptionsRouter.put('/company-settings', requirePermission('settings:manage'), async (req, res, next) => {
-  try {
-    const parsed = updateCompanySettingsLegacySchema.parse(req.body);
-    const companyId = req.auth!.companyId;
-    const hasOperationalFields =
-      parsed.name !== undefined ||
-      parsed.defaultTaxRate !== undefined ||
-      parsed.allowNegativeStock !== undefined;
-
-    if (hasOperationalFields && companyId !== DEMO_TENANT_ID) {
-      const termsStatus = await getUserTermsAcceptanceStatus(adminPool, companyId, req.auth?.userId);
-      if (termsStatus.requiresReacceptance) {
-        res.status(403).json({
-          success: false,
-          error: {
-            code: 'TERMS_REACCEPTANCE_REQUIRED',
-            message:
-              "La modification des paramètres opérationnels de l'établissement (nom, TVA, politique de stock négatif) est bloquée tant que la nouvelle version obligatoire des CGU et CGV n'a pas été acceptée.",
-            requiresReacceptance: true,
-            currentRequiredCguVersion: termsStatus.currentRequiredCguVersion,
-            currentRequiredCgvVersion: termsStatus.currentRequiredCgvVersion,
-          },
-        });
-        return;
-      }
-
-      const subState = await resolveCompanySubscriptionState(adminPool, companyId);
-      if (subState.isReadOnly) {
-        res.status(403).json({
-          success: false,
-          error: {
-            code: 'SUBSCRIPTION_EXPIRED_READ_ONLY',
-            message:
-              "Votre établissement est en mode lecture seule : seuls les paramètres de facturation (devise, pays) nécessaires à la régularisation de votre abonnement peuvent être modifiés.",
-            subscriptionStatus: subState.status,
-            isReadOnly: true,
-          },
-        });
-        return;
-      }
-    }
-
-    const updated = await withAdminTransaction(async (client) => {
-      const resolvedCountry = (parsed.country || (parsed.currency === 'GNF' ? 'GN' : 'SN')).toUpperCase();
-
-      const compRes = hasOperationalFields
-        ? await client.query(
-          `UPDATE public.companies
-             SET name = COALESCE($2, name),
-                 currency = $3,
-                 country_code = $6,
-                 default_tax_rate = COALESCE($4, default_tax_rate),
-                 allow_negative_stock = COALESCE($5, allow_negative_stock),
-                 updated_at = NOW()
-             WHERE id = $1
-             RETURNING *`,
-          [
-            companyId,
-            parsed.name || null,
-            parsed.currency,
-            parsed.defaultTaxRate !== undefined ? parsed.defaultTaxRate : null,
-            parsed.allowNegativeStock !== undefined ? parsed.allowNegativeStock : null,
-            resolvedCountry,
-          ]
-        )
-        : await client.query(
-          `UPDATE public.companies
-             SET currency = $2,
-                 country_code = $3,
-                 updated_at = NOW()
-             WHERE id = $1
-             RETURNING *`,
-          [companyId, parsed.currency, resolvedCountry]
-        );
-
-      await client.query(
-        `INSERT INTO public.company_settings (company_id, currency, country, whatsapp_phone, updated_at)
-         VALUES ($1, $2, $3, $4, NOW())
-         ON CONFLICT (company_id) DO UPDATE
-         SET currency = EXCLUDED.currency,
-             country = EXCLUDED.country,
-             whatsapp_phone = COALESCE(EXCLUDED.whatsapp_phone, public.company_settings.whatsapp_phone),
-             updated_at = NOW()`,
-        [companyId, parsed.currency, resolvedCountry, parsed.whatsappPhone ?? null]
-      );
-
-      return compRes.rows[0];
     });
     res.json({ data: updated });
   } catch (err) {
@@ -1389,150 +1283,6 @@ subscriptionsRouter.post('/transactions', requirePermission('subscription:manage
         error: { code: result.errorCode, message: result.errorMessage },
         ...subscriptionErrorFields(result.errorCode, result.errorMessage),
       });
-      return;
-    }
-
-    res.status(201).json({ data: result });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// -------------------------------------------------------------
-// 5. COMPATIBILITÉ CHECKOUT V1.1 (AVEC TRAÇABILITÉ SAAS V1.2)
-// -------------------------------------------------------------
-const checkoutSchema = z.object({
-  planCode: z.enum(['ESSENTIEL', 'PRO', 'ENTREPRISE']).optional(),
-  planId: z.string().uuid().optional(),
-  billingPeriod: z.enum(['monthly', 'quarterly', 'semiannual', 'yearly']),
-  paymentMethod: z.enum([
-    'wave',
-    'orange_money',
-    'mtn_momo',
-    'paydunya',
-    'paytech',
-    'cinetpay',
-    'card_visa_uba',
-    'bank_transfer',
-    'manual',
-  ]),
-  paymentPhone: z.string().max(40).optional().nullable(),
-  payerReference: z.string().max(80).optional().nullable(),
-});
-
-subscriptionsRouter.post('/checkout', requirePermission('settings:manage'), async (req, res, next) => {
-  try {
-    const parsed = checkoutSchema.parse(req.body);
-    const result = await withAdminTransaction(async (client) => {
-      await ensureDefaultPlansAndMerchant(client);
-
-      const planRes = parsed.planId
-        ? await client.query(`SELECT * FROM public.subscription_plans WHERE id = $1 AND is_active = TRUE`, [parsed.planId])
-        : await client.query(`SELECT * FROM public.subscription_plans WHERE code = $1 AND is_active = TRUE`, [parsed.planCode || 'PRO']);
-
-      if (planRes.rows.length === 0) {
-        return null;
-      }
-      const plan = planRes.rows[0];
-      const effectivePlanCode = plan.code || parsed.planCode || 'PRO';
-
-      const settingsRes = await client.query(
-        `SELECT currency FROM public.company_settings WHERE company_id = $1`,
-        [req.auth!.companyId]
-      );
-      const currency = settingsRes.rows[0]?.currency || 'XOF';
-
-      const { baseSubscriptionPrice, setupFee } = getPlanPriceForPeriod(plan, parsed.billingPeriod, currency);
-      const grossAmount = baseSubscriptionPrice + setupFee;
-      const feeRate = computeProviderFeeRate(parsed.paymentMethod);
-      const providerFeeAmount = Math.round(grossAmount * feeRate);
-      const netExpectedAmount = Math.max(0, grossAmount - providerFeeAmount);
-
-      const paymentRef = `LIC-RG-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-
-      const subRes = await client.query(
-        `SELECT * FROM public.company_subscriptions WHERE company_id = $1`,
-        [req.auth!.companyId]
-      );
-      const currentSub = subRes.rows[0] || null;
-
-      const insTxRes = await client.query(
-        `INSERT INTO public.saas_subscription_transactions (
-           transaction_ref, company_id, subscription_id, plan_code, billing_period,
-           currency, subscription_price_snapshot, setup_fee_snapshot,
-           discount_amount, tax_amount, gross_amount, provider_fee_amount, net_expected_amount,
-           payment_provider, payment_method, payer_phone, manual_reference, status, created_by_user_id
-         )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, 0, $9, $10, $11, $12, $13, $14, $15, 'pending', $16)
-         RETURNING *`,
-        [
-          paymentRef,
-          req.auth!.companyId,
-          currentSub?.id || null,
-          effectivePlanCode,
-          parsed.billingPeriod,
-          currency,
-          baseSubscriptionPrice,
-          setupFee,
-          grossAmount,
-          providerFeeAmount,
-          netExpectedAmount,
-          parsed.paymentMethod,
-          parsed.paymentMethod,
-          parsed.paymentPhone || parsed.payerReference || null,
-          parsed.payerReference || parsed.paymentPhone || null,
-          req.auth!.userId,
-        ]
-      );
-      const txRow = insTxRes.rows[0];
-
-      // Sécurité (Exigence 4) : POST /api/subscriptions/checkout NE DOIT JAMAIS activer directement l'abonnement.
-      // La transaction reste au statut 'pending' et l'abonnement passe en 'pending_payment' (sauf s'il est déjà 'active')
-      // en attente de validation explicite par le Super-Admin ou un webhook signé vérifié.
-      const pendingSubRes = await client.query(
-        `INSERT INTO public.company_subscriptions (company_id, plan_id, plan_code, status, billing_period)
-         VALUES ($1, $2, $3, 'pending_payment', $4)
-         ON CONFLICT (company_id) DO UPDATE
-         SET status = CASE WHEN public.company_subscriptions.status = 'active' THEN 'active' ELSE 'pending_payment' END,
-             updated_at = NOW()
-         RETURNING *`,
-        [req.auth!.companyId, plan.id, effectivePlanCode, parsed.billingPeriod]
-      );
-      const pendingSub = pendingSubRes.rows[0];
-
-
-      await safeAuditLog(client, {
-        companyId: req.auth!.companyId,
-        userId: req.auth!.userId,
-        action: 'SAAS_CHECKOUT_PENDING_VALIDATION',
-        tableName: 'saas_subscription_transactions',
-        recordId: txRow.id,
-        newValues: {
-          transactionRef: paymentRef,
-          planCode: effectivePlanCode,
-          billingPeriod: parsed.billingPeriod,
-          paymentMethod: parsed.paymentMethod,
-          grossAmount,
-          currency,
-          status: 'pending',
-        },
-      });
-
-      return {
-        ...pendingSub,
-        status: 'pending_payment',
-        subscription: pendingSub,
-        transaction: txRow,
-        licenseReference: paymentRef,
-        plan_name: plan.name,
-        currency,
-        invoice_number: null,
-        transaction_id: txRow.id,
-      };
-    });
-
-    if (!result) {
-      res.status(404).json({ error: { code: 'PLAN_NOT_FOUND', message: 'Plan introuvable' } });
       return;
     }
 

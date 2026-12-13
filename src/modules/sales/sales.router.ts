@@ -71,6 +71,25 @@ function canReadAllSales(auth: any): boolean {
 }
 
 /**
+ * Prix d'une ligne de vente. Le prix du catalogue s'applique toujours ; un prix différent
+ * (prix libre) n'est accepté que d'un compte disposant de sales:discount_override,
+ * sinon la demande est refusée avec une erreur claire plutôt que d'encaisser un autre montant
+ * que celui affiché à la caisse.
+ */
+function resolveLineUnitPrice(auth: any, product: { name: string; selling_price: unknown }, requested: number | undefined): number {
+  const cataloguePrice = roundMoney(product.selling_price);
+  if (requested === undefined) return cataloguePrice;
+  const askedPrice = roundMoney(requested);
+  if (Math.abs(askedPrice - cataloguePrice) < 0.005) return cataloguePrice;
+  if (hasPermission(auth?.permissions, 'sales:discount_override', auth?.role)) return askedPrice;
+  throw createHttpError(
+    403,
+    `Le prix de « ${product.name} » (${askedPrice}) diffère du prix du catalogue (${cataloguePrice}). Seul un gérant peut modifier un prix ; si le prix vient de changer, actualisez la caisse.`,
+    'PRICE_OVERRIDE_NOT_ALLOWED', 'unitPrice'
+  );
+}
+
+/**
  * Lot 1 / étape 1 (M4) : au-delà de DEFAULT_MAX_DISCOUNT_PCT % du sous-total, une remise
  * ne peut être finalisée que par un compte disposant de sales:discount_override.
  */
@@ -836,8 +855,7 @@ salesRouter.post('/express', async (req, res, next) => {
             'INVALID_POS_PRODUCT_TYPE'
           );
         }
-        const unitPrice =
-          item.unitPrice !== undefined ? roundMoney(item.unitPrice) : roundMoney(prod.selling_price);
+        const unitPrice = resolveLineUnitPrice(req.auth, prod, item.unitPrice);
         const subtotal = roundMoney(item.quantity * unitPrice);
         await client.query(
           `INSERT INTO public.sale_items (company_id, sale_id, product_id, quantity, unit_price, subtotal, notes)
@@ -974,8 +992,7 @@ salesRouter.post('/:id/items', async (req, res, next) => {
         );
       }
 
-      const price =
-        data.unitPrice !== undefined ? roundMoney(data.unitPrice) : roundMoney(prod.rows[0].selling_price);
+      const price = resolveLineUnitPrice(req.auth, prod.rows[0], data.unitPrice);
 
       const subtotal = roundMoney(data.quantity * price);
 

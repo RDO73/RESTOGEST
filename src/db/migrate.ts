@@ -1,3 +1,4 @@
+import { describeErrorForLog } from './pg-resilience.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -218,7 +219,7 @@ const isMain =
 if (isMain) {
   runMigration()
     .catch((error) => {
-      console.error('[MIGRATION ERROR]', error);
+      console.error('[MIGRATION ERROR]', describeErrorForLog(error));
       process.exitCode = 1;
     })
     .finally(async () => {

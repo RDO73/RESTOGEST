@@ -1,3 +1,4 @@
+import { describeErrorForLog } from './pg-resilience.js';
 import crypto from 'node:crypto';
 import { adminPool } from './pool.js';
 import { config } from '../config/env.js';
@@ -459,7 +460,7 @@ export async function ensureDemoEnvironment(tokenHash?: string): Promise<void> {
       }
       // Démo existante : le complément de catalogue a échoué. On journalise et on ouvre la démo
       // telle qu'elle est (comportement antérieur), plutôt que de bloquer l'accès des prospects.
-      console.error('[DEMO] Complément du catalogue démo impossible :', (error as Error)?.message || error);
+      console.error('[DEMO] Complément du catalogue démo impossible :', describeErrorForLog(error));
       degradedExistingDemo = true;
     } finally {
       client.release();
