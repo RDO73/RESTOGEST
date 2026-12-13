@@ -202,6 +202,31 @@ function logAdminConnectionKind(): void {
   }
 }
 
+/**
+ * Connexion chiffrée ET certificat vérifié (nom d'hôte + autorité de certification), explicitement.
+ *
+ * pg 8 traite aujourd'hui `sslmode=require` / `prefer` / `verify-ca` comme `verify-full` et l'annonce
+ * par un avertissement : en pg 9 ces modes prendront le sens libpq (chiffrement SANS vérification du
+ * certificat pour `require`). On fixe donc `sslmode=verify-full` dans le code, sans toucher aux variables
+ * d'environnement : comportement identique à celui d'aujourd'hui, avertissement supprimé, et aucune
+ * dégradation silencieuse lors d'une future montée de version.
+ * Hôte local (localhost / 127.0.0.1) et `sslmode=disable` / `no-verify` explicites : inchangés.
+ * Sans `sslmode` dans l'URL, on ajoute `verify-full` (auparavant : certificat NON vérifié).
+ */
+export function normalizePgSslMode(connectionString: string): string {
+  if (!connectionString) return connectionString;
+  if (/@(localhost|127\.0\.0\.1|\[::1\])(:|\/|\?|$)/i.test(connectionString)) return connectionString;
+  const sslmode = /[?&]sslmode=([^&#]*)/i.exec(connectionString);
+  if (!sslmode) {
+    return connectionString + (connectionString.includes('?') ? '&' : '?') + 'sslmode=verify-full';
+  }
+  const mode = decodeURIComponent(sslmode[1]).toLowerCase();
+  if (mode === 'require' || mode === 'prefer' || mode === 'verify-ca' || mode === 'allow') {
+    return connectionString.replace(/([?&])sslmode=[^&#]*/i, '$1sslmode=verify-full');
+  }
+  return connectionString;
+}
+
 let appPoolInstance: IDbPool;
 let adminPoolInstance: IDbPool;
 
@@ -213,17 +238,12 @@ if (config.databaseType === 'embedded') {
 } else {
   console.log(`[DATABASE] Mode PostgreSQL externe actif`);
   logAdminConnectionKind();
-  const buildPgConfig = (connectionString: string, max: number) => {
-    const isLocal = /@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(connectionString);
-    const disableSsl = /sslmode=disable/i.test(connectionString);
-    return {
-      connectionString,
-      max,
-      idleTimeoutMillis: 15000,
-      connectionTimeoutMillis: 12000,
-      ...(isLocal || disableSsl ? {} : { ssl: { rejectUnauthorized: false } }),
-    };
-  };
+  const buildPgConfig = (connectionString: string, max: number) => ({
+    connectionString: normalizePgSslMode(connectionString),
+    max,
+    idleTimeoutMillis: 15000,
+    connectionTimeoutMillis: 12000,
+  });
 
   appPoolInstance = new Pool(buildPgConfig(config.databaseUrl, 15));
   adminPoolInstance = new Pool(buildPgConfig(config.databaseAdminUrl, 10));

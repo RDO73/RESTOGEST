@@ -33,6 +33,55 @@
 
 ---
 
+## Étape 1 : réalisé
+
+> Étape 1 du lot 1 = sous-lots 1a (fiabilité des migrations) et 1b (failles). **Aucune migration de base** n'a été nécessaire : le schéma reste en version 014 (14/14).
+
+### Livré
+
+**1a. Fiabilité des migrations** (commit `9bd8f3e`)
+- Comparaison de l'**ensemble** des migrations au démarrage (et pas seulement la dernière), empreintes SHA-256 comprises : une migration manquante ou modifiée après application est détectée et bloque.
+- Journal `[MIGRATION]` (application, durée, « Schéma à jour : N/N »).
+- `/health` expose `schemaStatus`, `schemaVersion`, `migrationsApplied`, `migrationsExpected`, `pendingMigrations`.
+- Manifeste d'empreintes `src/schema/migrations-manifest.json`, son script de mise à jour et son test.
+- Q21 : le journal indique si la connexion d'administration passe par un hôte **direct** ou un **pooler**, sans jamais afficher l'URL.
+
+**1b. Failles** (commit `d2920da`, puis `L6` à la clôture)
+
+| Faille | Correction |
+|---|---|
+| H1 | Factures d'abonnement lisibles uniquement par leur entreprise (et le Super-Admin). |
+| H2 | PIN interdit vers un compte propriétaire ou gérant ; limitation des essais par terminal. |
+| M1 | Le gérant délégué n'attribue ni ne modifie aucun droit et ne touche pas aux comptes de niveau gérant. |
+| M2 | Ventes des autres et tableau de bord fermés au serveur ; prix de revient, PMP et valorisation masqués sans `catalog:cost`, jamais écrasés à l'aveugle. |
+| M3 | Paiements, factures et coordonnées de facturation fermés aux employés. |
+| M4 | Remise plafonnée à 10 % pour le caissier ; annulation d'une vente encaissée réservée au propriétaire et au gérant, motif obligatoire et tracé. |
+| L1 | Jeton sans session en base : 401 ; base injoignable : 503 (plus de repli sur les droits du jeton), sauf démo. |
+| L2 | La bascule par PIN révoque la session d'origine. |
+| L6 | L'échec de connexion est journalisé sur une entreprise déterministe : celle demandée si le compte y est rattaché, sinon le rattachement le plus ancien. |
+
+**Clôture de l'étape 1**
+- **Démo** (commits `b894a90` puis clôture) : réinitialisation réparée (erreur 500) ; catalogue officiel défini en un seul endroit (`DEMO_CATALOG`) : 19 produits = 6 matières premières (non vendables) + **13 produits vendables**. La réinitialisation restaure à chaque fois les 5 catégories, les 19 produits (nom, catégorie, type, unité, prix, suivi de stock, seuil, description, actif) et les 3 recettes officielles (avec leurs quantités), archive tout produit ajouté par un visiteur et supprime les catégories ajoutées vides. Le prix de revient n'est pas réécrit : il est tenu par le PMP.
+- **Connexion PostgreSQL** : `sslmode=verify-full` fixé dans le code (`normalizePgSslMode`) : chiffrement et certificat vérifiés, comme avant, sans l'avertissement de dépréciation de `pg` ; une URL sans `sslmode` n'est plus acceptée sans vérification du certificat.
+- **Mots de passe** : bouton afficher / masquer (composant unique `js/password-toggle.js`) sur tous les champs mot de passe ; jamais sur les codes PIN.
+
+### Déployé en production
+- Étape 1 (1a + 1b) : déploiement `restogest-lyp8na90s` (main `e2c612d`).
+- Correction de la démo : déploiement `restogest-8js5lxtmo` (main `8c9a024`).
+- Clôture (démo complète, L6, SSL, mots de passe) : déploiement suivant, via `chantier-espaces-roles` → `qualite-site` → `main`.
+
+### Reporté (et où)
+
+| Élément | Raison | Prévu dans |
+|---|---|---|
+| L3 : poste déduit du nom du rôle (`inferRoleCode`) | Exige une colonne `role_code` explicite, donc une migration. | Étape 2 (migration 015 : `role_code`, `space`, `company_user_roles`). |
+| L4 : trous de l'historique (produits, prix, catégories, caisse, tables, remises ; écritures sans auteur via `adminPool`) | Exige de nouveaux déclencheurs et l'enrichissement de `audit_logs`, donc une migration, puis l'écran d'historique. | Étape 2 (migration 015, déclencheurs et auteur) et étape 3 (historique paginé et filtré, export CSV). |
+| L5 : RLS active mais non forcée sur 13 tables (QR, factures SaaS, `company_settings`, `user_terms_acceptances`…) | Sans effet aujourd'hui (vérifié sur `preprod`) : le mode forcé ne concerne que le propriétaire des tables, qui contourne de toute façon la RLS ; le rôle applicatif y est bien soumis. Correction = `ALTER TABLE … FORCE ROW LEVEL SECURITY`, donc une migration. | Étape 2 (migration 015), par cohérence. |
+| Connexion déterministe au choix de l'entreprise (au-delà de la journalisation L6) | Dépend de l'établissement actif lié à la session. | Étape 2 (sous-lot 1d). |
+| Plafond de remise réglable individuellement ; validation par le gérant sous forme de demande | Réglage individuel : migration 015 ; demandes : `approval_requests`. | Étape 2 (réglage) ; lot 2 (demandes). |
+
+---
+
 ## 0. En bref
 
 **L'existant est une bonne base.** L'isolation entre entreprises est appliquée par la base de données elle-même :
@@ -226,7 +275,7 @@ Toutes ces routes passent par la RLS ✔.
 - 0 utilisateur dans plusieurs entreprises, 0 site lié (`MULTI-SITE`), 0 PIN.
 - `audit_logs` : 74 lignes, 88 ko, soit environ 1,2 ko par action.
 
-### 1.8 Failles et incohérences, classées par gravité (aucune n'est corrigée à ce stade)
+### 1.8 Failles et incohérences, classées par gravité (état au moment de l'audit ; voir « Étape 1 : réalisé » pour les corrections)
 
 **Graves**
 - **H1 : factures SaaS lisibles entre entreprises.** Sur `GET /api/subscriptions/invoices/:id`, l'accès est accordé si `invoice.company_id === req.auth.companyId` **ou** si le rôle est `SUPER_ADMIN`, `OWNER` ou `ADMIN`. Or `req.auth.role` vaut `owner` pour **tout** propriétaire de restaurant. Il suffit donc de connaître l'identifiant d'une facture (un UUID) pour lire celle d'une autre entreprise : montants, références de paiement, données de l'entreprise. *Correction :* accès réservé à l'entreprise de la session plus `subscription:manage`, ou au seul Super-Admin.

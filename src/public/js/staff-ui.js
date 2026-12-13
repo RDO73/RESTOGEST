@@ -1,5 +1,6 @@
 import { apiFetch, esc, fmtDate, fmtMoney, showToast } from './api.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
+import { setPasswordVisibility } from './password-toggle.js';
 
 // Catalogue intégré de secours (garantit que la matrice des 14 domaines s'affiche toujours, même avant réponse réseau)
 const FALLBACK_PERMISSIONS = [
@@ -366,7 +367,7 @@ export function renderStaffModule(state) {
             <div class="field">
               <label for="st-password">Mot de passe initial (8 car. min.)</label>
               <div style="display:flex;gap:6px;">
-                <input id="st-password" type="text" required minlength="8" placeholder="Employe2026!" style="flex:1;" />
+                <input id="st-password" type="password" required minlength="8" placeholder="Employe2026!" autocomplete="new-password" style="flex:1;" />
                 <button type="button" id="btn-gen-staff-pwd" class="btn btn-outline btn-sm">Aléatoire</button>
               </div>
             </div>
@@ -586,7 +587,11 @@ export function bindStaffModule(state, { openModal, closeModal, confirmActionMod
 
   document.getElementById('btn-gen-staff-pwd')?.addEventListener('click', () => {
     const inp = document.getElementById('st-password');
-    if (inp) inp.value = `Resto-${Math.random().toString(36).slice(2, 8).toUpperCase()}26!`;
+    if (inp) {
+      inp.value = `Resto-${Math.random().toString(36).slice(2, 8).toUpperCase()}26!`;
+      // Mot de passe généré : affiché pour pouvoir le communiquer à l'employé (remasqué à l'envoi).
+      setPasswordVisibility(inp, true);
+    }
   });
 
   document.getElementById('btn-copy-staff-creds')?.addEventListener('click', async () => {
@@ -664,7 +669,7 @@ export function bindStaffModule(state, { openModal, closeModal, confirmActionMod
               </div>
               <div class="field">
                 <label for="ste-pwd">Nouveau mot de passe (optionnel)</label>
-                <input id="ste-pwd" type="text" minlength="8" placeholder="Laisser vide pour conserver" />
+                <input id="ste-pwd" type="password" minlength="8" placeholder="Laisser vide pour conserver" autocomplete="new-password" />
               </div>
             </div>
             <div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:#f8fafc;max-height:360px;overflow:auto;">

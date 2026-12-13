@@ -626,6 +626,34 @@ describe('Lot 1 / étape 1 — failles fermées', () => {
     expect((await api('/api/auth/terminal-staff', { token: emp.token })).status).toBe(401);
     expect((await api('/api/catalog/products', { token: emp.token })).status).toBe(401);
   });
+
+  it('L6 : un échec de connexion est journalisé sur une entreprise déterministe (jamais « la première venue »)', async () => {
+    const c = await register('L6');
+    const userRes = await adminPoolRef!.query(`SELECT id FROM public.users WHERE LOWER(email) = LOWER($1)`, [c.email]);
+    const userId = userRes.rows[0].id;
+    // Le même compte est aussi rattaché (plus tard) à l'entreprise A.
+    const roleA = await adminPoolRef!.query(`SELECT id FROM public.roles WHERE company_id = $1 ORDER BY created_at LIMIT 1`, [companyA]);
+    await adminPoolRef!.query(
+      `INSERT INTO public.company_users (company_id, user_id, role_id, is_active, joined_at)
+       VALUES ($1, $2, $3, TRUE, NOW() + INTERVAL '1 hour')`,
+      [companyA, userId, roleA.rows[0].id]
+    );
+    const failedIn = async () => {
+      const r = await adminPoolRef!.query(
+        `SELECT company_id FROM public.audit_logs WHERE user_id = $1 AND action = 'AUTH_LOGIN_FAILED' ORDER BY created_at DESC, id DESC LIMIT 1`,
+        [userId]
+      );
+      return r.rows[0]?.company_id;
+    };
+    // Sans entreprise demandée : entreprise d'origine (rattachement le plus ancien).
+    expect((await api('/api/auth/login', { method: 'POST', body: { email: c.email, password: 'MauvaisMotDePasse!1' } })).status).toBe(401);
+    expect(await failedIn()).toBe(c.companyId);
+    // Avec une entreprise demandée à laquelle le compte est rattaché : celle-ci.
+    expect(
+      (await api('/api/auth/login', { method: 'POST', body: { email: c.email, password: 'MauvaisMotDePasse!2', companyId: companyA } })).status
+    ).toBe(401);
+    expect(await failedIn()).toBe(companyA);
+  });
 });
 
 describe('Lot 1 / étape 1 — fiabilisation des migrations', () => {

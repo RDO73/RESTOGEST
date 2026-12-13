@@ -45,11 +45,39 @@ async function demoToken(): Promise<string> {
   return r.body.data.token;
 }
 
-async function sellableCount(token: string): Promise<number> {
+/**
+ * Catalogue exact attendu : 19 produits officiels actifs (6 matières premières + 13 produits finis),
+ * aucun autre produit actif, aucun nom en double, et 13 produits vendables au POS (API).
+ */
+async function expectExactOfficialCatalog(token: string): Promise<void> {
+  expect(demo.DEMO_CATALOG.length).toBe(19);
+  expect(demo.DEMO_SELLABLE_PRODUCT_COUNT).toBe(13);
+  const active = await adminPoolRef!.query(
+    `SELECT id, name, category_id, selling_price, product_type FROM public.products
+     WHERE company_id = $1 AND is_active = TRUE ORDER BY id`,
+    [demo.DEMO_TENANT_ID]
+  );
+  expect(active.rows.map((r: any) => r.id).sort()).toEqual([...demo.DEMO_SEED_PRODUCT_IDS].sort());
+  for (const row of active.rows as any[]) {
+    const ref = demo.DEMO_CATALOG.find((p) => p.id === row.id)!;
+    expect(row.name).toBe(ref.name);
+    expect(row.category_id).toBe(ref.category_id);
+    expect(Number(row.selling_price)).toBe(ref.selling_price);
+    expect(row.product_type).toBe(ref.product_type);
+  }
+  const names = active.rows.map((r: any) => String(r.name).trim().toLowerCase());
+  expect(new Set(names).size).toBe(names.length);
+
   const r = await api('/api/catalog/products?sellableOnly=true', { token });
   expect(r.status).toBe(200);
-  return r.body.data.length;
+  const expectedSellable = demo.DEMO_CATALOG.filter((p) => p.product_type === 'finished_good' && p.selling_price > 0)
+    .map((p) => p.name)
+    .sort();
+  expect(r.body.data.map((p: any) => p.name).sort()).toEqual(expectedSellable);
+  expect(r.body.data.length).toBe(13);
 }
+
+const waitResetThrottle = () => new Promise((r) => setTimeout(r, 4200));
 
 async function croissantStock(): Promise<number> {
   const r = await adminPoolRef!.query(
@@ -93,7 +121,7 @@ afterAll(async () => {
 describe('Démo — réinitialisation fiable', () => {
   it('après des ventes de croissants (stock < 30), la réinitialisation réussit et réassort à 30', async () => {
     const token = await demoToken();
-    expect(await sellableCount(token)).toBeGreaterThanOrEqual(12);
+    await expectExactOfficialCatalog(token);
     expect(await croissantStock()).toBe(30);
 
     const sale = await api('/api/sales/express', {
@@ -112,10 +140,10 @@ describe('Démo — réinitialisation fiable', () => {
     const reset = await api('/api/auth/demo/reset', { method: 'POST', token });
     expect(reset.status, JSON.stringify(reset.body)).toBe(200);
     expect(await croissantStock()).toBe(30);
-    expect(await sellableCount(token)).toBeGreaterThanOrEqual(12);
+    await expectExactOfficialCatalog(token);
   });
 
-  it('une démo créée par une version antérieure (catalogue incomplet) retrouve au moins 12 produits vendables', async () => {
+  it('une démo créée par une version antérieure (catalogue incomplet) retrouve exactement les 19 produits officiels (13 vendables)', async () => {
     // Simuler l'état constaté sur preprod : seuls Espresso / Croissant / boissons à recette subsistent.
     const legacyMissing = [
       demo.DEMO_PROD_THIEB,
@@ -161,17 +189,73 @@ describe('Démo — réinitialisation fiable', () => {
     demo.clearHydrationCaches(); // nouveau démarrage à froid (serveur redéployé)
 
     const token = await demoToken();
-    expect(await sellableCount(token)).toBeGreaterThanOrEqual(12);
+    await expectExactOfficialCatalog(token);
 
     // Et la réinitialisation conserve le catalogue complet
+    await waitResetThrottle();
     const reset = await api('/api/auth/demo/reset', { method: 'POST', token });
     expect(reset.status, JSON.stringify(reset.body)).toBe(200);
-    expect(await sellableCount(token)).toBeGreaterThanOrEqual(12);
+    await expectExactOfficialCatalog(token);
     const dupes = await adminPoolRef!.query(
       `SELECT COUNT(*)::INT AS n FROM (SELECT recipe_id, ingredient_id FROM public.recipe_ingredients WHERE company_id = $1 GROUP BY 1, 2 HAVING COUNT(*) > 1) d`,
       [demo.DEMO_TENANT_ID]
     );
     expect(dupes.rows[0].n).toBe(0);
+  });
+
+  it('la réinitialisation annule les modifications d’un visiteur sur TOUT le catalogue officiel', async () => {
+    const token = await demoToken();
+    const T = demo.DEMO_TENANT_ID;
+    // Modifications réalistes d'un visiteur : renommage, prix, catégorie, archivage, doublon de nom,
+    // nouvelle catégorie, recette concurrente active sur l'Espresso, quantité de recette modifiée.
+    await adminPoolRef!.query(`UPDATE public.products SET name = 'Yassa modifié' WHERE company_id = $1 AND id = $2`, [T, demo.DEMO_PROD_YASSA]);
+    await adminPoolRef!.query(`UPDATE public.products SET selling_price = 1 WHERE company_id = $1 AND id = $2`, [T, demo.DEMO_PROD_ECLAIR]);
+    await adminPoolRef!.query(`UPDATE public.products SET is_active = FALSE WHERE company_id = $1 AND id = $2`, [T, demo.DEMO_PROD_MAFE]);
+    await adminPoolRef!.query(`UPDATE public.products SET selling_price = 0 WHERE company_id = $1 AND id = $2`, [T, demo.DEMO_PROD_GINGEMBRE]);
+    await adminPoolRef!.query(`UPDATE public.categories SET name = 'Renommée' WHERE company_id = $1 AND id = $2`, [T, demo.DEMO_CAT_DESSERTS]);
+    const visitorCat = '00000000-0000-4000-8000-0000000000f1';
+    await adminPoolRef!.query(`INSERT INTO public.categories (id, company_id, name) VALUES ($1, $2, 'Catégorie visiteur')`, [visitorCat, T]);
+    await adminPoolRef!.query(`UPDATE public.products SET category_id = $3 WHERE company_id = $1 AND id = $2`, [T, demo.DEMO_PROD_BRIOCHE, visitorCat]);
+    await adminPoolRef!.query(
+      `INSERT INTO public.products (company_id, category_id, name, product_type, unit, selling_price, inventory_tracking)
+       VALUES ($1, $2, 'Café Espresso', 'finished_good', 'tasse', 700, 'none')`,
+      [T, demo.DEMO_CAT_BOISSONS]
+    );
+    await adminPoolRef!.query(`UPDATE public.recipes SET is_active = FALSE WHERE company_id = $1 AND id = $2`, [T, demo.DEMO_RECIPE_ESPRESSO]);
+    await adminPoolRef!.query(
+      `INSERT INTO public.recipes (company_id, finished_product_id, name, output_quantity, is_active) VALUES ($1, $2, 'Recette visiteur', 1, TRUE)`,
+      [T, demo.DEMO_PROD_ESPRESSO]
+    );
+    await adminPoolRef!.query(
+      `UPDATE public.recipe_ingredients SET quantity_required = 9 WHERE company_id = $1 AND recipe_id = $2`,
+      [T, demo.DEMO_RECIPE_BISSAP]
+    );
+
+    await waitResetThrottle(); // la route ignore une 2e réinitialisation à moins de 4 s (anti-abus)
+    const reset = await api('/api/auth/demo/reset', { method: 'POST', token });
+    expect(reset.status, JSON.stringify(reset.body)).toBe(200);
+    await expectExactOfficialCatalog(token);
+
+    const cats = await adminPoolRef!.query(`SELECT id, name FROM public.categories WHERE company_id = $1 ORDER BY id`, [T]);
+    expect(cats.rows.map((c: any) => c.id)).toEqual(demo.DEMO_CATEGORIES.map((c) => c.id).sort());
+    expect(cats.rows.find((c: any) => c.id === demo.DEMO_CAT_DESSERTS).name).toBe('Desserts Maison');
+
+    const espressoRecipes = await adminPoolRef!.query(
+      `SELECT id FROM public.recipes WHERE company_id = $1 AND finished_product_id = $2 AND is_active = TRUE`,
+      [T, demo.DEMO_PROD_ESPRESSO]
+    );
+    expect(espressoRecipes.rows.map((r: any) => r.id)).toEqual([demo.DEMO_RECIPE_ESPRESSO]);
+    const bissapQty = await adminPoolRef!.query(
+      `SELECT ingredient_id, quantity_required::FLOAT AS q FROM public.recipe_ingredients WHERE company_id = $1 AND recipe_id = $2 ORDER BY q`,
+      [T, demo.DEMO_RECIPE_BISSAP]
+    );
+    expect(bissapQty.rows.map((r: any) => r.q)).toEqual([0.04, 0.05]);
+
+    // Une 2e réinitialisation consécutive est idempotente (aucun doublon, même catalogue)
+    await waitResetThrottle();
+    const reset2 = await api('/api/auth/demo/reset', { method: 'POST', token });
+    expect(reset2.status).toBe(200);
+    await expectExactOfficialCatalog(token);
   });
 
   it('la réinitialisation reste réservée à l’espace démo', async () => {

@@ -337,11 +337,16 @@ authRouter.post('/login', checkLoginRateLimit('client_login'), async (req, res, 
     const validPassword = await verifyPassword(user.password_hash, data.password);
     if (!validPassword) {
       recordLoginFailure(req, 'client_login');
-      // Journaliser l'échec dans audit_logs sur l'entreprise principale (sans aucun mot de passe)
+      // Journaliser l'échec dans audit_logs (sans aucun mot de passe), sur une entreprise choisie de façon
+      // déterministe (faille L6) : celle demandée si le compte y est rattaché, sinon le rattachement actif
+      // le plus ancien (l'entreprise d'origine du compte), puis l'identifiant pour départager.
       try {
         const compLookup = await adminPool.query(
-          `SELECT company_id FROM public.company_users WHERE user_id = $1 LIMIT 1`,
-          [user.id]
+          `SELECT company_id FROM public.company_users
+           WHERE user_id = $1
+           ORDER BY (company_id::TEXT = COALESCE($2::TEXT, '')) DESC, is_active DESC, joined_at ASC, company_id ASC
+           LIMIT 1`,
+          [user.id, data.companyId || null]
         );
         if (compLookup.rows.length > 0) {
           await adminPool.query(
