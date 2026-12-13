@@ -1,0 +1,6 @@
+# Migrations SQL : contenu conservé à l'octet près (aucune conversion LF/CRLF).
+# src/db/migrate.ts compare le SHA-256 de chaque fichier à celui enregistré dans
+# public.schema_migrations : une conversion de fins de ligne (core.autocrlf=true
+# sous Windows) ferait échouer le démarrage avec « Somme de contrôle modifiée ».
+# Les diffs restent lisibles (seule la conversion est désactivée).
+src/schema/migrations/*.sql -text
