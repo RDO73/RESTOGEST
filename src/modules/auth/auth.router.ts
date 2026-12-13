@@ -1030,7 +1030,7 @@ authRouter.post('/forgot-password', async (req, res, next) => {
 
       if (resendKey) {
         try {
-          await fetch('https://api.resend.com/emails', {
+          const mailRes = await fetch('https://api.resend.com/emails', {
             method: 'POST',
             headers: {
               Authorization: `Bearer ${resendKey}`,
@@ -1043,6 +1043,13 @@ authRouter.post('/forgot-password', async (req, res, next) => {
               text: `Bonjour ${user.full_name || ''},\n\nUtilisez ce lien sécurisé (valable 30 minutes) pour définir un nouveau mot de passe :\n${resetLink}\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.`,
             }),
           });
+          if (!mailRes.ok) {
+            const detail = (await mailRes.text().catch(() => '')).slice(0, 300);
+            console.error(`[AUTH] Resend a refusé l'e-mail de réinitialisation (HTTP ${mailRes.status}) : ${detail}`);
+          } else {
+            const sent = (await mailRes.json().catch(() => null)) as { id?: string } | null;
+            console.info(`[AUTH] E-mail de réinitialisation accepté par Resend (id ${sent?.id || 'inconnu'}).`);
+          }
         } catch (mailErr) {
           console.error('[AUTH] Échec envoi e-mail de réinitialisation :', mailErr);
         }
