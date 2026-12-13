@@ -28,6 +28,7 @@ import {
   bindCustomersModule,
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
+import './password-toggle.js';
 
 const FLOOR_TABLES = [
   ...Array.from({ length: 12 }, (_, idx) => ({

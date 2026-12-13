@@ -43,27 +43,71 @@ export const DEMO_SUPPLIER_ID = '00000000-0000-4000-8000-000000000041';
 export const DEMO_PURCHASE_ID = '00000000-0000-4000-8000-000000000042';
 export const DEMO_CASH_SESSION_ID = '00000000-0000-4000-8000-000000000051';
 
-/** Catalogue officiel de la démo (19 produits, dont 14 vendables). */
-export const DEMO_SEED_PRODUCT_IDS: string[] = [
-  DEMO_PROD_GRAIN,
-  DEMO_PROD_FARINE,
-  DEMO_PROD_SUCRE,
-  DEMO_PROD_ESPRESSO,
-  DEMO_PROD_CROISSANT,
-  DEMO_PROD_BEURRE,
-  DEMO_PROD_RIZ,
-  DEMO_PROD_BISSAP_SEC,
-  DEMO_PROD_THIEB,
-  DEMO_PROD_YASSA,
-  DEMO_PROD_MAFE,
-  DEMO_PROD_CAPITAINE,
-  DEMO_PROD_PAIN_CHOC,
-  DEMO_PROD_BRIOCHE,
-  DEMO_PROD_TARTE_MANGUE,
-  DEMO_PROD_ECLAIR,
-  DEMO_PROD_CAFE_TOUBA,
-  DEMO_PROD_BISSAP,
-  DEMO_PROD_GINGEMBRE,
+/** Catégories officielles de la démo (5). */
+export const DEMO_CATEGORIES: ReadonlyArray<{ id: string; name: string; description: string }> = [
+  { id: DEMO_CAT_BOISSONS, name: 'Boissons & Jus', description: 'Cafés, infusions et jus naturels sénégalais' },
+  { id: DEMO_CAT_PATISSERIE, name: 'Pâtisseries & Viennoiseries', description: 'Viennoiseries pur beurre et fournées du matin' },
+  { id: DEMO_CAT_ING, name: 'Matières Premières', description: 'Ingrédients de torréfaction, laboratoire et cuisine' },
+  { id: DEMO_CAT_PLATS, name: 'Plats Traditionnels', description: 'Spécialités chaudes du Sénégal et de la Guinée' },
+  { id: DEMO_CAT_DESSERTS, name: 'Desserts Maison', description: 'Tartelettes, éclairs et douceurs sucrées' },
+];
+
+export interface DemoCatalogProduct {
+  id: string;
+  category_id: string;
+  name: string;
+  product_type: 'raw_material' | 'finished_good';
+  unit: string;
+  selling_price: number;
+  cost_price: number;
+  inventory_tracking: 'direct' | 'recipe_on_sale' | 'none';
+  min_stock_alert: number;
+  description: string;
+}
+
+/**
+ * Catalogue officiel de la démo : 19 produits = 6 matières premières (non vendables, prix 0)
+ * + 13 produits finis vendables. Source unique pour l'amorçage ET la réinitialisation.
+ */
+export const DEMO_CATALOG: ReadonlyArray<DemoCatalogProduct> = [
+  { id: DEMO_PROD_GRAIN, category_id: DEMO_CAT_ING, name: 'Grains Café Arabica', product_type: 'raw_material', unit: 'kg', selling_price: 0, cost_price: 8000, inventory_tracking: 'direct', min_stock_alert: 2, description: 'Café torréfié en grains pour espresso et café touba' },
+  { id: DEMO_PROD_FARINE, category_id: DEMO_CAT_ING, name: 'Farine Pâtissière T55', product_type: 'raw_material', unit: 'kg', selling_price: 0, cost_price: 600, inventory_tracking: 'direct', min_stock_alert: 5, description: 'Farine boulangère et pâtissière' },
+  { id: DEMO_PROD_SUCRE, category_id: DEMO_CAT_ING, name: 'Sucre Fin', product_type: 'raw_material', unit: 'kg', selling_price: 0, cost_price: 750, inventory_tracking: 'direct', min_stock_alert: 5, description: 'Sucre cristallisé fin pour laboratoire' },
+  { id: DEMO_PROD_ESPRESSO, category_id: DEMO_CAT_BOISSONS, name: 'Café Espresso', product_type: 'finished_good', unit: 'tasse', selling_price: 1500, cost_price: 170, inventory_tracking: 'recipe_on_sale', min_stock_alert: 0, description: 'Espresso serré extrait à 9 bars' },
+  { id: DEMO_PROD_CROISSANT, category_id: DEMO_CAT_PATISSERIE, name: 'Croissant Pur Beurre', product_type: 'finished_good', unit: 'pièce', selling_price: 900, cost_price: 350, inventory_tracking: 'direct', min_stock_alert: 10, description: 'Feuilletage croustillant au beurre gastronomique' },
+  { id: DEMO_PROD_BEURRE, category_id: DEMO_CAT_ING, name: 'Beurre Gastronomique 82%', product_type: 'raw_material', unit: 'kg', selling_price: 0, cost_price: 4500, inventory_tracking: 'direct', min_stock_alert: 4, description: 'Beurre de tourage et pâtisserie' },
+  { id: DEMO_PROD_RIZ, category_id: DEMO_CAT_ING, name: 'Riz Parfumé Brisé', product_type: 'raw_material', unit: 'kg', selling_price: 0, cost_price: 550, inventory_tracking: 'direct', min_stock_alert: 10, description: 'Riz brisé deux fois pour thiéboudienne' },
+  { id: DEMO_PROD_BISSAP_SEC, category_id: DEMO_CAT_ING, name: 'Fleurs de Bissap Séchées', product_type: 'raw_material', unit: 'kg', selling_price: 0, cost_price: 2200, inventory_tracking: 'direct', min_stock_alert: 2, description: 'Calices d’hibiscus sélectionnés du Sénégal' },
+  { id: DEMO_PROD_THIEB, category_id: DEMO_CAT_PLATS, name: 'Thiéboudienne Royal', product_type: 'finished_good', unit: 'plat', selling_price: 3500, cost_price: 1450, inventory_tracking: 'none', min_stock_alert: 0, description: 'Riz au poisson thiof frais, légumes du marché et tamarin' },
+  { id: DEMO_PROD_YASSA, category_id: DEMO_CAT_PLATS, name: 'Yassa Poulet Braisé', product_type: 'finished_good', unit: 'plat', selling_price: 3000, cost_price: 1200, inventory_tracking: 'none', min_stock_alert: 0, description: 'Poulet mariné au citron vert, oignons confits et riz parfumé' },
+  { id: DEMO_PROD_MAFE, category_id: DEMO_CAT_PLATS, name: 'Mafé Bœuf Maison', product_type: 'finished_good', unit: 'plat', selling_price: 3200, cost_price: 1300, inventory_tracking: 'none', min_stock_alert: 0, description: 'Mijoté de bœuf tendre à la pâte d’arachide grillée' },
+  { id: DEMO_PROD_CAPITAINE, category_id: DEMO_CAT_PLATS, name: 'Brochettes de Capitaine', product_type: 'finished_good', unit: 'plat', selling_price: 4000, cost_price: 1700, inventory_tracking: 'none', min_stock_alert: 0, description: 'Brochettes grillées sauce verte citronnée & alloco' },
+  { id: DEMO_PROD_PAIN_CHOC, category_id: DEMO_CAT_PATISSERIE, name: 'Pain au Chocolat', product_type: 'finished_good', unit: 'pièce', selling_price: 1000, cost_price: 390, inventory_tracking: 'none', min_stock_alert: 0, description: 'Double barre de chocolat noir 70 %' },
+  { id: DEMO_PROD_BRIOCHE, category_id: DEMO_CAT_PATISSERIE, name: 'Brioche Dorée Maison', product_type: 'finished_good', unit: 'pièce', selling_price: 1200, cost_price: 420, inventory_tracking: 'none', min_stock_alert: 0, description: 'Brioche moelleuse à la fleur d’oranger' },
+  { id: DEMO_PROD_TARTE_MANGUE, category_id: DEMO_CAT_DESSERTS, name: 'Tartelette Mangue Passion', product_type: 'finished_good', unit: 'pièce', selling_price: 1800, cost_price: 620, inventory_tracking: 'none', min_stock_alert: 0, description: 'Pâte sucrée amande, crémeux passion et mangue fraîche' },
+  { id: DEMO_PROD_ECLAIR, category_id: DEMO_CAT_DESSERTS, name: 'Éclair au Chocolat', product_type: 'finished_good', unit: 'pièce', selling_price: 1500, cost_price: 520, inventory_tracking: 'none', min_stock_alert: 0, description: 'Pâte à choux garnie crème pâtissière cacao' },
+  { id: DEMO_PROD_CAFE_TOUBA, category_id: DEMO_CAT_BOISSONS, name: 'Café Touba Épicé', product_type: 'finished_good', unit: 'tasse', selling_price: 800, cost_price: 180, inventory_tracking: 'recipe_on_sale', min_stock_alert: 0, description: 'Infusion traditionnelle au poivre de Selim (djar)' },
+  { id: DEMO_PROD_BISSAP, category_id: DEMO_CAT_BOISSONS, name: 'Jus de Bissap Frais', product_type: 'finished_good', unit: 'bouteille', selling_price: 1000, cost_price: 260, inventory_tracking: 'recipe_on_sale', min_stock_alert: 0, description: 'Boisson fraîche hibiscus infusée à la menthe' },
+  { id: DEMO_PROD_GINGEMBRE, category_id: DEMO_CAT_BOISSONS, name: 'Jus de Gingembre Citron', product_type: 'finished_good', unit: 'bouteille', selling_price: 1000, cost_price: 290, inventory_tracking: 'none', min_stock_alert: 0, description: 'Gingembre pressé tonifiant avec touche de citron' },
+];
+
+export const DEMO_SEED_PRODUCT_IDS: string[] = DEMO_CATALOG.map((p) => p.id);
+/** Nombre de produits vendables attendus au POS et au menu QR (produits finis à prix > 0). */
+export const DEMO_SELLABLE_PRODUCT_COUNT = DEMO_CATALOG.filter(
+  (p) => p.product_type === 'finished_good' && p.selling_price > 0
+).length;
+
+const DEMO_RECIPES: ReadonlyArray<{ id: string; product_id: string; name: string; instructions: string }> = [
+  { id: DEMO_RECIPE_ESPRESSO, product_id: DEMO_PROD_ESPRESSO, name: 'Extraction Espresso 20g', instructions: '1 tasse espresso standard (20g de café moulu)' },
+  { id: DEMO_RECIPE_TOUBA, product_id: DEMO_PROD_CAFE_TOUBA, name: 'Infusion Café Touba (25g)', instructions: '25g de café épicé par tasse' },
+  { id: DEMO_RECIPE_BISSAP, product_id: DEMO_PROD_BISSAP, name: 'Bouteille Bissap 33cl', instructions: '50g fleurs de bissap + 40g sucre fin par bouteille' },
+];
+
+const DEMO_RECIPE_INGREDIENTS: ReadonlyArray<{ recipe_id: string; ingredient_id: string; qty: number }> = [
+  { recipe_id: DEMO_RECIPE_ESPRESSO, ingredient_id: DEMO_PROD_GRAIN, qty: 0.02 },
+  { recipe_id: DEMO_RECIPE_TOUBA, ingredient_id: DEMO_PROD_GRAIN, qty: 0.025 },
+  { recipe_id: DEMO_RECIPE_BISSAP, ingredient_id: DEMO_PROD_BISSAP_SEC, qty: 0.05 },
+  { recipe_id: DEMO_RECIPE_BISSAP, ingredient_id: DEMO_PROD_SUCRE, qty: 0.04 },
 ];
 
 const DEMO_PASSWORD_HASH_PLACEHOLDER =
@@ -259,14 +303,10 @@ export async function ensureDemoEnvironment(tokenHash?: string): Promise<void> {
       // 1. Catégories démo réalistes (aucune catégorie vide exposée au POS/QR)
       await client.query(
         `INSERT INTO public.categories (id, company_id, name, description)
-         VALUES
-           ($1, $6, 'Boissons & Jus', 'Cafés, infusions et jus naturels sénégalais'),
-           ($2, $6, 'Pâtisseries & Viennoiseries', 'Viennoiseries pur beurre et fournées du matin'),
-           ($3, $6, 'Matières Premières', 'Ingrédients de torréfaction, laboratoire et cuisine'),
-           ($4, $6, 'Plats Traditionnels', 'Spécialités chaudes du Sénégal et de la Guinée'),
-           ($5, $6, 'Desserts Maison', 'Tartelettes, éclairs et douceurs sucrées')
+         SELECT c.id, $1::UUID, c.name, c.description
+         FROM jsonb_to_recordset($2::jsonb) AS c(id UUID, name TEXT, description TEXT)
          ON CONFLICT DO NOTHING`,
-        [DEMO_CAT_BOISSONS, DEMO_CAT_PATISSERIE, DEMO_CAT_ING, DEMO_CAT_PLATS, DEMO_CAT_DESSERTS, DEMO_TENANT_ID]
+        [DEMO_TENANT_ID, JSON.stringify(DEMO_CATEGORIES)]
       );
 
       // Nettoyer d'éventuels anciens résidus de test uniquement sur le compte démo.
@@ -303,97 +343,32 @@ export async function ensureDemoEnvironment(tokenHash?: string): Promise<void> {
       // 2. Produits riches et réalistes Sénégal / Guinée & Pâtisserie (ingrédients + plats + desserts + boissons)
       await client.query(
         `INSERT INTO public.products (id, company_id, category_id, name, product_type, unit, selling_price, cost_price, inventory_tracking, min_stock_alert, description)
-         VALUES
-           ($1, $6, $7, 'Grains Café Arabica', 'raw_material', 'kg', 0, 8000, 'direct', 2, 'Café torréfié en grains pour espresso et café touba'),
-           ($2, $6, $7, 'Farine Pâtissière T55', 'raw_material', 'kg', 0, 600, 'direct', 5, 'Farine boulangère et pâtissière'),
-           ($3, $6, $7, 'Sucre Fin', 'raw_material', 'kg', 0, 750, 'direct', 5, 'Sucre cristallisé fin pour laboratoire'),
-           ($4, $6, $8, 'Café Espresso', 'finished_good', 'tasse', 1500, 170, 'recipe_on_sale', 0, 'Espresso serré extrait à 9 bars'),
-           ($5, $6, $9, 'Croissant Pur Beurre', 'finished_good', 'pièce', 900, 350, 'direct', 10, 'Feuilletage croustillant au beurre gastronomique'),
-           ($12, $6, $7, 'Beurre Gastronomique 82%', 'raw_material', 'kg', 0, 4500, 'direct', 4, 'Beurre de tourage et pâtisserie'),
-           ($13, $6, $7, 'Riz Parfumé Brisé', 'raw_material', 'kg', 0, 550, 'direct', 10, 'Riz brisé deux fois pour thiéboudienne'),
-           ($14, $6, $7, 'Fleurs de Bissap Séchées', 'raw_material', 'kg', 0, 2200, 'direct', 2, 'Calices d’hibiscus sélectionnés du Sénégal'),
-           ($15, $6, $10, 'Thiéboudienne Royal', 'finished_good', 'plat', 3500, 1450, 'none', 0, 'Riz au poisson thiof frais, légumes du marché et tamarin'),
-           ($16, $6, $10, 'Yassa Poulet Braisé', 'finished_good', 'plat', 3000, 1200, 'none', 0, 'Poulet mariné au citron vert, oignons confits et riz parfumé'),
-           ($17, $6, $10, 'Mafé Bœuf Maison', 'finished_good', 'plat', 3200, 1300, 'none', 0, 'Mijoté de bœuf tendre à la pâte d’arachide grillée'),
-           ($18, $6, $10, 'Brochettes de Capitaine', 'finished_good', 'plat', 4000, 1700, 'none', 0, 'Brochettes grillées sauce verte citronnée & alloco'),
-           ($19, $6, $9, 'Pain au Chocolat', 'finished_good', 'pièce', 1000, 390, 'none', 0, 'Double barre de chocolat noir 70 %'),
-           ($20, $6, $9, 'Brioche Dorée Maison', 'finished_good', 'pièce', 1200, 420, 'none', 0, 'Brioche moelleuse à la fleur d’oranger'),
-           ($21, $6, $11, 'Tartelette Mangue Passion', 'finished_good', 'pièce', 1800, 620, 'none', 0, 'Pâte sucrée amande, crémeux passion et mangue fraîche'),
-           ($22, $6, $11, 'Éclair au Chocolat', 'finished_good', 'pièce', 1500, 520, 'none', 0, 'Pâte à choux garnie crème pâtissière cacao'),
-           ($23, $6, $8, 'Café Touba Épicé', 'finished_good', 'tasse', 800, 180, 'recipe_on_sale', 0, 'Infusion traditionnelle au poivre de Selim (djar)'),
-           ($24, $6, $8, 'Jus de Bissap Frais', 'finished_good', 'bouteille', 1000, 260, 'recipe_on_sale', 0, 'Boisson fraîche hibiscus infusée à la menthe'),
-           ($25, $6, $8, 'Jus de Gingembre Citron', 'finished_good', 'bouteille', 1000, 290, 'none', 0, 'Gingembre pressé tonifiant avec touche de citron')
+         SELECT p.id, $1::UUID, p.category_id, p.name, p.product_type, p.unit, p.selling_price, p.cost_price,
+                p.inventory_tracking, p.min_stock_alert, p.description
+         FROM jsonb_to_recordset($2::jsonb) AS p(
+           id UUID, category_id UUID, name TEXT, product_type TEXT, unit TEXT, selling_price NUMERIC,
+           cost_price NUMERIC, inventory_tracking TEXT, min_stock_alert NUMERIC, description TEXT)
          ON CONFLICT DO NOTHING`,
-        [
-          DEMO_PROD_GRAIN,
-          DEMO_PROD_FARINE,
-          DEMO_PROD_SUCRE,
-          DEMO_PROD_ESPRESSO,
-          DEMO_PROD_CROISSANT,
-          DEMO_TENANT_ID,
-          DEMO_CAT_ING,
-          DEMO_CAT_BOISSONS,
-          DEMO_CAT_PATISSERIE,
-          DEMO_CAT_PLATS,
-          DEMO_CAT_DESSERTS,
-          DEMO_PROD_BEURRE,
-          DEMO_PROD_RIZ,
-          DEMO_PROD_BISSAP_SEC,
-          DEMO_PROD_THIEB,
-          DEMO_PROD_YASSA,
-          DEMO_PROD_MAFE,
-          DEMO_PROD_CAPITAINE,
-          DEMO_PROD_PAIN_CHOC,
-          DEMO_PROD_BRIOCHE,
-          DEMO_PROD_TARTE_MANGUE,
-          DEMO_PROD_ECLAIR,
-          DEMO_PROD_CAFE_TOUBA,
-          DEMO_PROD_BISSAP,
-          DEMO_PROD_GINGEMBRE,
-        ]
+        [DEMO_TENANT_ID, JSON.stringify(DEMO_CATALOG)]
       );
 
       // 3. Fiches recettes démo (Espresso, Café Touba, Jus de Bissap)
       await client.query(
         `INSERT INTO public.recipes (id, company_id, finished_product_id, name, output_quantity, instructions, is_active)
-         VALUES
-           ($1, $2, $3, 'Extraction Espresso 20g', 1, '1 tasse espresso standard (20g de café moulu)', TRUE),
-           ($4, $2, $5, 'Infusion Café Touba (25g)', 1, '25g de café épicé par tasse', TRUE),
-           ($6, $2, $7, 'Bouteille Bissap 33cl', 1, '50g fleurs de bissap + 40g sucre fin par bouteille', TRUE)
+         SELECT r.id, $1::UUID, r.product_id, r.name, 1, r.instructions, TRUE
+         FROM jsonb_to_recordset($2::jsonb) AS r(id UUID, product_id UUID, name TEXT, instructions TEXT)
          ON CONFLICT DO NOTHING`,
-        [
-          DEMO_RECIPE_ESPRESSO,
-          DEMO_TENANT_ID,
-          DEMO_PROD_ESPRESSO,
-          DEMO_RECIPE_TOUBA,
-          DEMO_PROD_CAFE_TOUBA,
-          DEMO_RECIPE_BISSAP,
-          DEMO_PROD_BISSAP,
-        ]
+        [DEMO_TENANT_ID, JSON.stringify(DEMO_RECIPES)]
       );
 
       await client.query(
         `INSERT INTO public.recipe_ingredients (company_id, recipe_id, ingredient_id, quantity_required)
-         SELECT $1::UUID, v.recipe_id, v.ingredient_id, v.qty
-         FROM (
-           VALUES
-             ($2::UUID, $3::UUID, 0.020::NUMERIC),
-             ($4::UUID, $3::UUID, 0.025::NUMERIC),
-             ($5::UUID, $6::UUID, 0.050::NUMERIC),
-             ($5::UUID, $7::UUID, 0.040::NUMERIC)
-         ) AS v(recipe_id, ingredient_id, qty)
-         JOIN public.recipes r ON r.id = v.recipe_id AND r.company_id = $1::UUID
-         JOIN public.products p ON p.id = v.ingredient_id AND p.company_id = $1::UUID
+         SELECT $1::UUID, i.recipe_id, i.ingredient_id, i.qty
+         FROM jsonb_to_recordset($2::jsonb) AS i(recipe_id UUID, ingredient_id UUID, qty NUMERIC)
+         JOIN public.recipes r ON r.id = i.recipe_id AND r.company_id = $1::UUID
+         JOIN public.products p ON p.id = i.ingredient_id AND p.company_id = $1::UUID
          ON CONFLICT DO NOTHING`,
-        [
-          DEMO_TENANT_ID,
-          DEMO_RECIPE_ESPRESSO,
-          DEMO_PROD_GRAIN,
-          DEMO_RECIPE_TOUBA,
-          DEMO_RECIPE_BISSAP,
-          DEMO_PROD_BISSAP_SEC,
-          DEMO_PROD_SUCRE,
-        ]
+        [DEMO_TENANT_ID, JSON.stringify(DEMO_RECIPE_INGREDIENTS)]
       );
 
       // 4. Fournisseur & Achat initial avec réception PMP
@@ -544,51 +519,78 @@ export async function resetDemoEnvironment(tokenHash?: string): Promise<void> {
         [DEMO_TENANT_ID]
       );
 
-      // 2. Archiver les éventuels produits de test ajoutés hors catalogue démo officiel et réactiver les produits démo
-      const seedProductIds = DEMO_SEED_PRODUCT_IDS;
+      // 2. Restaurer le catalogue officiel COMPLET (source unique DEMO_CATALOG) : catégories, puis les
+      //    19 produits (nom, catégorie, type, unité, prix de vente, suivi de stock, seuil, description,
+      //    actif), puis archiver tout produit ajouté par un visiteur. Le coût n'est pas réécrit : il est
+      //    tenu par le PMP des réceptions d'achat et des ajustements de stock.
       await client.query(
-        `UPDATE public.products
-         SET is_active = FALSE, updated_at = NOW()
-         WHERE company_id = $1 AND NOT (id = ANY($2::UUID[]))`,
-        [DEMO_TENANT_ID, seedProductIds]
+        `INSERT INTO public.categories (id, company_id, name, description)
+         SELECT c.id, $1::UUID, c.name, c.description
+         FROM jsonb_to_recordset($2::jsonb) AS c(id UUID, name TEXT, description TEXT)
+         ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description
+         WHERE public.categories.company_id = $1::UUID`,
+        [DEMO_TENANT_ID, JSON.stringify(DEMO_CATEGORIES)]
+      );
+      await client.query(
+        `UPDATE public.products AS pr
+         SET category_id = p.category_id, name = p.name, product_type = p.product_type, unit = p.unit,
+             selling_price = p.selling_price, inventory_tracking = p.inventory_tracking,
+             min_stock_alert = p.min_stock_alert, description = p.description,
+             sku = NULL, image_url = NULL, tax_rate = NULL, is_active = TRUE, updated_at = NOW()
+         FROM jsonb_to_recordset($2::jsonb) AS p(
+           id UUID, category_id UUID, name TEXT, product_type TEXT, unit TEXT, selling_price NUMERIC,
+           inventory_tracking TEXT, min_stock_alert NUMERIC, description TEXT)
+         WHERE pr.company_id = $1::UUID AND pr.id = p.id`,
+        [DEMO_TENANT_ID, JSON.stringify(DEMO_CATALOG)]
       );
       await client.query(
         `UPDATE public.products
-         SET is_active = TRUE, updated_at = NOW()
-         WHERE company_id = $1 AND id = ANY($2::UUID[])`,
-        [DEMO_TENANT_ID, seedProductIds]
+         SET is_active = FALSE, updated_at = NOW()
+         WHERE company_id = $1 AND NOT (id = ANY($2::UUID[])) AND is_active = TRUE`,
+        [DEMO_TENANT_ID, DEMO_SEED_PRODUCT_IDS]
+      );
+      // Recettes : une seule recette active par produit (index unique) → désactiver d'abord les recettes
+      // ajoutées par un visiteur sur les produits officiels, puis réactiver et restaurer les 3 officielles.
+      const officialRecipeIds = DEMO_RECIPES.map((r) => r.id);
+      await client.query(
+        `UPDATE public.recipes SET is_active = FALSE
+         WHERE company_id = $1 AND is_active = TRUE AND NOT (id = ANY($2::UUID[]))
+           AND finished_product_id = ANY($3::UUID[])`,
+        [DEMO_TENANT_ID, officialRecipeIds, DEMO_RECIPES.map((r) => r.product_id)]
+      );
+      await client.query(
+        `UPDATE public.recipes AS rc
+         SET finished_product_id = r.product_id, name = r.name, instructions = r.instructions,
+             output_quantity = 1, is_active = TRUE
+         FROM jsonb_to_recordset($2::jsonb) AS r(id UUID, product_id UUID, name TEXT, instructions TEXT)
+         WHERE rc.company_id = $1::UUID AND rc.id = r.id`,
+        [DEMO_TENANT_ID, JSON.stringify(DEMO_RECIPES)]
+      );
+      await client.query(
+        `DELETE FROM public.recipe_ingredients WHERE company_id = $1 AND recipe_id = ANY($2::UUID[])`,
+        [DEMO_TENANT_ID, officialRecipeIds]
+      );
+      await client.query(
+        `INSERT INTO public.recipe_ingredients (company_id, recipe_id, ingredient_id, quantity_required)
+         SELECT $1::UUID, i.recipe_id, i.ingredient_id, i.qty
+         FROM jsonb_to_recordset($2::jsonb) AS i(recipe_id UUID, ingredient_id UUID, qty NUMERIC)
+         JOIN public.recipes r ON r.id = i.recipe_id AND r.company_id = $1::UUID
+         JOIN public.products p ON p.id = i.ingredient_id AND p.company_id = $1::UUID
+         ON CONFLICT DO NOTHING`,
+        [DEMO_TENANT_ID, JSON.stringify(DEMO_RECIPE_INGREDIENTS)]
       );
       await client.query(
         `DELETE FROM public.categories c
          WHERE c.company_id = $1
+           AND NOT (c.id = ANY($2::UUID[]))
            AND NOT EXISTS (SELECT 1 FROM public.products p WHERE p.category_id = c.id)`,
-        [DEMO_TENANT_ID]
+        [DEMO_TENANT_ID, DEMO_CATEGORIES.map((c) => c.id)]
       );
       await client.query(
         `UPDATE public.dining_tables
          SET current_status = 'free', updated_at = NOW()
          WHERE company_id = $1 AND is_active = TRUE`,
         [DEMO_TENANT_ID]
-      );
-
-      // 3. Restaurer les noms et tarifs officiels des produits phares démo en cas d'édition par un visiteur
-      await client.query(
-        `UPDATE public.products
-         SET name = 'Croissant Pur Beurre', selling_price = 900, cost_price = 320, is_active = TRUE
-         WHERE id = $1 AND company_id = $2`,
-        [DEMO_PROD_CROISSANT, DEMO_TENANT_ID]
-      );
-      await client.query(
-        `UPDATE public.products
-         SET name = 'Café Espresso', selling_price = 1500, is_active = TRUE
-         WHERE id = $1 AND company_id = $2`,
-        [DEMO_PROD_ESPRESSO, DEMO_TENANT_ID]
-      );
-      await client.query(
-        `UPDATE public.products
-         SET name = 'Thiéboudienne Royal', selling_price = 3500, is_active = TRUE
-         WHERE id = $1 AND company_id = $2`,
-        [DEMO_PROD_THIEB, DEMO_TENANT_ID]
       );
 
       // 4. Garantir qu'une session de caisse est ouverte si un autre visiteur simultané l'a clôturée

@@ -1,4 +1,5 @@
 import { esc, fmtDate, fmtMoney, getCsrfToken, showToast } from './api.js';
+import { setPasswordVisibility } from './password-toggle.js';
 
 // Nettoyage de l'ancien jeton localStorage (migration vers cookie HttpOnly)
 try {
@@ -490,7 +491,7 @@ function renderAdminDashboard() {
                 <div class="field">
                   <label for="demo-password">Mot de passe provisoire (8 car. min.)</label>
                   <div style="display:flex;gap:6px;">
-                    <input id="demo-password" type="text" required minlength="8" placeholder="DemoResto2026!" style="flex:1;" />
+                    <input id="demo-password" type="password" required minlength="8" placeholder="DemoResto2026!" autocomplete="new-password" style="flex:1;" />
                     <button type="button" id="btn-gen-demo-pwd" class="btn btn-outline btn-sm">Aléatoire</button>
                   </div>
                 </div>
@@ -926,6 +927,7 @@ function renderAdminDashboard() {
     const pwdInput = document.getElementById('demo-password');
     if (pwdInput) {
       pwdInput.value = `DemoRG-${Math.random().toString(36).slice(2, 8).toUpperCase()}26`;
+      setPasswordVisibility(pwdInput, true);
     }
   });
 

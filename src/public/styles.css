@@ -1821,3 +1821,51 @@ textarea:focus-visible,
     transform: none !important;
   }
 }
+
+/* ===== Afficher / masquer le mot de passe (composant js/password-toggle.js) ===== */
+.pw-field {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+.pw-field > input.pw-field-input {
+  width: 100%;
+  padding-right: 46px;
+}
+/* Edge / IE : pas de second œil natif à côté du nôtre */
+.pw-field > input::-ms-reveal,
+.pw-field > input::-ms-clear {
+  display: none;
+}
+.pw-toggle-btn {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted, #64748b);
+  cursor: pointer;
+  line-height: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+.pw-toggle-btn:hover {
+  color: var(--text-main, #0f172a);
+  background: var(--bg-muted, #f1f5f9);
+}
+.pw-toggle-btn:focus-visible {
+  outline: 2px solid var(--primary, #ea580c);
+  outline-offset: 1px;
+}
+.pw-toggle-btn svg {
+  pointer-events: none;
+}
