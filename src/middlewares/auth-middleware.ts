@@ -21,6 +21,7 @@ import {
 import { adminPool, ensureDatabaseReady } from '../db/pool.js';
 import { ACCESS_COLUMNS_SQL, effectivePermissionsFromRow, resolveMaxDiscountPct } from '../auth/access.js';
 import { DEMO_TENANT_ID, evictHydratedSession } from '../db/demo-seed.js';
+import { resolveSpace } from '../auth/spaces.js';
 
 declare global {
   namespace Express {
@@ -158,12 +159,19 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
                   cu.is_active AS membership_active,
                   r.name AS role_name,
                   r.permissions AS role_permissions,
-                  ${ACCESS_COLUMNS_SQL}
+                  ${ACCESS_COLUMNS_SQL},
+                  uc.must_change_password,
+                  (SELECT pr.role_code
+                     FROM public.company_user_roles cur
+                     JOIN public.roles pr ON pr.company_id = cur.company_id AND pr.id = cur.role_id
+                    WHERE cur.company_id = s.company_id AND cur.user_id = s.user_id AND cur.is_primary
+                    LIMIT 1) AS primary_role_code
            FROM public.user_sessions s
            JOIN public.users u ON u.id = s.user_id
            JOIN public.companies c ON c.id = s.company_id
            LEFT JOIN public.company_users cu ON cu.company_id = s.company_id AND cu.user_id = s.user_id
            LEFT JOIN public.roles r ON r.company_id = cu.company_id AND r.id = cu.role_id
+           LEFT JOIN public.user_credentials uc ON uc.user_id = s.user_id
            WHERE s.token_hash = $1
            LIMIT 1`,
           [session.tokenHash]
@@ -199,6 +207,10 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
           session.sessionId = row.session_id || undefined;
           session.organizationId = row.organization_id || null;
           session.maxDiscountPct = resolveMaxDiscountPct(row.limits);
+          // Étape 3 : espace (droits effectifs), poste principal, mot de passe provisoire (E2).
+          session.space = resolveSpace(livePerms);
+          session.primaryRoleCode = row.primary_role_code || session.role || null;
+          session.mustChangePassword = row.must_change_password === true;
         }
       } catch {
         // Si la table n'est pas encore initialisée (ex. cold-start démo PGlite), repli contrôlé ci-dessous

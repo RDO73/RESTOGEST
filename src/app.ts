@@ -1,3 +1,6 @@
+import { overviewRouter } from './modules/overview/overview.router.js';
+import { auditRouter } from './modules/audit/audit.router.js';
+import { guard } from './auth/guard.js';
 import './config/zod-fr.js'; // messages de validation en français (avant tout schéma)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -108,13 +111,13 @@ const apiInfoPayload = () => ({
   ],
 });
 
-app.get('/robots.txt', (_req, res) => {
+app.get('/robots.txt', guard.public('robots.txt'), (_req, res) => {
   res.type('text/plain').send(
     'User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin\nDisallow: /menu/\n\nSitemap: https://myrestogest.com/sitemap.xml\n'
   );
 });
 
-app.get('/sitemap.xml', (_req, res) => {
+app.get('/sitemap.xml', guard.public('plan du site'), (_req, res) => {
   res.type('application/xml').send(
     '<?xml version="1.0" encoding="UTF-8"?>\n' +
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
@@ -153,7 +156,7 @@ app.get('/sitemap.xml', (_req, res) => {
 });
 
 // Interface Web principale sur /
-app.get('/', (_req, res) => {
+app.get('/', guard.public('page d’accueil publique'), (_req, res) => {
   if (publicDir) {
     res.sendFile(path.join(publicDir, 'index.html'));
     return;
@@ -162,7 +165,7 @@ app.get('/', (_req, res) => {
 });
 
 // Pages légales publiques (/mentions-legales, /cgu, /cgv & /politique-confidentialite)
-app.get('/mentions-legales', (_req, res) => {
+app.get('/mentions-legales', guard.public('mentions légales'), (_req, res) => {
   if (publicDir && fs.existsSync(path.join(publicDir, 'mentions-legales.html'))) {
     res.sendFile(path.join(publicDir, 'mentions-legales.html'));
     return;
@@ -170,7 +173,7 @@ app.get('/mentions-legales', (_req, res) => {
   res.status(404).send('Page introuvable.');
 });
 
-app.get('/cgu', (_req, res) => {
+app.get('/cgu', guard.public('CGU'), (_req, res) => {
   if (publicDir && fs.existsSync(path.join(publicDir, 'cgu.html'))) {
     res.sendFile(path.join(publicDir, 'cgu.html'));
     return;
@@ -178,7 +181,7 @@ app.get('/cgu', (_req, res) => {
   res.status(404).send('Page introuvable.');
 });
 
-app.get('/cgv', (_req, res) => {
+app.get('/cgv', guard.public('CGV'), (_req, res) => {
   if (publicDir && fs.existsSync(path.join(publicDir, 'cgv.html'))) {
     res.sendFile(path.join(publicDir, 'cgv.html'));
     return;
@@ -186,7 +189,7 @@ app.get('/cgv', (_req, res) => {
   res.status(404).send('Page introuvable.');
 });
 
-app.get('/politique-confidentialite', (_req, res) => {
+app.get('/politique-confidentialite', guard.public('politique de confidentialité'), (_req, res) => {
   if (publicDir && fs.existsSync(path.join(publicDir, 'politique-confidentialite.html'))) {
     res.sendFile(path.join(publicDir, 'politique-confidentialite.html'));
     return;
@@ -195,7 +198,7 @@ app.get('/politique-confidentialite', (_req, res) => {
 });
 
 // Interface Super-Admin Propriétaire sur /admin
-app.get('/admin', (_req, res) => {
+app.get('/admin', guard.public('page de connexion Super-Admin (les données exigent la session Super-Admin)'), (_req, res) => {
   if (publicDir && fs.existsSync(path.join(publicDir, 'admin.html'))) {
     res.sendFile(path.join(publicDir, 'admin.html'));
     return;
@@ -204,10 +207,10 @@ app.get('/admin', (_req, res) => {
 });
 
 // Menu QR de démonstration : adresse stable imprimée dans la vitrine, redirige vers une table active du compte démo
-app.get('/menu-demo', demoMenuRedirect);
+app.get('/menu-demo', guard.public('redirection vers le menu QR de démonstration'), demoMenuRedirect);
 
 // Interface Menu Digital Client sur /menu/:qrToken
-app.get('/menu/:qrToken', (_req, res) => {
+app.get('/menu/:qrToken', guard.public('menu QR public'), (_req, res) => {
   if (publicDir && fs.existsSync(path.join(publicDir, 'menu.html'))) {
     res.sendFile(path.join(publicDir, 'menu.html'));
     return;
@@ -215,11 +218,11 @@ app.get('/menu/:qrToken', (_req, res) => {
   res.status(404).json({ error: { code: 'MENU_UI_NOT_FOUND', message: 'Interface menu introuvable' } });
 });
 
-app.get('/api', (_req, res) => {
+app.get('/api', guard.public('description de l’API'), (_req, res) => {
   res.json(apiInfoPayload());
 });
 
-app.get('/health', async (_req, res) => {
+app.get('/health', guard.public('état du service (sans secret)'), async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     await ensureDatabaseReady();
@@ -266,6 +269,8 @@ app.use('/api/public/qr', qrPublicRouter);
 app.use('/api/qr', qrAdminRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/staff', staffRouter);
+app.use('/api/audit', auditRouter);
+app.use('/api/overview', overviewRouter);
 app.use('/api/customers', customersRouter);
 app.use('/api/catalog', catalogRouter);
 app.use('/api/sales', salesRouter);

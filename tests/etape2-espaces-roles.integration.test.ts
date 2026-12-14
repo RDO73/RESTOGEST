@@ -4,6 +4,10 @@ import path from 'node:path';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { IDbPool } from '../src/db/pool.js';
+import { withFirstLogin } from './helpers/first-login.js';
+
+// Étape 3 (E2) : première connexion d'un compte au mot de passe provisoire (voir le module).
+const api = withFirstLogin(apiRaw);
 
 /**
  * Chantier « espaces & rôles », étape 2 — preuves par l'API (docs/chantier-espaces/ETAPE-2-PLAN.md § 8).
@@ -32,7 +36,7 @@ let productId = '';
 let cashSessionId = '';
 const PASSWORD = 'MotDePasseEtape2!2026';
 
-async function api(
+async function apiRaw(
   urlPath: string,
   opts: { method?: string; token?: string; body?: any } = {}
 ): Promise<{ status: number; body: any }> {
@@ -378,7 +382,9 @@ describe('DROIT — droits individuels, postes multiples, plafond de remise', ()
     expect((await api(`/api/staff/${cashier.id}/access`, { method: 'PUT', token: ownerA, body: { permissionOverrides: {} } })).status).toBe(200);
     const me2 = await api('/api/auth/me', { token: cashier.token });
     expect(me2.body.data.role.permissions['reports:read']).toBeUndefined();
-    expect(me2.body.data.role.permissions['sales:cancel']).toBeUndefined();
+    // Étape 3 : /me renvoie les permissions effectives (implicites comprises) ; sans retrait,
+    // sales:cancel redevient accordée via pos:pay.
+    expect(me2.body.data.role.permissions['sales:cancel']).toBe(true);
     expect((await api(`/api/sales/${draft.body.data.id}/cancel`, { method: 'POST', token: cashier.token, body: { reason: 'Client parti' } })).status).toBe(200);
   });
 
@@ -462,6 +468,12 @@ describe('BASC — changement d’établissement côté serveur', () => {
     const roleOther = (await adminPoolRef!.query(`INSERT INTO public.roles (company_id, name, permissions) VALUES ($1, 'Propriétaire', '{"all":true}') RETURNING id`, [otherOrgCompany])).rows[0].id;
     await adminPoolRef!.query(`INSERT INTO public.company_users (company_id, user_id, role_id) VALUES ($1, $2, $3)`, [otherOrgCompany, ownerAUserId, roleOther]);
     expect(await orgOf(otherOrgCompany)).not.toBe(orgA);
+    // Étape 3 (E3) : la bascule hors organisation est permise au seul propriétaire actif de
+    // l'organisation cible. Ici le compte y est rattaché SANS en être propriétaire : refus attendu.
+    await adminPoolRef!.query(
+      `UPDATE public.organization_members SET org_role = 'viewer' WHERE organization_id = $1 AND user_id = $2`,
+      [await orgOf(otherOrgCompany), ownerAUserId]
+    );
   });
 
   it('/me liste les établissements de la même organisation seulement', async () => {

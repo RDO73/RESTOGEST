@@ -28,6 +28,8 @@ const ROLLBACK_015 = 'rollback_015_organizations_assignments_audit.sql';
 let db: PGlite;
 let dataDir: string;
 let dir014: string;
+// Étape 3 : la suite de la 015 reste bornée aux migrations 001 → 015 (la 016 a son propre test).
+let dir015: string;
 
 const q = async (text: string, params?: any[]) => (await db.query<any>(text, params)).rows;
 
@@ -230,9 +232,13 @@ let fingerprint014: string[];
 beforeAll(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'restogest-mig015-'));
   dir014 = fs.mkdtempSync(path.join(os.tmpdir(), 'restogest-mig014-files-'));
+  dir015 = fs.mkdtempSync(path.join(os.tmpdir(), 'restogest-mig015-files-'));
   for (const f of fs.readdirSync(migrationsDir)) {
     if (/^\d+_.*\.sql$/i.test(f) && Number.parseInt(f, 10) <= 14) {
       fs.copyFileSync(path.join(migrationsDir, f), path.join(dir014, f));
+    }
+    if (/^\d+_.*\.sql$/i.test(f) && Number.parseInt(f, 10) <= 15) {
+      fs.copyFileSync(path.join(migrationsDir, f), path.join(dir015, f));
     }
   }
   db = new PGlite(dataDir);
@@ -242,12 +248,12 @@ beforeAll(async () => {
   fingerprint014 = await fingerprint();
   countsBefore = (await q(COUNTS_SQL))[0];
   rightsBefore = await rightsFingerprintFromRoleId();
-  await applyMigrations(bootstrapPool() as any, migrationsDir);
+  await applyMigrations(bootstrapPool() as any, dir015);
 }, 120_000);
 
 afterAll(async () => {
   await db?.close();
-  for (const d of [dataDir, dir014]) {
+  for (const d of [dataDir, dir014, dir015]) {
     try {
       fs.rmSync(d, { recursive: true, force: true });
     } catch {
@@ -528,7 +534,7 @@ describe('rollback_015 puis réapplication', () => {
     }
     expect(await q(`SELECT filename FROM public.schema_migrations WHERE filename = $1`, [MIGRATION_015])).toHaveLength(0);
 
-    await applyMigrations(bootstrapPool() as any, migrationsDir);
+    await applyMigrations(bootstrapPool() as any, dir015);
     expect(await q(`SELECT filename FROM public.schema_migrations WHERE filename = $1`, [MIGRATION_015])).toHaveLength(1);
     expect(await q(`SELECT id FROM public.companies WHERE organization_id IS NULL`)).toHaveLength(0);
     const effective = await rightsFingerprintEffective();

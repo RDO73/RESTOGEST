@@ -7,6 +7,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { IDbPool } from '../src/db/pool.js';
 import { buildXlsxFromRows } from '../src/modules/catalog/spreadsheet-import.js';
 import { generateTableQrPosterSvg } from '../src/utils/qrcode-svg.js';
+import { withFirstLogin } from './helpers/first-login.js';
+
+// Étape 3 (E2) : première connexion d'un compte au mot de passe provisoire (voir le module).
+const api = withFirstLogin(apiRaw);
 
 let server: Server;
 let baseUrl: string;
@@ -14,7 +18,7 @@ let tempDataDir: string | null = null;
 let adminPoolRef: IDbPool | null = null;
 let appPoolRef: IDbPool | null = null;
 
-async function api(
+async function apiRaw(
   urlPath: string,
   opts: { method?: string; token?: string; body?: any } = {}
 ): Promise<{ status: number; body: any; text: string; headers: Headers }> {
@@ -360,7 +364,7 @@ describe('Mission Globale — XLSX/CSV, Dashboard complet, Essai 14j, QR ISO/jsQ
   it('3. Permissions personnalisées sur 14 domaines : sauvegarde réelle, application granulaire (suppression / recettes / dépenses) et blocage API', async () => {
     const presetsRes = await api('/api/staff/presets', { token: ownerAToken });
     expect(presetsRes.status).toBe(200);
-    expect(presetsRes.body.data.permissions.length).toBe(32); // lot 1 / étape 1 : +6 permissions (abonnement, annulation, remboursement, remise, coûts, finances)
+    expect(presetsRes.body.data.permissions.length).toBe(33); // étape 3 : + audit:read ; // lot 1 / étape 1 : +6 permissions (abonnement, annulation, remboursement, remise, coûts, finances)
 
     // Créer un employé personnalisé : peut créer/modifier des produits (catalog:write) et consulter les dépenses (expenses:read),
     // MAIS n'a PAS catalog:delete, PAS recipes:write, et PAS expenses:write
@@ -400,7 +404,7 @@ describe('Mission Globale — XLSX/CSV, Dashboard complet, Essai 14j, QR ISO/jsQ
         inventoryTracking: 'none',
         unit: 'verre',
         sellingPrice: 1200,
-        costPrice: 350,
+        // Étape 3 (décision du 14/12/2026) : sans catalog:cost, aucun coût n'est envoyé (il serait refusé).
       },
     });
     expect(createProd.status).toBe(201);

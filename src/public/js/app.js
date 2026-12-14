@@ -28,6 +28,20 @@ import {
   bindCustomersModule,
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
+import {
+  renderOverview,
+  bindOverview,
+  renderFinance,
+  bindFinance,
+  renderAudit,
+  bindAudit,
+  renderAccount,
+  bindAccount,
+  renderForcedPasswordChange,
+  renderControlCenter,
+  bindControlCenter,
+  invalidateControlCenter,
+} from './control-center.js';
 import { installReadOnlyLock } from './read-only-lock.js';
 import { cashOpeningConfirmThreshold, needsCashOpeningConfirmation } from './cash-opening.js';
 import './password-toggle.js';
@@ -83,6 +97,14 @@ const state = {
   company: null,
   role: { code: 'owner', name: 'Propriétaire', isOwner: true, defaultRoute: 'dashboard', permissions: { all: true } },
   isDemo: false,
+  // Étape 3 : espace, menu et page d'accueil calculés par le serveur (/api/auth/me).
+  space: null,
+  spaceLabel: '',
+  nav: null,
+  homeRoute: null,
+  roles: [],
+  notices: [],
+  mustChangePassword: false,
   isRefreshing: false,
   refreshSeq: 0,
   appliedRefreshSeq: 0,
@@ -147,12 +169,16 @@ const state = {
 };
 
 const ROUTE_META = {
+  overview: { title: 'Vue d’ensemble', sub: 'Tous vos établissements en un coup d’œil' },
+  finance: { title: 'Finances', sub: 'Chiffre d’affaires, remboursements, dépenses et solde par période' },
+  audit: { title: 'Historique des actions', sub: 'Qui a fait quoi, quand et où : filtres et export' },
+  account: { title: 'Mon compte', sub: 'Profil et mot de passe' },
   dashboard: { title: 'Tableau de bord', sub: 'Indicateurs clés et alertes en temps réel' },
   tables: { title: 'Tables & QR Codes', sub: 'Plan de salle, QR Codes par table, menu digital et options produits' },
   'qr-orders': { title: 'Commandes QR & Cuisine', sub: 'Réception en direct, écran cuisine (KDS), encaissement et statistiques' },
   pos: { title: 'Caisse & POS', sub: 'Prise de commande, livraison WhatsApp et encaissement' },
   catalog: { title: 'Catalogue & Recettes', sub: 'Catégories, articles et fiches recettes anti-coulage' },
-  inventory: { title: 'Stocks & Alertes', sub: 'Niveaux, valorisation PMP, alertes et ajustements' },
+  inventory: { title: 'Stocks & Alertes', sub: 'Niveaux, valorisation PMP, alertes et ajustements', subNoCost: 'Niveaux, alertes et ajustements' },
   purchases: { title: 'Achats & Fournisseurs', sub: 'Approvisionnement, réception et calcul automatique du PMP' },
   cash: { title: 'Trésorerie & Caisse', sub: 'Ouverture, dépenses et clôture Z détaillée' },
   customers: { title: 'Fichier Clients', sub: 'Répertoire clients, historique de commandes et points de fidélité' },
@@ -161,7 +187,12 @@ const ROUTE_META = {
   'saas-admin': { title: 'Finances MyRestoGest', sub: 'Pilotage des revenus SaaS, abonnements clients, factures et reversements' },
 };
 
+// Repli seulement (avant la première réponse de /api/auth/me) : la liste qui fait foi est state.nav.
 const ROUTE_PERMISSIONS = {
+  overview: ['__owner_only__'],
+  finance: ['finance:read'],
+  audit: ['audit:read', 'staff:manage'],
+  account: [],
   dashboard: ['dashboard:read', 'reports:read'],
   tables: ['tables:read', 'tables:write'],
   'qr-orders': ['qr_orders:read', 'qr_orders:write'],
@@ -176,19 +207,19 @@ const ROUTE_PERMISSIONS = {
   'saas-admin': ['__super_admin_only__'],
 };
 
-// Rétrocompatibilité (miroir de IMPLIED_PERMISSIONS côté serveur, src/auth/permissions.ts) : catalog:delete reste distinct.
-const IMPLIED_PERMISSIONS = {
-  'cash:read': ['expenses:read'],
-  'cash:write': ['expenses:read', 'expenses:write', 'sales:cancel'],
-  'catalog:read': ['recipes:read'],
-  'catalog:write': ['recipes:read', 'recipes:write'],
-  'settings:manage': ['subscription:manage'],
-  'pos:pay': ['sales:cancel'],
-};
-
 // Lot 1 / étape 1 : sans catalog:cost, le serveur renvoie null pour les coûts / PMP / valorisations.
 function fmtCost(val, cur) {
   return val === null || val === undefined ? '—' : fmtMoney(val, cur);
+}
+
+/** Étape 3 : coûts, PMP et valorisations seulement avec le droit « prix de revient » (catalog:cost). */
+function canSeeCosts() {
+  return can('catalog:cost');
+}
+
+/** Étape 3 (comptage à l'aveugle) : montant de caisse masqué par le serveur avant la clôture. */
+function fmtBlind(val, cur) {
+  return val === null || val === undefined ? 'Masqué avant clôture' : fmtMoney(val, cur);
 }
 
 /**
@@ -205,30 +236,48 @@ function discountMaxAttrs(subtotal, cur) {
   return `max="${cap}" data-max-message="${esc(`Remise limitée à ${DEFAULT_MAX_DISCOUNT_PCT} % (${fmtMoney(cap, cur)}) : au-delà, la validation d’un gérant est requise.`)}"`;
 }
 
+// Étape 3 : le serveur renvoie les droits effectifs déjà développés (permissions impliquées comprises) :
+// plus de copie locale des règles d'implication.
 function can(required) {
   const perms = state.role?.permissions || {};
   if (perms.all === true) return true;
-  const effective = { ...perms };
-  Object.entries(IMPLIED_PERMISSIONS).forEach(([src, implied]) => {
-    if (perms[src] === true) implied.forEach((k) => { effective[k] = true; });
-  });
   const list = Array.isArray(required) ? required : [required];
-  return list.some((p) => effective[p] === true);
+  return list.some((p) => perms[p] === true);
 }
 
 function canAccessRoute(route) {
+  if (state.mustChangePassword) return route === 'account';
+  if (route === 'saas-admin') return can(ROUTE_PERMISSIONS['saas-admin']);
+  if (Array.isArray(state.nav) && state.nav.length) return state.nav.includes(route);
   const req = ROUTE_PERMISSIONS[route];
   if (!req) return true;
+  if (req.length === 0) return true;
+  if (req[0] === '__owner_only__') return state.role?.permissions?.all === true;
   return can(req);
 }
 
+/** Étape 3 : applique le profil renvoyé par /api/auth/me (espace, menu, page d'accueil). */
+function applyMeProfile(me) {
+  if (!me) return;
+  state.space = me.space || null;
+  state.spaceLabel = me.spaceLabel || '';
+  state.nav = Array.isArray(me.nav) ? me.nav : null;
+  state.homeRoute = me.homeRoute || null;
+  state.roles = Array.isArray(me.roles) ? me.roles : [];
+  state.notices = Array.isArray(me.notices) ? me.notices : [];
+  state.mustChangePassword = me.mustChangePassword === true;
+  document.body.classList.toggle('must-change-password', state.mustChangePassword);
+}
+
 function getPreferredRoute() {
+  if (state.mustChangePassword) return 'account';
+  if (state.homeRoute && canAccessRoute(state.homeRoute)) return state.homeRoute;
   const def = state.role?.defaultRoute || 'dashboard';
   if (canAccessRoute(def)) return def;
-  for (const r of ['dashboard', 'pos', 'tables', 'qr-orders', 'inventory', 'cash', 'catalog', 'purchases', 'customers', 'staff', 'subscription']) {
+  for (const r of ['overview', 'dashboard', 'pos', 'tables', 'qr-orders', 'inventory', 'cash', 'catalog', 'purchases', 'customers', 'staff', 'subscription', 'account']) {
     if (canAccessRoute(r)) return r;
   }
-  return 'dashboard';
+  return 'account';
 }
 
 async function withFormSubmit(form, task) {
@@ -427,8 +476,60 @@ function showAuthView() {
   document.getElementById('app-view').classList.add('hidden');
 }
 
+// Étape 3 : barre mobile = 4 rubriques de l'espace (accueil en premier) + « Plus » (menu complet).
+const MOBILE_NAV_LABELS = {
+  overview: 'Vue',
+  dashboard: 'Accueil',
+  finance: 'Finances',
+  pos: 'POS',
+  tables: 'Tables',
+  'qr-orders': 'Cuisine',
+  cash: 'Caisse',
+  catalog: 'Catalogue',
+  inventory: 'Stocks',
+  purchases: 'Achats',
+  customers: 'Clients',
+  staff: 'Équipe',
+  audit: 'Historique',
+  subscription: 'Abonnement',
+  account: 'Compte',
+};
+const MOBILE_NAV_PRIORITY = ['overview', 'dashboard', 'pos', 'tables', 'qr-orders', 'cash', 'inventory', 'finance', 'staff', 'catalog', 'purchases', 'customers', 'audit', 'subscription'];
+const MORE_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>';
+
+function renderMobileNav() {
+  const bar = document.querySelector('.mobile-bottom-nav');
+  if (!bar) return;
+  const allowed = MOBILE_NAV_PRIORITY.filter((r) => canAccessRoute(r));
+  const home = getPreferredRoute();
+  const picks = [home, ...allowed.filter((r) => r !== home)].filter((r) => r !== 'account').slice(0, 4);
+  const signature = `${picks.join(',')}|${state.route}`;
+  if (bar.dataset.signature === signature) return;
+  bar.dataset.signature = signature;
+  bar.innerHTML =
+    picks
+      .map((r) => {
+        const icon = document.querySelector(`.nav-list .nav-item[data-route="${r}"] svg`)?.outerHTML || MORE_ICON;
+        return `<button class="mobile-nav-item ${r === state.route ? 'active' : ''}" data-mobile-route="${esc(r)}" type="button">${icon}<span>${esc(MOBILE_NAV_LABELS[r] || r)}</span></button>`;
+      })
+      .join('') +
+    `<button class="mobile-nav-item" data-mobile-more="1" type="button" aria-label="Plus de rubriques">${MORE_ICON}<span>Plus</span></button>`;
+  bar.style.setProperty('--mobile-nav-cols', String(picks.length + 1));
+  if (!bar.dataset.bound) {
+    bar.dataset.bound = '1';
+    bar.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      if (btn.dataset.mobileMore) toggleSidebar(true);
+      else if (btn.dataset.mobileRoute) setRoute(btn.dataset.mobileRoute);
+    });
+  }
+}
+
 function applyRoleNavigation() {
-  document.querySelectorAll('.nav-item, .mobile-nav-item').forEach((el) => {
+  renderMobileNav();
+  document.querySelectorAll('.nav-item').forEach((el) => {
     const r = el.dataset.route;
     if (!r) return;
     const allowed = canAccessRoute(r);
@@ -553,7 +654,8 @@ function renderChrome() {
   applyRoleNavigation();
   const meta = ROUTE_META[state.route] || ROUTE_META.dashboard;
   document.getElementById('page-title').textContent = meta.title;
-  document.getElementById('page-subtitle').textContent = `${meta.sub}${state.role?.name ? ` · Profil : ${state.role.name}` : ''}`;
+  const metaSub = meta.subNoCost && !canSeeCosts() ? meta.subNoCost : meta.sub;
+  document.getElementById('page-subtitle').textContent = `${metaSub}${state.role?.name ? ` · Profil : ${state.role.name}` : ''}`;
 
   if (state.company && state.user) {
     document.getElementById('sidebar-company-name').textContent = `${state.company.name} (${CURRENCY()})`;
@@ -562,7 +664,8 @@ function renderChrome() {
     document.getElementById('user-email').textContent = state.user.email;
     const roleBadgeEl = document.getElementById('user-role-badge');
     if (roleBadgeEl) {
-      roleBadgeEl.textContent = state.role?.name || 'Propriétaire';
+      const roleName = state.role?.name || 'Propriétaire';
+      roleBadgeEl.textContent = state.spaceLabel && state.spaceLabel !== roleName ? `Espace ${state.spaceLabel} · ${roleName}` : roleName;
     }
     const initials = (state.user.full_name || 'RG')
       .split(/\s+/)
@@ -576,7 +679,10 @@ function renderChrome() {
   if (cashPill && !cashPill.classList.contains('hidden')) {
     if (state.cashCurrent) {
       cashPill.className = 'status-pill status-open';
-      cashPill.textContent = `Caisse : ${fmtMoney(state.cashCurrent.metrics?.theoreticalCashInDrawer, CURRENCY())}`;
+      const drawer = state.cashCurrent.metrics?.theoreticalCashInDrawer;
+      // Espace employé : comptage à l'aveugle, jamais de montant dans l'en-tête.
+      cashPill.textContent =
+        state.space === 'staff' || drawer === null || drawer === undefined ? 'Caisse ouverte' : `Caisse : ${fmtMoney(drawer, CURRENCY())}`;
     } else {
       cashPill.className = 'status-pill status-closed';
       cashPill.textContent = 'Caisse fermée';
@@ -584,7 +690,9 @@ function renderChrome() {
   }
 
   const licPill = document.getElementById('license-status-pill');
-  if (licPill) {
+  // Étape 3 : l'abonnement ne concerne que le propriétaire (gérant et employés ne voient pas la pastille).
+  if (licPill) licPill.classList.toggle('hidden', !can('subscription:manage'));
+  if (licPill && can('subscription:manage')) {
     const sub = state.subscriptionData?.subscription || state.subscriptionStatus;
     if (sub?.isReadOnly || sub?.status === 'expired') {
       licPill.className = 'status-pill status-closed hide-xs';
@@ -610,8 +718,10 @@ function renderChrome() {
     const sub = state.subscriptionData?.subscription || state.subscriptionStatus;
     if (!state.isDemo && sub?.isReadOnly) {
       readOnlyBanner.classList.remove('hidden');
-      const canManageBilling = can('settings:manage');
-      readOnlyBanner.innerHTML = `
+      const canManageBilling = can('subscription:manage');
+      readOnlyBanner.innerHTML = !canManageBilling
+        ? `<div><strong>🔒 Mode lecture seule</strong> : les nouvelles saisies sont suspendues. Contactez le propriétaire pour renouveler l’abonnement.</div>`
+        : `
         <div>
           <strong>🔒 Mode Lecture Seule — Période d’essai ou abonnement arrivé à échéance</strong> :
           vos ventes, rapports Z, stocks et produits restent intégralement consultables et exportables, mais les nouvelles saisies sont suspendues jusqu’à la régularisation de l’abonnement${canManageBilling ? '.' : ' par le propriétaire de l’établissement.'}
@@ -903,7 +1013,17 @@ async function refreshAllData(opts = {}) {
       state.termsStatus = me.termsStatus || null;
       state.subscriptionStatus = me.subscriptionStatus || null;
       state.establishments = Array.isArray(me.establishments) ? me.establishments : [];
+      applyMeProfile(me);
     }
+
+    // Mot de passe provisoire : rien d'autre ne se charge tant qu'il n'est pas changé.
+    if (state.mustChangePassword) {
+      state.route = 'account';
+      renderChrome();
+      renderRoute();
+      return;
+    }
+    if (manual || force) invalidateControlCenter(state);
 
     // 2. N'interroger QUE les modules autorisés, par lots maîtrisés (évite toute saturation réseau / cold-start)
     const taskFactories = {};
@@ -1094,6 +1214,21 @@ function renderRoute() {
     applyRoleNavigation();
   }
 
+  if (state.mustChangePassword) {
+    root.innerHTML = renderForcedPasswordChange(state);
+    bindAccount(state, { setRoute, withFormSubmit, renderRoute }, {
+      onPasswordChanged: async () => {
+        state.mustChangePassword = false;
+        document.body.classList.remove('must-change-password');
+        await refreshAllData({ force: true });
+        state.route = getPreferredRoute();
+        showAppView();
+      },
+      onLogout: () => document.getElementById('btn-logout')?.click(),
+    });
+    return;
+  }
+
   const uiHelpers = {
     cur: CURRENCY(),
     statusBadge,
@@ -1147,8 +1282,25 @@ function renderRoute() {
       bindCustomersModule(state, uiHelpers);
       break;
     case 'staff':
-      root.innerHTML = renderStaffModule(state);
-      bindStaffModule(state, uiHelpers);
+      // Étape 3 : centre de contrôle (Équipe, Établissements, Historique, Sécurité).
+      root.innerHTML = renderControlCenter(state, () => renderStaffModule(state));
+      bindControlCenter(state, uiHelpers, () => bindStaffModule(state, uiHelpers));
+      break;
+    case 'overview':
+      root.innerHTML = renderOverview(state);
+      bindOverview(state, uiHelpers);
+      break;
+    case 'finance':
+      root.innerHTML = renderFinance(state);
+      bindFinance(state, uiHelpers);
+      break;
+    case 'audit':
+      root.innerHTML = renderAudit(state);
+      bindAudit(state, uiHelpers);
+      break;
+    case 'account':
+      root.innerHTML = renderAccount(state);
+      bindAccount(state, uiHelpers, { onPasswordChanged: () => refreshAllData({ force: true }) });
       break;
     case 'subscription':
       root.innerHTML = renderSubscriptionModuleV12(state, uiHelpers);
@@ -1309,7 +1461,7 @@ function renderDashboard() {
   const cmpSign = todayVsYesterdayPct > 0 ? '+' : '';
   const cmpColor = todayVsYesterdayPct > 0 ? '#059669' : todayVsYesterdayPct < 0 ? '#dc2626' : '#64748b';
 
-  const cashBalance = state.cashCurrent ? state.cashCurrent.metrics?.theoreticalCashInDrawer : null;
+  const cashIsOpen = Boolean(state.cashCurrent);
   const activeFloorTables = getActiveFloorTables();
   const occupiedTablesCount = activeFloorTables.filter((t) =>
     pendingSales.some((s) => parseSaleMeta(s.notes).tableCode === t.code)
@@ -1467,13 +1619,13 @@ function renderDashboard() {
 
       <div class="card kpi-card">
         <div class="kpi-top">
-          <span class="kpi-label">Caisse &amp; Valorisation PMP</span>
-          <span class="kpi-icon ${cashBalance !== null ? 'is-blue' : 'is-red'}">
+          <span class="kpi-label">${canSeeCosts() ? 'Caisse &amp; Valorisation PMP' : 'Caisse'}</span>
+          <span class="kpi-icon ${cashIsOpen ? 'is-blue' : 'is-red'}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/></svg>
           </span>
         </div>
-        <div class="kpi-value">${cashBalance !== null ? 'Caisse ouverte' : 'Caisse fermée'}</div>
-        <div class="kpi-foot">Stock PMP : ${esc(fmtCost(state.invSummary ? state.invSummary.total_inventory_valuation : 0, cur))}</div>
+        <div class="kpi-value">${cashIsOpen ? 'Caisse ouverte' : 'Caisse fermée'}</div>
+        <div class="kpi-foot">${canSeeCosts() ? `Stock PMP : ${esc(fmtCost(state.invSummary ? state.invSummary.total_inventory_valuation : 0, cur))}` : (cashIsOpen ? 'Session en cours' : 'Aucune session ouverte')}</div>
       </div>
 
       <div class="card kpi-card">
@@ -1516,7 +1668,7 @@ function renderDashboard() {
         <button class="btn btn-outline" data-jump="catalog" type="button">Catalogue &amp; Recettes</button>
         <button class="btn btn-outline" data-jump="purchases" type="button">Achats &amp; Fournisseurs</button>
         <button class="btn btn-outline" data-jump="cash" type="button">${state.cashCurrent ? 'Rapport Z &amp; Clôture' : 'Ouvrir Caisse'}</button>
-        <button class="btn btn-outline" data-jump="subscription" type="button">Licence (${esc(cur)})</button>
+        ${can('subscription:manage') ? `<button class="btn btn-outline" data-jump="subscription" type="button">Licence (${esc(cur)})</button>` : ''}
       </div>
     </div>
 
@@ -3481,10 +3633,10 @@ function renderCatalog() {
                     <label>Prix de vente (${esc(cur)})</label>
                     <input id="prod-sell" data-field="sellingPrice" type="number" step="0.01" min="0" value="0" />
                   </div>
-                  <div class="field">
+                  ${canSeeCosts() ? `<div class="field">
                     <label>Coût unitaire initial (${esc(cur)})</label>
                     <input id="prod-cost" data-field="costPrice" type="number" step="0.01" min="0" value="0" />
-                  </div>
+                  </div>` : ''}
                 </div>
                 <div class="field-row">
                   <div class="field">
@@ -3524,7 +3676,7 @@ function renderCatalog() {
               </div>
               <div class="table-wrap">
                 <table class="responsive-table">
-                  <thead><tr><th>Nom</th><th>Suivi</th><th>Prix Vente</th><th>PMP</th><th>Stock</th>${canWrite ? '<th></th>' : ''}</tr></thead>
+                  <thead><tr><th>Nom</th><th>Suivi</th><th>Prix Vente</th>${canSeeCosts() ? '<th>PMP</th>' : ''}<th>Stock</th>${canWrite ? '<th></th>' : ''}</tr></thead>
                   <tbody>
                     ${state.products.length === 0
         ? `<tr><td colspan="${(canWrite || canDelete) ? 6 : 5}">${renderIllustratedEmptyState({
@@ -3548,7 +3700,7 @@ function renderCatalog() {
                                 </td>
                                 <td data-label="Suivi"><span class="status-pill status-neutral">${esc(fmtTrackingLabel(p.inventory_tracking))}</span></td>
                                 <td data-label="Prix Vente" class="mono">${esc(fmtMoney(p.selling_price, cur))}</td>
-                                <td data-label="PMP" class="mono">${esc(fmtCost(p.cost_price, cur))}</td>
+                                ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(p.cost_price, cur))}</td>` : ''}
                                 <td data-label="Stock" class="mono">${p.inventory_tracking === 'none' ? '—' : esc(fmtQty(p.current_stock) + ' ' + p.unit)}</td>
                                 ${(canWrite || canDelete) ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
                               </tr>`
@@ -3857,7 +4009,8 @@ async function importCatalogBatch(itemsToCreate) {
           productType: 'finished_good',
           inventoryTracking: item.inventoryTracking || 'none',
           sellingPrice: item.sellingPrice,
-          costPrice: item.costPrice || 0,
+          // Sans droit « prix de revient », le coût n'est pas envoyé (refusé par le serveur).
+          costPrice: canSeeCosts() ? item.costPrice || 0 : 0,
           unit: item.unit || 'unit',
           minStockAlert: 5,
         },
@@ -3977,12 +4130,13 @@ function openCsvImportModal() {
       if (previewEl) {
         previewEl.innerHTML = `
           ${d.quota?.exceedsQuota ? `<div class="inline-notice is-warning" style="margin-bottom:8px;">Quota dépassé pour votre formule ${esc(d.quota.planName)} : ${d.validNewCount} nouveaux produits demandés pour ${d.quota.remainingProducts} place(s) disponible(s) (${d.quota.currentProducts}/${d.quota.maxProducts}).</div>` : ''}
+          ${(d.warnings || []).map((w) => `<div class="inline-notice is-warning" style="margin-bottom:8px;">${esc(w)}</div>`).join('')}
           ${d.errors?.length ? `<div class="inline-notice is-warning" style="margin-bottom:8px;"><strong>${d.errors.length} erreur(s) détectée(s) :</strong><br/>${d.errors.slice(0, 8).map((er) => esc(er.message)).join('<br/>')}</div>` : ''}
           <p style="margin:0 0 6px;">Format : <strong>${esc(String(d.format || '').toUpperCase())}</strong> • <strong>${d.validNewCount}</strong> nouveau(x) produit(s) valide(s) • <strong>${d.duplicateCount}</strong> doublon(s) ignoré(s).</p>
-          ${d.rows?.length > 0 ? `<div class="table-wrap" style="max-height:220px;overflow:auto;"><table><thead><tr><th>Ligne</th><th>Nom</th><th>Type</th><th>Catégorie</th><th>Prix</th><th>Coût</th><th>Statut</th></tr></thead><tbody>${d.rows
+          ${d.rows?.length > 0 ? `<div class="table-wrap" style="max-height:220px;overflow:auto;"><table><thead><tr><th>Ligne</th><th>Nom</th><th>Type</th><th>Catégorie</th><th>Prix</th>${canSeeCosts() ? '<th>Coût</th>' : ''}<th>Statut</th></tr></thead><tbody>${d.rows
             .slice(0, 40)
             .map(
-              (r) => `<tr><td class="mono">#${r.lineNumber}</td><td><strong>${esc(r.name)}</strong></td><td><span class="status-pill status-neutral">${esc(fmtImportedProductTypeLabel(r.productType))}</span></td><td>${esc(r.category || '—')}</td><td class="mono">${esc(fmtMoney(r.sellingPrice, cur))}</td><td class="mono">${esc(fmtMoney(r.costPrice, cur))}</td><td>${r.isDuplicate ? '<span class="status-pill status-neutral">Doublon</span>' : '<span class="status-pill status-open">Prêt</span>'}</td></tr>`
+              (r) => `<tr><td class="mono">#${r.lineNumber}</td><td><strong>${esc(r.name)}</strong></td><td><span class="status-pill status-neutral">${esc(fmtImportedProductTypeLabel(r.productType))}</span></td><td>${esc(r.category || '—')}</td><td class="mono">${esc(fmtMoney(r.sellingPrice, cur))}</td>${canSeeCosts() ? `<td class="mono">${esc(fmtMoney(r.costPrice, cur))}</td>` : ''}<td>${r.isDuplicate ? '<span class="status-pill status-neutral">Doublon</span>' : '<span class="status-pill status-open">Prêt</span>'}</td></tr>`
             )
             .join('')}</tbody></table></div>` : ''}
         `;
@@ -4147,7 +4301,7 @@ function bindCatalog() {
           productType: document.getElementById('prod-type').value,
           inventoryTracking: document.getElementById('prod-tracking').value,
           sellingPrice: parseFloat(document.getElementById('prod-sell').value || '0'),
-          costPrice: parseFloat(document.getElementById('prod-cost').value || '0'),
+          costPrice: canSeeCosts() ? parseFloat(document.getElementById('prod-cost')?.value || '0') : 0,
           unit: document.getElementById('prod-unit').value || 'unit',
           minStockAlert: parseFloat(document.getElementById('prod-alert').value || '0'),
           description: document.getElementById('prod-desc')?.value?.trim() || null,
@@ -4191,10 +4345,10 @@ function bindCatalog() {
                 <label for="pe-sell">Prix de vente (${esc(cur)})</label>
                 <input id="pe-sell" data-field="sellingPrice" type="number" step="0.01" min="0" value="${Number(prod.selling_price || 0)}" required />
               </div>
-              <div class="field">
+              ${canSeeCosts() ? `<div class="field">
                 <label for="pe-cost">Coût / PMP (${esc(cur)})</label>
                 ${prod.cost_price === null || prod.cost_price === undefined ? `<input id="pe-cost" data-field="costPrice" type="number" value="" placeholder="Masqué (droit « prix de revient » requis)" disabled />` : `<input id="pe-cost" data-field="costPrice" type="number" step="0.01" min="0" value="${Number(prod.cost_price || 0)}" required />`}
-              </div>
+              </div>` : ''}
             </div>
             <div class="field-row">
               <div class="field">
@@ -4265,7 +4419,7 @@ function bindCatalog() {
               categoryId: catVal || null,
               name: document.getElementById('pe-name').value.trim(),
               sellingPrice: parseFloat(document.getElementById('pe-sell').value || '0'),
-              costPrice: parseFloat(document.getElementById('pe-cost').value || '0'),
+              costPrice: parseFloat(document.getElementById('pe-cost')?.value || '0'),
               unit: document.getElementById('pe-unit').value.trim() || 'unit',
               minStockAlert: parseFloat(document.getElementById('pe-alert').value || '0'),
               description: document.getElementById('pe-desc')?.value?.trim() || null,
@@ -4488,10 +4642,10 @@ function renderInventory() {
         <div class="kpi-label">Articles suivis</div>
         <div class="kpi-value">${state.invSummary?.tracked_products_count || 0}</div>
       </div>
-      <div class="card kpi-card">
+      ${canSeeCosts() ? `<div class="card kpi-card">
         <div class="kpi-label">Valorisation totale</div>
         <div class="kpi-value">${esc(fmtCost(state.invSummary ? state.invSummary.total_inventory_valuation : 0, cur))}</div>
-      </div>
+      </div>` : ''}
       <div class="card kpi-card">
         <div class="kpi-label">Stocks bas</div>
         <div class="kpi-value">${state.invSummary?.low_stock_count || 0}</div>
@@ -4585,18 +4739,18 @@ function renderInventory() {
       </div>
       <div class="table-wrap">
         <table class="responsive-table">
-          <thead><tr><th>Produit</th><th>Quantité</th><th>Seuil alerte</th><th>PMP</th><th>Valorisation</th><th>Statut</th></tr></thead>
+          <thead><tr><th>Produit</th><th>Quantité</th><th>Seuil alerte</th>${canSeeCosts() ? '<th>PMP</th><th>Valorisation</th>' : ''}<th>Statut</th></tr></thead>
           <tbody>
             ${filtered.length === 0
-      ? '<tr><td colspan="6" class="muted-text">Aucun niveau de stock enregistré.</td></tr>'
+      ? `<tr><td colspan="${canSeeCosts() ? 6 : 4}" class="muted-text">Aucun niveau de stock enregistré.</td></tr>`
       : filtered
         .map(
           (lv) => `<tr>
                         <td data-label="Produit"><strong>${esc(lv.product_name)}</strong></td>
                         <td data-label="Quantité" class="mono">${esc(fmtQty(lv.current_quantity))} ${esc(lv.unit)}</td>
                         <td data-label="Seuil" class="mono">${esc(fmtQty(lv.min_stock_alert))}</td>
-                        <td data-label="PMP" class="mono">${esc(fmtCost(lv.pmp, cur))}</td>
-                        <td data-label="Valorisation" class="mono">${esc(fmtCost(lv.stock_valuation, cur))}</td>
+                        ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(lv.pmp, cur))}</td>
+                        <td data-label="Valorisation" class="mono">${esc(fmtCost(lv.stock_valuation, cur))}</td>` : ''}
                         <td data-label="Statut">${lv.is_low_stock
               ? '<span class="status-pill status-critical">Alerte</span>'
               : '<span class="status-pill status-open">OK</span>'
@@ -5012,24 +5166,24 @@ function formatZReportText(session) {
     ...(z.closedAt ? [`Clôture : ${fmtDate(z.closedAt)}`] : []),
     '--------------------------------',
     `Tickets validés : ${z.ticketsCount} (Annulés : ${z.cancelledCount})`,
-    `Ventes brutes : ${fmtMoney(z.grossSales, cur)}`,
+    `Ventes brutes : ${fmtBlind(z.grossSales, cur)}`,
     ...(Number(z.deliveryFees || 0) > 0 ? [`Frais de livraison : ${fmtMoney(z.deliveryFees, cur)}`] : []),
     `Remises accordées : -${fmtMoney(z.totalDiscounts, cur)}`,
-    `Chiffre d'affaires NET : ${fmtMoney(z.netSales, cur)}`,
+    `Chiffre d'affaires NET : ${fmtBlind(z.netSales, cur)}`,
     '--------------------------------',
     'VENTILATION PAR MOYEN DE PAIEMENT :',
-    `- Espèces : ${fmtMoney(pb.especes, cur)}`,
+    `- Espèces : ${fmtBlind(pb.especes, cur)}`,
     `- Wave : ${fmtMoney(pb.wave, cur)}`,
     `- Orange Money : ${fmtMoney(pb.orangeMoney, cur)}`,
     ...(pb.otherMobileMoney > 0 ? [`- Autre Mobile Money : ${fmtMoney(pb.otherMobileMoney, cur)}`] : []),
     `- Carte Bancaire : ${fmtMoney(pb.carteBancaire, cur)}`,
     `- Virement / Chèque / Autres : ${fmtMoney(pb.virementChequeAutres, cur)}`,
-    `Total Encaissé : ${fmtMoney(z.totalCollected, cur)}`,
+    `Total Encaissé : ${fmtBlind(z.totalCollected, cur)}`,
     '--------------------------------',
     `Fond initial : ${fmtMoney(z.openingAmount, cur)}`,
     `Dépenses sorties caisse : -${fmtMoney(z.totalExpenses, cur)}`,
     `Remboursements espèces : -${fmtMoney(z.cashRefunds, cur)}`,
-    `Solde théorique tiroir : ${fmtMoney(z.expectedCashInDrawer, cur)}`,
+    `Solde théorique tiroir : ${fmtBlind(z.expectedCashInDrawer, cur)}`,
     ...(z.actualClosingAmount !== null ? [`Montant réel compté : ${fmtMoney(z.actualClosingAmount, cur)}`] : []),
     ...(z.differenceAmount !== null ? [`ÉCART DE CAISSE : ${fmtMoney(z.differenceAmount, cur)}`] : []),
   ];
@@ -5056,21 +5210,21 @@ function openZReportModal(session) {
         </div>
         <hr/>
         <div style="display:flex;justify-content:space-between;"><span>Tickets validés / annulés</span><span>${z.ticketsCount} / ${z.cancelledCount}</span></div>
-        <div style="display:flex;justify-content:space-between;"><span>Chiffre d'affaires NET</span><strong>${esc(fmtMoney(z.netSales, cur))}</strong></div>
+        <div style="display:flex;justify-content:space-between;"><span>Chiffre d'affaires NET</span><strong>${esc(fmtBlind(z.netSales, cur))}</strong></div>
         ${Number(z.deliveryFees || 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Dont frais de livraison</span><span>${esc(fmtMoney(z.deliveryFees, cur))}</span></div>` : ''}
         <div style="display:flex;justify-content:space-between;"><span>Remises accordées</span><span>-${esc(fmtMoney(z.totalDiscounts, cur))}</span></div>
         <hr/>
         <div><strong>Ventilation par moyen de paiement :</strong></div>
-        <div style="display:flex;justify-content:space-between;"><span>Espèces</span><span>${esc(fmtMoney(pb.especes, cur))}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Espèces</span><span>${esc(fmtBlind(pb.especes, cur))}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Wave</span><span>${esc(fmtMoney(pb.wave, cur))}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Orange Money</span><span>${esc(fmtMoney(pb.orangeMoney, cur))}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Carte Bancaire</span><span>${esc(fmtMoney(pb.carteBancaire, cur))}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Virement / Autres</span><span>${esc(fmtMoney(pb.virementChequeAutres, cur))}</span></div>
-        <div style="display:flex;justify-content:space-between;font-weight:700;margin-top:4px;"><span>TOTAL ENCAISSÉ</span><span>${esc(fmtMoney(z.totalCollected, cur))}</span></div>
+        <div style="display:flex;justify-content:space-between;font-weight:700;margin-top:4px;"><span>TOTAL ENCAISSÉ</span><span>${esc(fmtBlind(z.totalCollected, cur))}</span></div>
         <hr/>
         <div style="display:flex;justify-content:space-between;"><span>Fond initial</span><span>${esc(fmtMoney(z.openingAmount, cur))}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Dépenses / Remb. cash</span><span>-${esc(fmtMoney(z.totalExpenses + z.cashRefunds, cur))}</span></div>
-        <div style="display:flex;justify-content:space-between;"><span>Solde théorique tiroir</span><strong>${esc(fmtMoney(z.expectedCashInDrawer, cur))}</strong></div>
+        <div style="display:flex;justify-content:space-between;"><span>Solde théorique tiroir</span><strong>${esc(fmtBlind(z.expectedCashInDrawer, cur))}</strong></div>
         ${z.actualClosingAmount !== null ? `<div style="display:flex;justify-content:space-between;"><span>Montant compté</span><span>${esc(fmtMoney(z.actualClosingAmount, cur))}</span></div>` : ''}
         ${z.differenceAmount !== null ? `<div style="display:flex;justify-content:space-between;font-weight:700;"><span>ÉCART DE CAISSE</span><span>${esc(fmtMoney(z.differenceAmount, cur))}</span></div>` : ''}
       </div>
@@ -5119,13 +5273,13 @@ function renderCash() {
       : `<div class="kpi-grid">
             <div class="card kpi-card">
               <div class="kpi-label">Chiffre d'affaires Net</div>
-              <div class="kpi-value">${esc(fmtMoney(z?.netSales || 0, cur))}</div>
+              <div class="kpi-value">${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(z?.netSales || 0, cur))}</div>
               <div class="kpi-foot">${z?.ticketsCount || 0} ticket(s) validé(s)</div>
             </div>
             <div class="card kpi-card">
               <div class="kpi-label">Total Encaissé</div>
-              <div class="kpi-value">${esc(fmtMoney(z?.totalCollected || 0, cur))}</div>
-              <div class="kpi-foot">Espèces: ${esc(fmtMoney(pb.especes || 0, cur))}</div>
+              <div class="kpi-value">${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(z?.totalCollected || 0, cur))}</div>
+              <div class="kpi-foot">Espèces : ${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(pb.especes || 0, cur))}</div>
             </div>
             <div class="card kpi-card">
               <div class="kpi-label">Dépenses &amp; Remb. Cash</div>
@@ -5156,7 +5310,7 @@ function renderCash() {
                 </div>
               </div>
               <div class="z-breakdown-list">
-                <div class="z-breakdown-row"><span>Espèces</span><strong class="mono">${esc(fmtMoney(pb.especes || 0, cur))}</strong></div>
+                <div class="z-breakdown-row"><span>Espèces</span><strong class="mono">${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(pb.especes || 0, cur))}</strong></div>
                 <div class="z-breakdown-row"><span>Wave</span><strong class="mono">${esc(fmtMoney(pb.wave || 0, cur))}</strong></div>
                 <div class="z-breakdown-row"><span>Orange Money</span><strong class="mono">${esc(fmtMoney(pb.orangeMoney || 0, cur))}</strong></div>
                 <div class="z-breakdown-row"><span>Carte Bancaire</span><strong class="mono">${esc(fmtMoney(pb.carteBancaire || 0, cur))}</strong></div>
@@ -5521,6 +5675,10 @@ async function init() {
           state.lastPosReceipt = null;
           if (sw.data.role) {
             state.role = sw.data.role;
+            // Étape 3 : menu et accueil du nouveau compte (recalculés par /me juste après).
+            state.nav = null;
+            state.homeRoute = sw.data.role.defaultRoute || null;
+            state.mustChangePassword = sw.data.mustChangePassword === true;
             state.route = getPreferredRoute();
           }
           closeModal();
@@ -5635,6 +5793,8 @@ async function init() {
     state.role = { code: 'owner', name: 'Propriétaire', isOwner: true, defaultRoute: 'dashboard', permissions: { all: true } };
     state.route = 'dashboard';
     state.isDemo = false;
+    applyMeProfile({});
+    state.cc = null;
     state.activeSale = null;
     state.draftCart = createEmptyDraftCart();
     state.posProducts = [];
@@ -5672,6 +5832,9 @@ async function init() {
         state.role = res.data.role;
       }
       state.isDemo = Boolean(res.data.isDemo);
+      state.mustChangePassword = res.data.mustChangePassword === true;
+      state.homeRoute = res.data.role?.defaultRoute || null;
+      state.nav = null;
       state.route = getPreferredRoute();
       await refreshAllData({ force: true });
       showToast(`Connexion réussie (${state.role?.name || 'Espace'}) !`, 'success');
@@ -5832,6 +5995,7 @@ async function init() {
       setToken('cookie-session');
       if (meRes.data.role) state.role = meRes.data.role;
       state.isDemo = Boolean(meRes.data.isDemo);
+      applyMeProfile(meRes.data);
       state.route = getPreferredRoute();
       await refreshAllData({ force: true });
       showAppView();

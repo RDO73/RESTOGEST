@@ -725,7 +725,7 @@ export function requireActiveSubscriptionWriteAccessExcept(
   return (req, res, next) => checkSubscriptionWriteAccess(req, res, next, allowedInReadOnly(req));
 }
 
-async function checkSubscriptionWriteAccess(
+export async function checkSubscriptionWriteAccess(
   req: Request,
   res: Response,
   next: NextFunction,
@@ -771,8 +771,11 @@ async function checkSubscriptionWriteAccess(
         success: false,
         error: {
           code: 'SUBSCRIPTION_EXPIRED_READ_ONLY',
-          message:
-            "Votre période d'essai de 14 jours ou votre abonnement est arrivé à échéance. Votre espace est en mode lecture seule : vous pouvez consulter et exporter vos données, ou régulariser votre abonnement pour débloquer les opérations.",
+          // Étape 3 : seul le propriétaire peut régulariser ; les autres sont invités à le contacter.
+          message: (req.auth as any)?.permissions?.all === true
+            ? "Votre période d'essai de 14 jours ou votre abonnement est arrivé à échéance. Votre espace est en mode lecture seule : vous pouvez consulter et exporter vos données, ou régulariser votre abonnement pour débloquer les opérations."
+            : "L'abonnement de l'établissement est arrivé à échéance : l'espace est en lecture seule. Contactez le propriétaire pour le renouveler.",
+          ownerAction: (req.auth as any)?.permissions?.all === true,
           subscriptionStatus: state.status,
           isReadOnly: true,
         },

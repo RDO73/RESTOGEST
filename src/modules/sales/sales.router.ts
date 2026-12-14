@@ -1,8 +1,8 @@
+import { guard } from '../../auth/guard.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth, requirePermission } from '../../middlewares/auth-middleware.js';
+import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
-import { requireActiveSubscriptionWriteAccess } from '../subscriptions/subscription-guard.service.js';
 import { DEFAULT_MAX_DISCOUNT_PCT, hasPermission, type PermissionKey } from '../../auth/permissions.js';
 import {
   buildSaleReceiptPayload,
@@ -134,20 +134,7 @@ async function assertOpenSaleDiscountWithinCap(client: any, auth: any, saleId: s
 }
 
 salesRouter.use(requireAuth);
-salesRouter.use(requireActiveSubscriptionWriteAccess);
-salesRouter.use((req, res, next) => {
-  const method = req.method.toUpperCase();
-  if (method === 'GET') {
-    requirePermission('dashboard:read', 'pos:read', 'reports:read', 'tables:read', 'cash:read')(req, res, next);
-    return;
-  }
-  const pathStr = req.path || '';
-  if (/^\/express$/i.test(pathStr) || /\/(payments(?:\/[^/]+)?|complete|cancel|checkout-express)$/i.test(pathStr)) {
-    requirePermission('pos:pay', 'cash:write')(req, res, next);
-    return;
-  }
-  requirePermission('pos:write')(req, res, next);
-});
+// Étape 3 (D1) : chaque route déclare sa règle avec guard() (permissions et lecture seule).
 
 // -------------------------------------------------------------
 // 0. INDICATEURS COMPLETS DU TABLEAU DE BORD (100% OPÉRATIONS RÉELLES VALIDÉES)
@@ -181,7 +168,7 @@ function classifyPaymentChannel(method: string, reference: string | null | undef
   return 'autres';
 }
 
-salesRouter.get('/dashboard-metrics', requirePermission('dashboard:read', 'reports:read'), async (req, res, next) => {
+salesRouter.get('/dashboard-metrics', guard.perm(['dashboard:read', 'reports:read']), async (req, res, next) => {
   try {
     const rawPeriod = String(req.query.period || 'all').trim().toLowerCase();
     const rawStart = req.query.startDate ? String(req.query.startDate).trim() : '';
@@ -390,7 +377,7 @@ salesRouter.get('/dashboard-metrics', requirePermission('dashboard:read', 'repor
 // -------------------------------------------------------------
 // 1. LISTE DES VENTES AVEC FILTRES AVANCÉS
 // -------------------------------------------------------------
-salesRouter.get('/', async (req, res, next) => {
+salesRouter.get('/', guard.perm(['dashboard:read', 'pos:read', 'reports:read', 'tables:read', 'cash:read']), async (req, res, next) => {
   try {
     const { status, customerId, cashSessionId, startDate, endDate, limit = '50', offset = '0' } = req.query;
 
@@ -466,7 +453,7 @@ salesRouter.get('/', async (req, res, next) => {
 // -------------------------------------------------------------
 // 2. DÉTAIL D'UNE VENTE
 // -------------------------------------------------------------
-salesRouter.get('/:id', async (req, res, next) => {
+salesRouter.get('/:id', guard.perm(['dashboard:read', 'pos:read', 'reports:read', 'tables:read', 'cash:read']), async (req, res, next) => {
   try {
     const saleId = req.params.id;
     const sale = await withTenantContext(req.auth!, async (client) => {
@@ -541,7 +528,7 @@ salesRouter.get('/:id', async (req, res, next) => {
 // -------------------------------------------------------------
 // 3. CRÉATION D'UNE NOUVELLE VENTE (STATUT DRAFT / PENDING)
 // -------------------------------------------------------------
-salesRouter.post('/', async (req, res, next) => {
+salesRouter.post('/', guard.perm('pos:write'), async (req, res, next) => {
   try {
     const schema = z.object({
       customerId: z.string().uuid().optional(),
@@ -749,7 +736,7 @@ async function applyMultiOrSinglePaymentsAndComplete(
   return { receipt, insertedPayments };
 }
 
-salesRouter.post('/express', async (req, res, next) => {
+salesRouter.post('/express', guard.perm(['pos:pay', 'cash:write']), async (req, res, next) => {
   try {
     const data = expressCheckoutBodySchema.parse(req.body);
     const paymentLines =
@@ -894,7 +881,7 @@ salesRouter.post('/express', async (req, res, next) => {
 // -------------------------------------------------------------
 // 4. MISE À JOUR D'UNE VENTE EN COURS
 // -------------------------------------------------------------
-salesRouter.put('/:id', async (req, res, next) => {
+salesRouter.put('/:id', guard.perm('pos:write'), async (req, res, next) => {
   try {
     const saleId = req.params.id;
     const schema = z.object({
@@ -962,7 +949,7 @@ salesRouter.put('/:id', async (req, res, next) => {
 // -------------------------------------------------------------
 // 5. AJOUT D'UNE LIGNE D'ARTICLE
 // -------------------------------------------------------------
-salesRouter.post('/:id/items', async (req, res, next) => {
+salesRouter.post('/:id/items', guard.perm('pos:write'), async (req, res, next) => {
   try {
     const saleId = req.params.id;
     const schema = z.object({
@@ -1026,7 +1013,7 @@ salesRouter.post('/:id/items', async (req, res, next) => {
 // -------------------------------------------------------------
 // 5B. CHANGEMENT DE QUANTITÉ D'UNE LIGNE (prix de la ligne conservé)
 // -------------------------------------------------------------
-salesRouter.put('/:id/items/:itemId', async (req, res, next) => {
+salesRouter.put('/:id/items/:itemId', guard.perm('pos:write'), async (req, res, next) => {
   try {
     const { id: saleId, itemId } = req.params;
     const data = z
@@ -1072,7 +1059,7 @@ salesRouter.put('/:id/items/:itemId', async (req, res, next) => {
 // -------------------------------------------------------------
 // 6. SUPPRESSION D'UNE LIGNE D'ARTICLE
 // -------------------------------------------------------------
-salesRouter.delete('/:id/items/:itemId', async (req, res, next) => {
+salesRouter.delete('/:id/items/:itemId', guard.perm('pos:write'), async (req, res, next) => {
   try {
     const { id: saleId, itemId } = req.params;
 
@@ -1110,7 +1097,7 @@ salesRouter.delete('/:id/items/:itemId', async (req, res, next) => {
 // -------------------------------------------------------------
 // 7. ENREGISTREMENT D'UN PAIEMENT (Avec calcul automatique du rendu monnaie espèces)
 // -------------------------------------------------------------
-salesRouter.post('/:id/payments', async (req, res, next) => {
+salesRouter.post('/:id/payments', guard.perm(['pos:pay', 'cash:write']), async (req, res, next) => {
   try {
     const saleId = req.params.id;
     const schema = z.object({
@@ -1184,7 +1171,7 @@ salesRouter.post('/:id/payments', async (req, res, next) => {
 // -------------------------------------------------------------
 // 7B. RETRAIT D'UN PAIEMENT SUR UNE VENTE EN ATTENTE (Audité)
 // -------------------------------------------------------------
-salesRouter.delete('/:id/payments/:paymentId', async (req, res, next) => {
+salesRouter.delete('/:id/payments/:paymentId', guard.perm(['pos:pay', 'cash:write']), async (req, res, next) => {
   try {
     const { id: saleId, paymentId } = req.params;
 
@@ -1215,7 +1202,7 @@ salesRouter.delete('/:id/payments/:paymentId', async (req, res, next) => {
 // -------------------------------------------------------------
 // 7C. ENCAISSEMENT & FINALISATION EXPRESS D'UN TICKET EXISTANT
 // -------------------------------------------------------------
-salesRouter.post('/:id/checkout-express', async (req, res, next) => {
+salesRouter.post('/:id/checkout-express', guard.perm(['pos:pay', 'cash:write']), async (req, res, next) => {
   try {
     const saleId = req.params.id;
     const schema = z.object({
@@ -1296,7 +1283,7 @@ salesRouter.post('/:id/checkout-express', async (req, res, next) => {
 // -------------------------------------------------------------
 // 8. FINALISATION DE LA VENTE (Procédure SECURITY DEFINER complete_sale)
 // -------------------------------------------------------------
-salesRouter.post('/:id/complete', async (req, res, next) => {
+salesRouter.post('/:id/complete', guard.perm(['pos:pay', 'cash:write']), async (req, res, next) => {
   try {
     const saleId = req.params.id;
 
@@ -1333,7 +1320,7 @@ salesRouter.post('/:id/complete', async (req, res, next) => {
 // -------------------------------------------------------------
 // 9. ANNULATION D'UNE VENTE (Procédure SECURITY DEFINER cancel_sale)
 // -------------------------------------------------------------
-salesRouter.post('/:id/cancel', async (req, res, next) => {
+salesRouter.post('/:id/cancel', guard.perm(['pos:pay', 'cash:write']), async (req, res, next) => {
   try {
     const saleId = req.params.id;
     const schema = z.object({
@@ -1386,7 +1373,7 @@ salesRouter.post('/:id/cancel', async (req, res, next) => {
 // -------------------------------------------------------------
 // 10. GÉNÉRATION DE TICKET DE CAISSE / REÇU
 // -------------------------------------------------------------
-salesRouter.get('/:id/receipt', async (req, res, next) => {
+salesRouter.get('/:id/receipt', guard.perm(['dashboard:read', 'pos:read', 'reports:read', 'tables:read', 'cash:read']), async (req, res, next) => {
   try {
     const saleId = req.params.id;
 

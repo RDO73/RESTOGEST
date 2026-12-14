@@ -5,6 +5,10 @@ import crypto from 'node:crypto';
 import type { Server } from 'node:http';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { IDbPool } from '../src/db/pool.js';
+import { withFirstLogin } from './helpers/first-login.js';
+
+// Étape 3 (E2) : première connexion d'un compte au mot de passe provisoire (voir le module).
+const api = withFirstLogin(apiRaw);
 
 let server: Server;
 let baseUrl = '';
@@ -14,7 +18,7 @@ let appPoolRef: IDbPool | null = null;
 let superAdminToken = '';
 let originalNodeEnv: string | undefined;
 
-async function api(
+async function apiRaw(
   endpoint: string,
   opts: {
     method?: string;

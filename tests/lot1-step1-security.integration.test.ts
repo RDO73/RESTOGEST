@@ -4,6 +4,10 @@ import path from 'node:path';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { IDbPool } from '../src/db/pool.js';
+import { withFirstLogin } from './helpers/first-login.js';
+
+// Étape 3 (E2) : première connexion d'un compte au mot de passe provisoire (voir le module).
+const api = withFirstLogin(apiRaw);
 
 /**
  * Chantier « espaces & rôles » — lot 1 / étape 1 : preuves de fermeture des failles.
@@ -34,7 +38,7 @@ let ownerB = '';
 let productId = '';
 const PASSWORD = 'MotDePasseLot1!2026';
 
-async function api(
+async function apiRaw(
   urlPath: string,
   opts: { method?: string; token?: string; body?: any } = {}
 ): Promise<{ status: number; body: any }> {
@@ -450,7 +454,9 @@ describe('Lot 1 / étape 1 — failles fermées', () => {
       body: { targetUserId: waiters[1], pin: '1351' },
     });
     expect(fromOther.status).toBe(200);
-  });
+    // Étape 3 : chaque employé passe par la première connexion (4 opérations argon2 de plus) :
+    // ce test crée 5 comptes, d'où un délai plus large quand toute la suite tourne en parallèle.
+  }, 90_000);
 
   it('M2 : un serveur ne lit ni les ventes encaissées des autres, ni le tableau de bord', async () => {
     const ownerSale = await expressSale(ownerA);

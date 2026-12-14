@@ -1,9 +1,10 @@
+import { guard } from '../../auth/guard.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth, requirePermission } from '../../middlewares/auth-middleware.js';
+import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import type { IDbClient } from '../../db/pool.js';
-import { requireActiveSubscriptionWriteAccessExcept } from '../subscriptions/subscription-guard.service.js';
+import { resolveSpace } from '../../auth/spaces.js';
 
 export const cashRouter = Router();
 
@@ -36,24 +37,38 @@ function parsePagination(rawLimit: unknown, rawOffset: unknown, defaultLimit = 5
 }
 
 cashRouter.use(requireAuth);
-cashRouter.use(requireActiveSubscriptionWriteAccessExcept(isCashCloseRequest));
-cashRouter.use((req, res, next) => {
-  const method = req.method.toUpperCase();
-  const pathStr = req.path || '';
-  if (pathStr.startsWith('/expenses')) {
-    if (method === 'GET') {
-      requirePermission('expenses:read', 'cash:read', 'reports:read')(req, res, next);
-    } else {
-      requirePermission('expenses:write')(req, res, next);
-    }
-    return;
+// Étape 3 (D1) : chaque route déclare sa règle avec guard() (permissions et lecture seule).
+
+
+/**
+ * Étape 3 (comptage à l'aveugle) : avant la clôture, l'espace employé ne reçoit ni le solde théorique
+ * du tiroir ni les totaux qui permettent de le recalculer (espèces encaissées, total encaissé, ventes de la session).
+ * Le gérant et le propriétaire les gardent ; après la clôture, le rapport Z complet est rendu à tous.
+ */
+export function applyBlindCount<T extends Record<string, any> | null>(
+  auth: { space?: string; permissions?: any } | undefined,
+  session: T
+): T {
+  const space = auth?.space ?? resolveSpace(auth?.permissions);
+  if (!session || space !== 'staff' || session.status !== 'open') return session;
+  const copy: Record<string, any> = { ...session, blindCount: true, expected_closing_amount: null };
+  if (copy.metrics) {
+    copy.metrics = { ...copy.metrics, theoreticalCashInDrawer: null, pendingCashInDrawer: null, cashIn: null };
   }
-  if (method === 'GET') {
-    requirePermission('cash:read', 'expenses:read', 'reports:read')(req, res, next);
-  } else {
-    requirePermission('cash:write')(req, res, next);
+  if (copy.zReport) {
+    copy.zReport = {
+      ...copy.zReport,
+      expectedCashInDrawer: null,
+      totalCollected: null,
+      // Ventes de la session : avec la ventilation hors espèces, elles redonneraient les espèces attendues.
+      netSales: null,
+      grossSales: null,
+      paymentBreakdown: copy.zReport.paymentBreakdown ? { ...copy.zReport.paymentBreakdown, especes: null } : copy.zReport.paymentBreakdown,
+    };
   }
-});
+  if ('total_collected' in copy) copy.total_collected = null;
+  return copy as T;
+}
 
 async function buildZReportForSession(client: IDbClient, sessionRow: any) {
   const paymentsRes = await client.query(
@@ -212,7 +227,7 @@ async function buildZReportForSession(client: IDbClient, sessionRow: any) {
 // -------------------------------------------------------------
 // 1. SESSION ACTIVE AVEC CALCULS EN TEMPS RÉEL
 // -------------------------------------------------------------
-cashRouter.get('/sessions/current', async (req, res, next) => {
+cashRouter.get('/sessions/current', guard.perm(['cash:read', 'expenses:read', 'reports:read']), async (req, res, next) => {
   try {
     const session = await withTenantContext(req.auth!, async (client) => {
       const sRes = await client.query(
@@ -237,7 +252,7 @@ cashRouter.get('/sessions/current', async (req, res, next) => {
       };
     });
 
-    res.json({ success: true, data: session });
+    res.json({ success: true, data: applyBlindCount(req.auth, session) });
   } catch (error) {
     next(error);
   }
@@ -246,7 +261,7 @@ cashRouter.get('/sessions/current', async (req, res, next) => {
 // -------------------------------------------------------------
 // 2. HISTORIQUE DES SESSIONS DE CAISSE
 // -------------------------------------------------------------
-cashRouter.get('/sessions', async (req, res, next) => {
+cashRouter.get('/sessions', guard.perm(['cash:read', 'expenses:read', 'reports:read']), async (req, res, next) => {
   try {
     const { status, startDate, endDate, limit = '50', offset = '0' } = req.query;
 
@@ -298,7 +313,7 @@ cashRouter.get('/sessions', async (req, res, next) => {
       return result.rows;
     });
 
-    res.json({ success: true, data: sessions });
+    res.json({ success: true, data: sessions.map((row: any) => applyBlindCount(req.auth, row)) });
   } catch (error) {
     next(error);
   }
@@ -307,7 +322,7 @@ cashRouter.get('/sessions', async (req, res, next) => {
 // -------------------------------------------------------------
 // 3. DÉTAIL D'UNE SESSION DE CAISSE
 // -------------------------------------------------------------
-cashRouter.get('/sessions/:id', async (req, res, next) => {
+cashRouter.get('/sessions/:id', guard.perm(['cash:read', 'expenses:read', 'reports:read']), async (req, res, next) => {
   try {
     const sessionId = req.params.id;
 
@@ -358,7 +373,7 @@ cashRouter.get('/sessions/:id', async (req, res, next) => {
       return;
     }
 
-    res.json({ success: true, data: session });
+    res.json({ success: true, data: applyBlindCount(req.auth, session) });
   } catch (error) {
     next(error);
   }
@@ -367,7 +382,7 @@ cashRouter.get('/sessions/:id', async (req, res, next) => {
 // -------------------------------------------------------------
 // 4. OUVERTURE D'UNE NOUVELLE SESSION DE CAISSE
 // -------------------------------------------------------------
-cashRouter.post('/sessions/open', async (req, res, next) => {
+cashRouter.post('/sessions/open', guard.perm('cash:write'), async (req, res, next) => {
   try {
     const schema = z.object({
       openingAmount: z.number().min(0, { message: 'Le montant du fond de caisse initial doit être positif ou nul' }).default(0),
@@ -410,7 +425,7 @@ cashRouter.post('/sessions/open', async (req, res, next) => {
 // -------------------------------------------------------------
 // 5. CLÔTURE D'UNE SESSION DE CAISSE (Procédure SECURITY DEFINER close_cash_session)
 // -------------------------------------------------------------
-cashRouter.post('/sessions/:id/close', async (req, res, next) => {
+cashRouter.post('/sessions/:id/close', guard.perm('cash:write', { readOnly: 'allow' }), async (req, res, next) => {
   try {
     const sessionId = req.params.id;
     const schema = z.object({
@@ -465,7 +480,7 @@ cashRouter.post('/sessions/:id/close', async (req, res, next) => {
 // -------------------------------------------------------------
 // 6. LISTE DES DÉPENSES DE CAISSE
 // -------------------------------------------------------------
-cashRouter.get('/expenses', async (req, res, next) => {
+cashRouter.get('/expenses', guard.perm(['expenses:read', 'cash:read', 'reports:read']), async (req, res, next) => {
   try {
     const { cashSessionId, category, startDate, endDate, limit = '50', offset = '0' } = req.query;
 
@@ -521,7 +536,7 @@ cashRouter.get('/expenses', async (req, res, next) => {
 // -------------------------------------------------------------
 // 7. ENREGISTREMENT D'UNE DÉPENSE SORTIE DE CAISSE
 // -------------------------------------------------------------
-cashRouter.post('/expenses', async (req, res, next) => {
+cashRouter.post('/expenses', guard.perm('expenses:write'), async (req, res, next) => {
   try {
     const schema = z.object({
       cashSessionId: z.string().uuid().optional(),
