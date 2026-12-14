@@ -28,6 +28,8 @@ import {
   bindCustomersModule,
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
+import { installReadOnlyLock } from './read-only-lock.js';
+import { cashOpeningConfirmThreshold, needsCashOpeningConfirmation } from './cash-opening.js';
 import './password-toggle.js';
 import './form-errors.js';
 
@@ -506,6 +508,44 @@ function renderEstablishmentSwitcher() {
   select.value = state.company?.id || '';
 }
 
+// -------------------------------------------------------------
+// LECTURE SEULE (essai ou abonnement échu)
+// -------------------------------------------------------------
+let readOnlyLock = null;
+
+function isSubscriptionReadOnlyMode() {
+  if (state.isDemo || !state.user) return false;
+  const sub = state.subscriptionData?.subscription || state.subscriptionStatus;
+  return Boolean(sub?.isReadOnly);
+}
+
+function openReadOnlyBlockedModal() {
+  const canManageBilling = can('settings:manage');
+  openModal(
+    'Mode lecture seule',
+    `<div class="form-stack readonly-blocked-modal">
+      <p style="line-height:1.6;margin:0;">
+        <strong>Votre période d’essai ou votre abonnement est arrivé à échéance.</strong>
+        Vos ventes, rapports Z, stocks et produits restent consultables et exportables, mais les nouvelles saisies sont suspendues.
+      </p>
+      <p class="muted-text" style="line-height:1.6;margin:0;">
+        ${canManageBilling
+          ? 'Régularisez votre abonnement pour reprendre les saisies. La clôture d’une caisse déjà ouverte reste possible.'
+          : 'Demandez au propriétaire de l’établissement de régulariser l’abonnement. La clôture d’une caisse déjà ouverte reste possible.'}
+      </p>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px;">
+        <button type="button" id="btn-readonly-modal-close" class="btn btn-outline">Fermer</button>
+        ${canManageBilling ? '<button type="button" id="btn-readonly-modal-go-sub" class="btn btn-danger">Régulariser mon abonnement</button>' : ''}
+      </div>
+    </div>`
+  );
+  document.getElementById('btn-readonly-modal-close')?.addEventListener('click', closeModal);
+  document.getElementById('btn-readonly-modal-go-sub')?.addEventListener('click', () => {
+    closeModal();
+    setRoute('subscription');
+  });
+}
+
 function renderChrome() {
   if (!canAccessRoute(state.route)) {
     state.route = getPreferredRoute();
@@ -584,6 +624,8 @@ function renderChrome() {
       readOnlyBanner.innerHTML = '';
     }
   }
+  // L'état de l'abonnement a pu changer (régularisation, expiration) : verrouillage à jour.
+  readOnlyLock?.apply();
 
   const termsBanner = document.getElementById('terms-reacceptance-banner');
   if (termsBanner) {
@@ -5221,16 +5263,30 @@ function renderCash() {
 
 function bindCash() {
   const openForm = document.getElementById('cash-open-form');
+  const openCashSession = async (openingAmount) => {
+    await apiFetch('/api/cash/sessions/open', {
+      method: 'POST',
+      body: { openingAmount },
+    });
+    showToast('Session de caisse ouverte et enregistrée', 'success');
+    await refreshAllData({ force: true });
+  };
   openForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    await withFormSubmit(openForm, async () => {
-      await apiFetch('/api/cash/sessions/open', {
-        method: 'POST',
-        body: { openingAmount: parseFloat(document.getElementById('cash-opening-amount').value || '0') },
+    const openingAmount = parseFloat(document.getElementById('cash-opening-amount').value || '0');
+    const cur = CURRENCY();
+    // Fond inhabituellement élevé : simple confirmation (seuil selon la devise), jamais de blocage.
+    if (needsCashOpeningConfirmation(openingAmount, cur)) {
+      confirmActionModal({
+        title: 'Confirmer le fond de caisse',
+        message: `Vous allez ouvrir la caisse avec un fond initial de ${fmtMoney(openingAmount, cur)}. Ce montant dépasse ${fmtMoney(cashOpeningConfirmThreshold(cur), cur)} : vérifiez qu’il n’y a pas de zéro en trop. Confirmez-vous ce montant ?`,
+        confirmLabel: 'Oui, ouvrir la caisse',
+        variant: 'primary',
+        onConfirm: () => openCashSession(openingAmount),
       });
-      showToast('Session de caisse ouverte et enregistrée', 'success');
-      await refreshAllData({ force: true });
-    });
+      return;
+    }
+    await withFormSubmit(openForm, () => openCashSession(openingAmount));
   });
 
   document.getElementById('btn-export-current-z')?.addEventListener('click', () => {
@@ -5352,6 +5408,24 @@ async function init() {
   document.getElementById('modal-close')?.addEventListener('click', closeModal);
   document.getElementById('modal-backdrop')?.addEventListener('click', (e) => {
     if (e.target.id === 'modal-backdrop') closeModal();
+  });
+
+  // Lecture seule : commandes d'écriture verrouillées à l'écran (le serveur refuse de toute façon).
+  readOnlyLock = installReadOnlyLock({
+    isActive: isSubscriptionReadOnlyMode,
+    isExemptRoute: () => state.route === 'subscription',
+    onBlocked: openReadOnlyBlockedModal,
+    rootIds: ['main-content', 'modal-body'],
+    mainRootId: 'main-content',
+  });
+  // Un 403 SUBSCRIPTION_EXPIRED_READ_ONLY passé malgré tout (état local en retard) : même fenêtre.
+  window.addEventListener('restogest:subscription-read-only', () => {
+    if (state.isDemo) return;
+    const sub = state.subscriptionData?.subscription || state.subscriptionStatus;
+    if (sub) sub.isReadOnly = true;
+    else state.subscriptionStatus = { isReadOnly: true, status: 'expired' };
+    renderChrome();
+    openReadOnlyBlockedModal();
   });
 
   document.getElementById('btn-refresh-all')?.addEventListener('click', () => refreshAllData({ force: true, manual: true }));

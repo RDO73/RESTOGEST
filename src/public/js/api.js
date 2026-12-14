@@ -312,6 +312,15 @@ export async function apiFetch(url, options = {}) {
     }
     const err = new Error(friendly);
     err.status = res.status;
+    if (errCode) err.code = errCode;
+    // Lecture seule : l'application affiche la fenêtre « Régulariser mon abonnement » (app.js).
+    if (res.status === 403 && errCode === 'SUBSCRIPTION_EXPIRED_READ_ONLY' && typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('restogest:subscription-read-only', { detail: { message: friendly } }));
+      } catch {
+        // navigateur sans CustomEvent : le message d'erreur reste affiché par l'appelant
+      }
+    }
     if (res.status >= 500) {
       err.connectionState = 'service_degraded';
     } else {

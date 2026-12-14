@@ -3,9 +3,14 @@ import { z } from 'zod';
 import { requireAuth, requirePermission } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import type { IDbClient } from '../../db/pool.js';
-import { requireActiveSubscriptionWriteAccess } from '../subscriptions/subscription-guard.service.js';
+import { requireActiveSubscriptionWriteAccessExcept } from '../subscriptions/subscription-guard.service.js';
 
 export const cashRouter = Router();
+
+/** Seule écriture permise en lecture seule : la clôture d'une caisse déjà ouverte (et son Z). */
+export function isCashCloseRequest(req: { method: string; path: string }): boolean {
+  return req.method.toUpperCase() === 'POST' && /^\/sessions\/[^/]+\/close\/?$/.test(req.path || '');
+}
 
 function createHttpError(
   statusCode: number,
@@ -31,7 +36,7 @@ function parsePagination(rawLimit: unknown, rawOffset: unknown, defaultLimit = 5
 }
 
 cashRouter.use(requireAuth);
-cashRouter.use(requireActiveSubscriptionWriteAccess);
+cashRouter.use(requireActiveSubscriptionWriteAccessExcept(isCashCloseRequest));
 cashRouter.use((req, res, next) => {
   const method = req.method.toUpperCase();
   const pathStr = req.path || '';

@@ -1,5 +1,6 @@
 import { apiFetch, esc, fmtDate, fmtMoney, getToken, showToast } from './api.js';
 import { renderIllustratedEmptyState, renderKdsWorkflowStripHtml } from './illustrations.js';
+import { describePlanOverages } from './plan-limits.js';
 
 function fmtKdsQty(qty) {
   const n = Number(qty || 0);
@@ -1731,11 +1732,14 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
               <div class="muted-text" style="font-size:12px;margin-bottom:10px;">
                 Jusqu'à <strong>${Number(plan.max_users) >= 999 ? 'Illimité' : (plan.max_users || 10)}</strong> utilisateurs • <strong>${Number(plan.max_tables) >= 999 ? 'Illimité' : (plan.max_tables || 50)}</strong> tables QR • <strong>${Number(plan.max_products) >= 9999 ? 'Illimité' : (plan.max_products || 500)}</strong> produits • <strong>${plan.max_locations || 1}</strong> site(s)
               </div>
-              ${usage && (usage.activeTables > Number(plan.max_tables || 50) || usage.activeUsers > Number(plan.max_users || 10) || usage.activeProducts > Number(plan.max_products || 500) || usage.activeLocations > Number(plan.max_locations || 1))
-                ? `<div style="margin-bottom:10px;padding:7px 10px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);font-size:11.5px;color:#b45309;">
-                    ℹ️ Vos éléments actuels dépassent une limite de cette formule : aucune donnée ne sera supprimée, mais vous devrez désactiver l’excédent avant d’en créer de nouveaux.
+              ${(() => {
+                const overages = describePlanOverages(usage, plan);
+                return overages.length
+                  ? `<div class="plan-overage-note" style="margin-bottom:10px;padding:7px 10px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);font-size:11.5px;color:#b45309;">
+                    ℹ️ ${overages.length > 1 ? 'Limites dépassées' : 'Limite dépassée'} pour cette formule : <strong>${esc(overages.join(' ; '))}</strong>. Aucune donnée ne sera supprimée, mais vous devrez désactiver l’excédent avant d’en créer de nouveaux.
                   </div>`
-                : ''}
+                  : '';
+              })()}
               <div>
                 <div class="pricing-price">${esc(fmtMoney(displayPrice, displayCurrency))}</div>
                 <span class="muted-text">${esc(cycleLabels[cycle] || cycle)}</span>

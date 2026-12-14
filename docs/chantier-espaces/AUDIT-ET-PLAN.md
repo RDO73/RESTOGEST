@@ -80,6 +80,60 @@
 | Connexion déterministe au choix de l'entreprise (au-delà de la journalisation L6) | Dépend de l'établissement actif lié à la session. | Étape 2 (sous-lot 1d). |
 | Plafond de remise réglable individuellement ; validation par le gérant sous forme de demande | Réglage individuel : migration 015 ; demandes : `approval_requests`. | Étape 2 (réglage) ; lot 2 (demandes). |
 
+## Étape 2 : réalisé
+
+> Plan détaillé, décisions D1 à D5 et précisions validées : [ETAPE-2-PLAN.md](ETAPE-2-PLAN.md). Schéma de base en version **015** (15/15).
+
+### Livré
+- **Migration 015** (additive, réversible par `rollback_015_organizations_assignments_audit.sql`) :
+  - organisations au-dessus des établissements (`organizations`, `organization_members`, `companies.organization_id`) ;
+  - affectations enrichies : postes multiples (`company_user_roles`), droits individuels (`permission_overrides`), plafond de remise individuel (`limits`), suspension datée et motivée, dernier établissement choisi ;
+  - rôles explicites (`role_code`, `space`) : corrige L3 ;
+  - journal alimenté par des triggers, avec auteur signé non usurpable, session, organisation, navigateur résumé et IP hachée avec le secret interne de la base (aucune nouvelle variable d'environnement) : corrige L4 côté données ;
+  - FORCE RLS sur les 16 tables qui ne l'étaient pas (13 existantes et 3 nouvelles) : corrige L5.
+- **Serveur :**
+  - droits effectifs = union des postes + droits individuels ;
+  - **suspension refusée à chaque requête** par `requireAuth`, et sessions révoquées au moment de la suspension ;
+  - `PUT /api/staff/:userId/access` réservé au propriétaire : « all » et permissions inconnues refusés, règle M1 conservée ;
+  - bascule d'établissement dans la même organisation (`POST /api/auth/switch-establishment`) et connexion déterministe sur le dernier établissement choisi ;
+  - requêtes successives au lieu de `Promise.all` sur une même connexion.
+- **Interface :** sélecteur d'établissement, affiché seulement quand le compte a plusieurs établissements (jamais en démo).
+- **Remise du propriétaire :** la trace `sale.discount_over_cap` est conservée telle quelle (décision du 14/12/2026).
+
+### Vérifications
+- Vitest 189/189, `npm run test:vitrine` 243/243 (local, preview, production).
+- **Préprod :**
+  - reprise des données avec comptages et empreinte des droits identiques avant/après ;
+  - rollback testé (schéma identique à l'état 014), puis 015 réappliquée ;
+  - parcours navigateur 37/37 ;
+  - temps de réponse de `requireAuth` inchangé (médiane 304 → 303 ms).
+- **Répétition** sur une copie jetable de la sauvegarde de production : 8 organisations, droits identiques, 46 sessions valides conservées. La copie a été supprimée après la répétition.
+
+### Sauvegarde et déploiement
+- **Sauvegarde Neon :** `backup-avant-015-20261214` (`br-lingering-art-be2bihn7`), créée à partir de la production avant la mise en ligne. **À conserver** : suppression uniquement sur accord explicite.
+- **Production :** déploiement `restogest-mx6lzduoc` (main `112d639`, via `chantier-espaces-roles` → `qualite-site` → `main`). La migration 015 s'est appliquée en 283 ms et `/health` répond 15/15.
+- **Retour arrière possible :**
+  - code : `restogest-ojve99ua4` ;
+  - base : la sauvegarde, après accord préalable.
+- **Préprod :** les 7 comptes de test `qa.etape2.*` et leurs 5 établissements ont été neutralisés (désactivés, sessions révoquées, e-mails anonymisés). Aucune suppression, le journal est intact.
+
+### Reporté à l'étape 3
+
+| Élément | Contenu |
+|---|---|
+| D1 | Refonte des routes autour d'un `guard()` unique, avec un test « tout est refusé par défaut ». |
+| D2 (interface) | Écrans de gestion des postes multiples, des droits individuels et du plafond individuel (aujourd'hui API seule, réservée au propriétaire). |
+| D3 | Retrait des écritures applicatives `STAFF_*` doublées par les triggers, après observation du journal en production. |
+| D4 | `companies.organization_id` NOT NULL (migration 016), une fois l'ancien code hors service. |
+| Auteur du journal générique | **Regroupé avec D4 dans la même migration 016** (une seule migration, une seule sauvegarde ; décision du 14/12/2026). Le trigger `trg_audit_log_change` (migration 007) ne lit que la session signée : il utilisera aussi l'auteur posé par le serveur (`app.actor_user_id`), avec les mêmes règles anti-usurpation que `app_audit_write` ; `register_company_and_owner` attribuera ses lignes au nouveau propriétaire. Aucune donnée modifiée ; les lignes déjà écrites restent « Système » (journal immuable). Constat du 14/12/2026 : les lignes génériques « Création / Modification » de `company_users` et `roles` et celles de l'inscription s'affichent « Système » dans l'historique d'équipe. |
+
+### Corrections du 14/12/2026 (après l'étape 2, sans migration)
+
+- **Lecture seule** (essai ou abonnement échu) : écran verrouillé de façon centrale (`read-only-lock.js`), message au survol, fenêtre « Régulariser mon abonnement » ; seule écriture permise côté serveur : la clôture d'une caisse déjà ouverte, avec son Z. Commandes QR publiques toujours bloquées ; bascule PIN toujours permise.
+- **Historique d'équipe** : l'API `/api/staff/activity` renvoie `createdAt`, `actorId`, `actorName`, `actorEmail`, `action`, `module` et `source` (régression d'affichage datant du 08/12/2026) ; libellés des actions de l'étape 2.
+- **Abonnement** : la carte de formule nomme la ou les limites dépassées.
+- **Fond de caisse** : confirmation (sans blocage) au-delà d'un seuil par devise (1 000 000 XOF/XAF, 15 000 000 GNF…).
+
 ---
 
 ## 0. En bref

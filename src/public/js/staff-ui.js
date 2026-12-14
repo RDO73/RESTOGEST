@@ -158,6 +158,32 @@ const AUDIT_ACTION_LABELS = {
   AUTH_PIN_SWITCH_FAILED: 'Échec code PIN',
   TERMS_ACCEPTED_ON_REGISTER: 'Acceptation CGU/CGV à l’inscription',
   TERMS_REACCEPTED: 'Ré-acceptation CGU/CGV',
+  AUTH_PIN_SWITCH_REFUSED: 'Changement par PIN refusé',
+  STAFF_MEMBER_REATTACHED: 'Employé rattaché à nouveau',
+  SUPER_ADMIN_ESTABLISHMENT_ACTIVATED: 'Établissement réactivé (support)',
+  SUPER_ADMIN_ESTABLISHMENT_SUSPENDED: 'Établissement suspendu (support)',
+  SUPER_ADMIN_USER_ACTIVATED: 'Compte réactivé (support)',
+  SUPER_ADMIN_USER_SUSPENDED: 'Compte suspendu (support)',
+  SAAS_TRANSACTION_MANUALLY_CONFIRMED: 'Paiement d’abonnement confirmé',
+  SAAS_TRANSACTION_REJECTED: 'Paiement d’abonnement refusé',
+  SAAS_TRANSACTION_REFUNDED: 'Paiement d’abonnement remboursé',
+  // Journal par déclencheurs (étape 2, migration 015)
+  'account.created': 'Compte ajouté à l’établissement',
+  'account.removed': 'Compte retiré de l’établissement',
+  'account.suspended': 'Compte suspendu',
+  'account.reactivated': 'Compte réactivé',
+  'access.overrides_changed': 'Droits individuels modifiés',
+  'access.limits_changed': 'Plafond de remise modifié',
+  'role.assigned': 'Poste attribué',
+  'role.removed': 'Poste retiré',
+  'role.permissions_changed': 'Permissions du poste modifiées',
+  'session.switched': 'Changement d’établissement',
+  'sale.cancelled': 'Vente annulée',
+  'sale.refunded': 'Vente remboursée',
+  'sale.discount_over_cap': 'Remise au-delà du plafond',
+  'product.price_changed': 'Prix de vente modifié',
+  'cash.opened': 'Caisse ouverte',
+  'cash.closed': 'Caisse clôturée (Z)',
 };
 
 const TABLE_NAME_LABELS = {
@@ -179,6 +205,15 @@ const TABLE_NAME_LABELS = {
   user_sessions: 'Sessions',
   dining_tables: 'Plan de salle',
   qr_orders: 'Commandes QR',
+  company_user_roles: 'Postes de l’équipe',
+  companies: 'Établissement',
+  users: 'Comptes',
+  organizations: 'Organisation',
+  organization_members: 'Organisation',
+  product_option_values: 'Options produits',
+  product_option_groups: 'Options produits',
+  company_subscriptions: 'Abonnement',
+  saas_subscription_transactions: 'Abonnement',
 };
 
 function fmtAuditAction(action) {
@@ -511,7 +546,7 @@ export function renderStaffModule(state) {
                         <td data-label="Date" class="mono" style="font-size:12px;">${esc(fmtDate(ev.createdAt))}</td>
                         <td data-label="Membre">${esc(ev.actorName || ev.actorEmail || 'Système')}</td>
                         <td data-label="Action"><strong>${esc(fmtAuditAction(ev.action))}</strong></td>
-                        <td data-label="Module"><span class="status-pill status-neutral">${esc(fmtAuditModule(ev.tableName))}</span></td>
+                        <td data-label="Module"><span class="status-pill status-neutral">${esc(fmtAuditModule(ev.module))}</span></td>
                       </tr>`
                     )
                     .join('')
