@@ -100,7 +100,25 @@ psql -U restogest_admin -d restogest_test -v ON_ERROR_STOP=1 -f tests/test_suite
 
 # Tests de concurrence parallèles sur PostgreSQL TCP (6 scénarios multi-sessions)
 npm run test:concurrency
+
+# Vitrine de la page d'accueil, sans survol de la souris (Playwright, navigateur Chrome installé)
+npm run test:vitrine
 ```
+
+**Test de la vitrine sans survol** (`tests/e2e/vitrine-sans-survol.mjs`) : vérifie que chaque scène animée de la
+page d'accueil affiche tout le contenu de ses cartes, lisible et à son état final, sans que la souris passe dessus
+(ordinateur 1366 px, mobile 360 px, sans JavaScript, souris immobile sur la scène, mouvement réduit). Il ne
+télécharge aucun navigateur : il utilise Chrome déjà installé (`PW_CHANNEL=msedge` pour Edge).
+
+```bash
+# Contre le serveur local (npm run dev, port 4000 par défaut)
+npm run test:vitrine
+
+# Contre un autre site, seulement ordinateur et mobile, avec captures dans test-results/vitrine
+VITRINE_URL=https://myrestogest.com VITRINE_MODES=ordinateur,mobile VITRINE_CAPTURES=1 npm run test:vitrine
+```
+
+Pour une prévisualisation Vercel protégée, fournir le jeton dans `VERCEL_AUTOMATION_BYPASS_SECRET` (jamais affiché).
 
 ---
 
