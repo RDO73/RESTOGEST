@@ -555,6 +555,10 @@ describe('AVG — comptage à l’aveugle : aucun montant théorique de caisse p
     expect(c.zReport.expectedCashInDrawer).toBeNull();
     expect(c.zReport.totalCollected).toBeNull();
     expect(c.zReport.paymentBreakdown.especes).toBeNull();
+    // Ventes de la session masquées aussi : avec la ventilation hors espèces, elles redonneraient le solde attendu
+    expect(c.zReport.netSales).toBeNull();
+    expect(c.zReport.grossSales).toBeNull();
+    expect(own.zReport.netSales).toBeGreaterThan(0);
     expect(c.expected_closing_amount).toBeNull();
     // Les autres informations du Z en cours restent disponibles (tickets, ventilation hors espèces)
     expect(c.zReport.ticketsCount).toBeGreaterThanOrEqual(1);

@@ -5164,10 +5164,10 @@ function formatZReportText(session) {
     ...(z.closedAt ? [`Clôture : ${fmtDate(z.closedAt)}`] : []),
     '--------------------------------',
     `Tickets validés : ${z.ticketsCount} (Annulés : ${z.cancelledCount})`,
-    `Ventes brutes : ${fmtMoney(z.grossSales, cur)}`,
+    `Ventes brutes : ${fmtBlind(z.grossSales, cur)}`,
     ...(Number(z.deliveryFees || 0) > 0 ? [`Frais de livraison : ${fmtMoney(z.deliveryFees, cur)}`] : []),
     `Remises accordées : -${fmtMoney(z.totalDiscounts, cur)}`,
-    `Chiffre d'affaires NET : ${fmtMoney(z.netSales, cur)}`,
+    `Chiffre d'affaires NET : ${fmtBlind(z.netSales, cur)}`,
     '--------------------------------',
     'VENTILATION PAR MOYEN DE PAIEMENT :',
     `- Espèces : ${fmtBlind(pb.especes, cur)}`,
@@ -5208,7 +5208,7 @@ function openZReportModal(session) {
         </div>
         <hr/>
         <div style="display:flex;justify-content:space-between;"><span>Tickets validés / annulés</span><span>${z.ticketsCount} / ${z.cancelledCount}</span></div>
-        <div style="display:flex;justify-content:space-between;"><span>Chiffre d'affaires NET</span><strong>${esc(fmtMoney(z.netSales, cur))}</strong></div>
+        <div style="display:flex;justify-content:space-between;"><span>Chiffre d'affaires NET</span><strong>${esc(fmtBlind(z.netSales, cur))}</strong></div>
         ${Number(z.deliveryFees || 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Dont frais de livraison</span><span>${esc(fmtMoney(z.deliveryFees, cur))}</span></div>` : ''}
         <div style="display:flex;justify-content:space-between;"><span>Remises accordées</span><span>-${esc(fmtMoney(z.totalDiscounts, cur))}</span></div>
         <hr/>
@@ -5271,7 +5271,7 @@ function renderCash() {
       : `<div class="kpi-grid">
             <div class="card kpi-card">
               <div class="kpi-label">Chiffre d'affaires Net</div>
-              <div class="kpi-value">${esc(fmtMoney(z?.netSales || 0, cur))}</div>
+              <div class="kpi-value">${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(z?.netSales || 0, cur))}</div>
               <div class="kpi-foot">${z?.ticketsCount || 0} ticket(s) validé(s)</div>
             </div>
             <div class="card kpi-card">

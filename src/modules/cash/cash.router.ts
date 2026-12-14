@@ -42,7 +42,7 @@ cashRouter.use(requireAuth);
 
 /**
  * Étape 3 (comptage à l'aveugle) : avant la clôture, l'espace employé ne reçoit ni le solde théorique
- * du tiroir ni les totaux d'espèces qui permettent de le recalculer (espèces encaissées, total encaissé).
+ * du tiroir ni les totaux qui permettent de le recalculer (espèces encaissées, total encaissé, ventes de la session).
  * Le gérant et le propriétaire les gardent ; après la clôture, le rapport Z complet est rendu à tous.
  */
 export function applyBlindCount<T extends Record<string, any> | null>(
@@ -60,6 +60,9 @@ export function applyBlindCount<T extends Record<string, any> | null>(
       ...copy.zReport,
       expectedCashInDrawer: null,
       totalCollected: null,
+      // Ventes de la session : avec la ventilation hors espèces, elles redonneraient les espèces attendues.
+      netSales: null,
+      grossSales: null,
       paymentBreakdown: copy.zReport.paymentBreakdown ? { ...copy.zReport.paymentBreakdown, especes: null } : copy.zReport.paymentBreakdown,
     };
   }
