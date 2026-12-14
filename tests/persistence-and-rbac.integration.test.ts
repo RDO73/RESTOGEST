@@ -460,8 +460,8 @@ describe('Recette complète — Persistance, Multi-utilisateurs RBAC, Isolation 
     // Journal d'activité de l'équipe visible par le propriétaire
     const act = await api('/api/staff/activity', { token: ownerAToken });
     expect(act.status).toBe(200);
-    expect(act.body.data.some((ev: any) => ev.action === 'STAFF_MEMBER_CREATED')).toBe(true);
-    expect(act.body.data.some((ev: any) => ev.action === 'STAFF_MEMBER_SUSPENDED')).toBe(true);
+    expect(act.body.data.some((ev: any) => ev.action === 'account.created')).toBe(true);
+    expect(act.body.data.some((ev: any) => ev.action === 'account.suspended')).toBe(true);
   });
 
   it('4. Isolation stricte entre établissements (Restaurant B ne voit ni l’équipe ni les dépenses de Restaurant A)', async () => {

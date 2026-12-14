@@ -454,7 +454,9 @@ describe('Lot 1 / étape 1 — failles fermées', () => {
       body: { targetUserId: waiters[1], pin: '1351' },
     });
     expect(fromOther.status).toBe(200);
-  });
+    // Étape 3 : chaque employé passe par la première connexion (4 opérations argon2 de plus) :
+    // ce test crée 5 comptes, d'où un délai plus large quand toute la suite tourne en parallèle.
+  }, 90_000);
 
   it('M2 : un serveur ne lit ni les ventes encaissées des autres, ni le tableau de bord', async () => {
     const ownerSale = await expressSale(ownerA);

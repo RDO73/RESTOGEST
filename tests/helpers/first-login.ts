@@ -6,7 +6,7 @@
  * choisi par le test. Ce relais reproduit le parcours réel de première connexion : après une
  * connexion qui signale `mustChangePassword`, l'employé change son mot de passe (vers un mot de
  * passe intermédiaire, puis de nouveau vers celui du test, que les suites réutilisent). La session
- * ouverte reste valide. Le refus avant changement est testé par tests/etape3-espaces-mot-de-passe.
+ * ouverte reste valide. Le refus avant changement est testé par tests/etape3-espaces-controle.integration.test.ts (MDP).
  */
 type ApiFn = (path: string, opts?: { method?: string; token?: string; body?: any; [k: string]: any }) => Promise<{ status: number; body: any }>;
 

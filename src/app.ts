@@ -1,3 +1,5 @@
+import { overviewRouter } from './modules/overview/overview.router.js';
+import { auditRouter } from './modules/audit/audit.router.js';
 import { guard } from './auth/guard.js';
 import './config/zod-fr.js'; // messages de validation en français (avant tout schéma)
 import fs from 'node:fs';
@@ -267,6 +269,8 @@ app.use('/api/public/qr', qrPublicRouter);
 app.use('/api/qr', qrAdminRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/staff', staffRouter);
+app.use('/api/audit', auditRouter);
+app.use('/api/overview', overviewRouter);
 app.use('/api/customers', customersRouter);
 app.use('/api/catalog', catalogRouter);
 app.use('/api/sales', salesRouter);

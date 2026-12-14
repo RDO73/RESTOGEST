@@ -38,6 +38,10 @@ const RATE_LIMITED_PUBLIC = new Set([
   'POST /api/public/qr/menu/:qrToken/orders',
   'POST /api/public/qr/menu/:qrToken/service-request',
 ]);
+/** Routes renommées par l'étape 3 : même règle, liste de chemins élargie (« Déconnecter partout »). */
+const RENAMED_ROUTES: Record<string, string> = {
+  '_ALL /api/staff/:userId,/:userId/status,/:userId/pin,/:userId/sessions/revoke': '_ALL /api/staff/:userId,/:userId/status,/:userId/pin',
+};
 const isSubscriptionAdminRoute = (id: string) => /^[A-Z]+ \/api\/subscriptions\/admin\//.test(id);
 
 /** Routes ajoutées par l'étape 3 (absentes de l'instantané) : leur règle est testée par leurs propres suites. */
@@ -72,7 +76,7 @@ describe('D1 — équivalence avec les règles d’avant la refonte', () => {
     const after = await computeDecisionTable(app);
     const diffs: string[] = [];
     for (const [routeId, row] of Object.entries(after)) {
-      const old = before[routeId];
+      const old = before[RENAMED_ROUTES[routeId] || routeId];
       if (!old) {
         if (!NEW_ROUTES_PREFIX.test(routeId)) diffs.push(`route absente de l’instantané : ${routeId}`);
         continue;
@@ -89,7 +93,8 @@ describe('D1 — équivalence avec les règles d’avant la refonte', () => {
       }
     }
     for (const routeId of Object.keys(before)) {
-      if (!after[routeId]) diffs.push(`route disparue : ${routeId}`);
+      const renamedTo = Object.keys(RENAMED_ROUTES).find((k) => RENAMED_ROUTES[k] === routeId);
+      if (!after[routeId] && !(renamedTo && after[renamedTo])) diffs.push(`route disparue : ${routeId}`);
     }
     expect(diffs).toEqual([]);
   });

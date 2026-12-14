@@ -234,7 +234,7 @@ describe('HIST — historique d’activité de l’équipe', () => {
     }
     const login = rows.find((ev) => ev.action === 'AUTH_LOGIN_SUCCESS' || ev.action === 'TERMS_ACCEPTED_ON_REGISTER');
     expect(login?.actorName).toBe(ownerName);
-    const created = rows.find((ev) => ev.action === 'STAFF_MEMBER_CREATED');
+    const created = rows.find((ev) => ev.action === 'account.created');
     expect(created?.actorName).toBe(ownerName);
     expect(created?.module).toBe('company_users');
     const closed = rows.find((ev) => ev.action === 'cash.closed');

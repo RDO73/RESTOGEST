@@ -1,3 +1,4 @@
+import { redactAuditValue } from '../../audit/redact.js';
 import { guard } from '../../auth/guard.js';
 import crypto from 'node:crypto';
 import { Router } from 'express';
@@ -637,26 +638,8 @@ superAdminRouter.post(
   }
 );
 
-const SENSITIVE_AUDIT_KEYS = new Set([
-  'password',
-  'password_hash',
-  'token',
-  'token_hash',
-  'hmac_secret',
-  'secret',
-  'authorization',
-]);
-
-function sanitizeAuditValue(value: any): any {
-  if (!value || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map(sanitizeAuditValue);
-  const clean: Record<string, any> = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (SENSITIVE_AUDIT_KEYS.has(k.toLowerCase())) continue;
-    clean[k] = sanitizeAuditValue(v);
-  }
-  return clean;
-}
+// E1 : masquage commun (même règle que la migration 016), anciennes lignes comprises.
+const sanitizeAuditValue = redactAuditValue;
 
 // Journaux d'activité et événements de sécurité (lecture Propriétaire exclusivement)
 superAdminRouter.get('/audit-logs', requireAuth, guard.superAdmin(), async (req, res, next) => {

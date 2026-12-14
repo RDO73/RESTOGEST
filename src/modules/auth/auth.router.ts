@@ -546,16 +546,18 @@ authRouter.get('/me', requireAuth, guard.auth('profil de la session courante', {
       };
     });
 
-    const [termsStatus, subState, establishments] = await Promise.all([
+    const [termsStatus, subState, establishments, notices] = await Promise.all([
       getUserTermsAcceptanceStatus(adminPool, auth.companyId, auth.userId),
       resolveCompanySubscriptionState(adminPool, auth.companyId),
       listSwitchableEstablishments(auth),
+      pinRenewalNotices(auth.companyId, profile.role.isOwner === true),
     ]);
 
     res.json({
       success: true,
       data: {
         ...profile,
+        notices,
         establishments,
         termsStatus,
         subscriptionStatus: {
@@ -578,6 +580,34 @@ authRouter.get('/me', requireAuth, guard.auth('profil de la session courante', {
  * Étape 2 — établissements de la même organisation où la personne a une affectation active
  * et non suspendue. La démo n'en a jamais (aucune bascule possible).
  */
+/**
+ * Étape 3 (E1) : avant la migration 016, l'empreinte des PIN était recopiée dans l'historique.
+ * Le propriétaire est invité à renouveler les PIN définis avant cette date.
+ */
+async function pinRenewalNotices(companyId: string, isOwner: boolean): Promise<Array<{ code: string; message: string; count: number }>> {
+  if (!isOwner) return [];
+  const pinRes = await adminPool.query(
+    `SELECT COUNT(*)::INT AS n
+     FROM public.company_users cu
+     WHERE cu.company_id = $1 AND cu.pin_hash IS NOT NULL
+       AND COALESCE(cu.pin_updated_at, 'epoch'::TIMESTAMPTZ) <
+           (SELECT sm.applied_at FROM public.schema_migrations sm WHERE sm.filename LIKE '016%' LIMIT 1)`,
+    [companyId]
+  );
+  const n = Number(pinRes.rows[0]?.n || 0);
+  if (n === 0) return [];
+  return [
+    {
+      code: 'PIN_RENEWAL_RECOMMENDED',
+      count: n,
+      message:
+        n === 1
+          ? 'Par précaution, renouvelez le code PIN défini avant la mise à jour de sécurité (1 compte concerné, menu Équipe).'
+          : `Par précaution, renouvelez les codes PIN définis avant la mise à jour de sécurité (${n} comptes concernés, menu Équipe).`,
+    },
+  ];
+}
+
 async function listSwitchableEstablishments(auth: {
   userId: string;
   companyId: string;
@@ -1550,7 +1580,10 @@ authRouter.post('/reset-password', guard.public('réinitialisation par jeton à 
 
       const newHash = await hashPassword(newPassword);
       await client.query(
-        `UPDATE public.user_credentials SET password_hash = $2, updated_at = NOW() WHERE user_id = $1`,
+        // Étape 3 (§ 5) : un mot de passe choisi par la personne elle-même efface le marqueur « provisoire ».
+        `UPDATE public.user_credentials
+         SET password_hash = $2, must_change_password = FALSE, password_changed_at = NOW(), updated_at = NOW()
+         WHERE user_id = $1`,
         [row.user_id, newHash]
       );
       await client.query(
