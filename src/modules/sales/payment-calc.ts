@@ -215,20 +215,19 @@ export async function fetchSaleStateWithLock(client: IDbClient, saleId: string) 
   }
   const sale = saleRes.rows[0];
 
-  const [compRes, itemsRes, payRes] = await Promise.all([
-    client.query(
-      `SELECT default_tax_rate FROM public.companies WHERE id = $1`,
-      [sale.company_id]
-    ),
-    client.query(
-      `SELECT COALESCE(SUM(subtotal), 0) AS subtotal FROM public.sale_items WHERE sale_id = $1`,
-      [sale.id]
-    ),
-    client.query(
-      `SELECT COALESCE(SUM(amount), 0) AS paid_amount FROM public.payments WHERE sale_id = $1`,
-      [sale.id]
-    ),
-  ]);
+  // Une connexion exécute ses requêtes l'une après l'autre : pas de Promise.all sur le même client.
+  const compRes = await client.query(
+    `SELECT default_tax_rate FROM public.companies WHERE id = $1`,
+    [sale.company_id]
+  );
+  const itemsRes = await client.query(
+    `SELECT COALESCE(SUM(subtotal), 0) AS subtotal FROM public.sale_items WHERE sale_id = $1`,
+    [sale.id]
+  );
+  const payRes = await client.query(
+    `SELECT COALESCE(SUM(amount), 0) AS paid_amount FROM public.payments WHERE sale_id = $1`,
+    [sale.id]
+  );
 
   const taxRate = Number(compRes.rows[0]?.default_tax_rate || 0);
   const subtotal = Number(itemsRes.rows[0]?.subtotal || 0);

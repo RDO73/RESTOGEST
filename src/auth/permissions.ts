@@ -96,6 +96,42 @@ export const ROLE_PRESETS: RolePreset[] = [
     permissions: { all: true },
   },
   {
+    // Étape 2 — décisions du 13/12/2026 : le gérant gère l'équipe (sans attribuer de droits, règle M1),
+    // voit le chiffre d'affaires mais ni les coûts ni les marges, et peut annuler / rembourser.
+    code: 'manager',
+    name: 'Gérant',
+    description: 'Supervision du service, de la caisse et de l’équipe ; chiffre d’affaires sans coûts ni marges.',
+    defaultRoute: 'dashboard',
+    permissions: {
+      'dashboard:read': true,
+      'reports:read': true,
+      'tables:read': true,
+      'tables:write': true,
+      'qr_orders:read': true,
+      'qr_orders:write': true,
+      'pos:read': true,
+      'pos:write': true,
+      'pos:pay': true,
+      'sales:cancel': true,
+      'sales:refund': true,
+      'sales:discount_override': true,
+      'cash:read': true,
+      'cash:write': true,
+      'expenses:read': true,
+      'expenses:write': true,
+      'catalog:read': true,
+      'catalog:write': true,
+      'recipes:read': true,
+      'inventory:read': true,
+      'inventory:write': true,
+      'purchases:read': true,
+      'purchases:write': true,
+      'customers:read': true,
+      'customers:write': true,
+      'staff:manage': true,
+    },
+  },
+  {
     code: 'cashier',
     name: 'Caissier',
     description: 'Encaissements POS, ouverture/clôture de caisse, dépenses autorisées et suivi des tickets.',
@@ -263,7 +299,8 @@ export function expandImpliedPermissions(permissions: PermissionsMap | null | un
   const expanded: PermissionsMap = { ...permissions };
   for (const [source, implied] of Object.entries(IMPLIED_PERMISSIONS)) {
     if (permissions[source as PermissionKey] === true) {
-      for (const key of implied || []) expanded[key] = true;
+      // Étape 2 : une permission retirée individuellement (false) n'est jamais réintroduite.
+      for (const key of implied || []) if (permissions[key] !== false) expanded[key] = true;
     }
   }
   return expanded;
@@ -294,6 +331,14 @@ export function inferRoleCode(roleName?: string | null, permissions?: Permission
   if (low.includes('comptab') || low.includes('financ')) return 'accountant';
   if (low.includes('salle') || low.includes('floor') || low.includes('responsable')) return 'floor_manager';
   return 'custom';
+}
+
+/** Espace d'un poste (miroir de public.app_infer_role_space) : propriétaire, gérant ou employé. */
+export function inferRoleSpace(permissions?: PermissionsMap | null): 'owner' | 'manager' | 'staff' {
+  if (!permissions || typeof permissions !== 'object') return 'staff';
+  if (permissions.all === true) return 'owner';
+  if (PRIVILEGED_PERMISSION_KEYS.some((key) => permissions[key] === true)) return 'manager';
+  return 'staff';
 }
 
 export function getDefaultRouteForRole(roleCode: string, permissions?: PermissionsMap | null): string {

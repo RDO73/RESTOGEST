@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { config } from '../../config/env.js';
 import { adminPool, appPool, ensureDatabaseReady } from '../../db/pool.js';
+import { runSequentially } from '../../db/sequential-guard.js';
 import { hashPassword } from '../../auth/password.js';
 import {
   clearAdminSessionCookie,
@@ -762,8 +763,8 @@ superAdminRouter.get(
           return;
         }
 
-        const [usersRes, statsRes, txRes, auditRes] = await Promise.all([
-          client.query(
+        const [usersRes, statsRes, txRes, auditRes] = await runSequentially([
+          () => client.query(
             `SELECT u.id, u.email, u.full_name, u.is_active, cu.is_active AS membership_active,
                     cu.joined_at, r.name AS role_name, r.permissions AS role_permissions
              FROM public.company_users cu
@@ -773,7 +774,7 @@ superAdminRouter.get(
              ORDER BY cu.joined_at ASC`,
             [companyId]
           ),
-          client.query(
+          () => client.query(
             `SELECT
                (SELECT COUNT(*)::INT FROM public.products WHERE company_id = $1) AS products_count,
                (SELECT COUNT(*)::INT FROM public.sales WHERE company_id = $1 AND status = 'completed') AS completed_sales_count,
@@ -781,7 +782,7 @@ superAdminRouter.get(
                (SELECT COUNT(*)::INT FROM public.dining_tables WHERE company_id = $1) AS tables_count`,
             [companyId]
           ),
-          client.query(
+          () => client.query(
             `SELECT id, transaction_ref, plan_code, billing_period, gross_amount, currency,
                     payment_method, manual_reference, status, created_at, confirmed_at
              FROM public.saas_subscription_transactions
@@ -790,7 +791,7 @@ superAdminRouter.get(
              LIMIT 20`,
             [companyId]
           ),
-          client.query(
+          () => client.query(
             `SELECT al.id, al.created_at, al.action, al.table_name, u.email AS user_email
              FROM public.audit_logs al
              LEFT JOIN public.users u ON u.id = al.user_id
@@ -831,13 +832,13 @@ superAdminRouter.get('/alerts', requireAuth, requireSuperAdmin, async (_req, res
     await ensureDatabaseReady();
     const client = await adminPool.connect();
     try {
-      const [pendingPayRes, expiringRes, suspendedRes, failedLoginsRes] = await Promise.all([
-        client.query(
+      const [pendingPayRes, expiringRes, suspendedRes, failedLoginsRes] = await runSequentially([
+        () => client.query(
           `SELECT COUNT(*)::INT AS cnt
            FROM public.saas_subscription_transactions
            WHERE status = 'pending'`
         ),
-        client.query(
+        () => client.query(
           `SELECT c.id, c.name, cs.status, cs.current_period_end
            FROM public.companies c
            JOIN public.company_subscriptions cs ON cs.company_id = c.id
@@ -850,7 +851,7 @@ superAdminRouter.get('/alerts', requireAuth, requireSuperAdmin, async (_req, res
            ORDER BY cs.current_period_end ASC NULLS FIRST
            LIMIT 20`
         ),
-        client.query(
+        () => client.query(
           `SELECT id, name, updated_at
            FROM public.companies
            WHERE id <> '00000000-0000-0000-0000-000000000000'::UUID
@@ -858,7 +859,7 @@ superAdminRouter.get('/alerts', requireAuth, requireSuperAdmin, async (_req, res
            ORDER BY updated_at DESC
            LIMIT 20`
         ),
-        client.query(
+        () => client.query(
           `SELECT COUNT(*)::INT AS cnt
            FROM public.audit_logs
            WHERE action = 'AUTH_LOGIN_FAILED'

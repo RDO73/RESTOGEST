@@ -465,6 +465,47 @@ function setRoute(route) {
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
+/**
+ * Étape 2 — sélecteur d’établissement : affiché UNIQUEMENT quand la personne a plus d’un établissement
+ * dans son organisation. Le serveur vérifie le droit, émet une nouvelle session et révoque l’ancienne.
+ */
+function renderEstablishmentSwitcher() {
+  const list = Array.isArray(state.establishments) ? state.establishments : [];
+  let select = document.getElementById('establishment-switcher');
+  if (list.length <= 1 || state.isDemo) {
+    if (select) select.remove();
+    return;
+  }
+  if (!select) {
+    const anchor = document.getElementById('sidebar-company-name');
+    if (!anchor || !anchor.parentElement) return;
+    select = document.createElement('select');
+    select.id = 'establishment-switcher';
+    select.className = 'establishment-switcher';
+    select.setAttribute('aria-label', 'Changer d’établissement');
+    select.addEventListener('change', async () => {
+      const companyId = select.value;
+      if (!companyId || companyId === state.company?.id) return;
+      select.disabled = true;
+      try {
+        await apiFetch('/api/auth/switch-establishment', { method: 'POST', body: { companyId } });
+        window.location.reload();
+      } catch (err) {
+        select.disabled = false;
+        select.value = state.company?.id || '';
+        showToast(err?.message || 'Changement d’établissement impossible.', 'error');
+      }
+    });
+    anchor.parentElement.appendChild(select);
+  }
+  const signature = list.map((e) => `${e.id}|${e.name}`).join(';');
+  if (select.dataset.signature !== signature) {
+    select.innerHTML = list.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');
+    select.dataset.signature = signature;
+  }
+  select.value = state.company?.id || '';
+}
+
 function renderChrome() {
   if (!canAccessRoute(state.route)) {
     state.route = getPreferredRoute();
@@ -476,6 +517,7 @@ function renderChrome() {
 
   if (state.company && state.user) {
     document.getElementById('sidebar-company-name').textContent = `${state.company.name} (${CURRENCY()})`;
+    renderEstablishmentSwitcher();
     document.getElementById('user-fullname').textContent = state.user.full_name;
     document.getElementById('user-email').textContent = state.user.email;
     const roleBadgeEl = document.getElementById('user-role-badge');
@@ -818,6 +860,7 @@ async function refreshAllData(opts = {}) {
       state.isDemo = Boolean(me.isDemo);
       state.termsStatus = me.termsStatus || null;
       state.subscriptionStatus = me.subscriptionStatus || null;
+      state.establishments = Array.isArray(me.establishments) ? me.establishments : [];
     }
 
     // 2. N'interroger QUE les modules autorisés, par lots maîtrisés (évite toute saturation réseau / cold-start)
