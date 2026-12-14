@@ -1204,6 +1204,15 @@ function takeResetTokenFromHash() {
   }
 }
 
+// Lien collé dans un onglet d'administration déjà ouvert : seul le fragment change, pas de rechargement.
+window.addEventListener('hashchange', () => {
+  const token = takeResetTokenFromHash();
+  if (!token) return;
+  resetToken = token;
+  showView('admin-reset-view');
+  document.getElementById('sa-reset-code')?.focus();
+});
+
 async function init() {
   const linkToken = takeResetTokenFromHash();
   if (linkToken) {
