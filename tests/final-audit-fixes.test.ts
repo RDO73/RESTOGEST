@@ -77,7 +77,7 @@ beforeAll(async () => {
 
   // Super-Admin lot 1 : session d'administration nominative (mot de passe + code), domaine d'administration.
   superAdminToken = await adminTestSession(baseUrl, adminPoolRef!);
-}, 30000);
+}, 120_000); // base PGlite + 17 migrations : lent quand toute la suite tourne en parallèle
 
 afterAll(async () => {
   if (originalNodeEnv === undefined) {

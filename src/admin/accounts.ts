@@ -54,7 +54,7 @@ export async function emailHash(email: string, db: Db = adminPool): Promise<stri
 }
 
 export async function recordAttempt(
-  opts: { kind: 'password' | 'mfa' | 'alert_failures' | 'alert_lock'; success: boolean; adminUserId?: string | null; emailHash?: string | null; ip?: string | null },
+  opts: { kind: 'password' | 'mfa' | 'alert_failures' | 'alert_lock' | 'reset_request'; success: boolean; adminUserId?: string | null; emailHash?: string | null; ip?: string | null },
   db: Db = adminPool
 ): Promise<void> {
   await db.query(

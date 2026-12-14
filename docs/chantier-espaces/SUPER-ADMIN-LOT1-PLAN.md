@@ -483,3 +483,14 @@ Je ne prévois **pas** de copie après le déploiement. Les vérifications passe
 - **Mot de passe à la création** : le compte créé une seule fois reprend le mot de passe `SUPER_ADMIN_PASSWORD` actuel, haché en Argon2id. **Recommandation** : changez-le juste après l'enrôlement, depuis « Sécurité → Mot de passe ». L'ancien identifiant est ensuite refusé avec alerte, même si quelqu'un le connaît.
 - **Code mort laissé pour la livraison B** : le module « Finances MyRestoGest » de l'application restaurant (`saas-admin` dans `app.js` et `qr-and-saas-ui.js`) est devenu inaccessible, car aucun profil restaurant ne possède `__super_admin_only__`. Il est supprimé en B.
 - **Politique de confidentialité** : le paragraphe sur le cookie `restogest_admin_session` est remplacé par celui sur `__Host-rg_admin` et `__Host-rg_admin_csrf`, déposés uniquement sur le domaine d'administration.
+
+## 12. Compléments demandés le 14/12/2026 avant la préprod
+- **Mot de passe oublié (administration)** : `POST /api/admin/auth/password/forgot` puis `POST /api/admin/auth/password/reset`.
+  - Lien à usage unique, valable 30 min, envoyé par e-mail. Le jeton se trouve dans le fragment `#reinitialiser=…` : il n'est jamais transmis au serveur dans l'adresse ni dans le Referer. Seule son empreinte est stockée, dans `admin_password_resets`, une table ajoutée à la 017.
+  - Le nouveau mot de passe n'est accepté qu'avec, **en plus**, un code TOTP valide ou un code de secours. Après 5 codes faux, le lien est annulé. Un compte sans double authentification active est refusé et renvoyé vers la procédure d'urgence.
+  - La double authentification n'est jamais réinitialisée par ce moyen. Toutes les sessions administrateur sont fermées. L'action déclenche une alerte e-mail et une entrée au journal.
+  - La réponse est identique, en contenu comme en durée (800 ms minimum), que l'adresse existe ou non. Les demandes sont limitées à 3 liens par heure et par compte, et à 10 demandes par heure et par adresse IP ; au-delà, la réponse reste la même mais aucun e-mail ne part.
+  - Le lien est construit à partir de `ADMIN_HOSTNAMES`, jamais à partir de l'en-tête Host.
+- **Changer mon mot de passe** : déjà présent (ancien mot de passe + code TOTP demandé par reconfirmation). Ses tests sont maintenant dédiés.
+- **Comptes séparés, même adresse e-mail** : le compte administrateur (`admin_users`) et le compte restaurant (`users`) n'ont ni table, ni route, ni cookie, ni jeton en commun. Les tests `ADM-SEPARE` vérifient que chacun reste intact quand l'autre se connecte, oublie son mot de passe, ferme ses sessions ou est verrouillé.
+- **Migration 017** : la table `admin_password_resets` est ajoutée et le type de tentative `reset_request` est autorisé. La 017 n'étant publiée nulle part, son empreinte a été recalculée. La répétition sur une copie jetable du 14/12 portait sur la version précédente ; celle de la phase 4 portera sur la version finale.

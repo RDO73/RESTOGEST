@@ -67,7 +67,7 @@ beforeAll(async () => {
       resolve();
     });
   });
-}, 30000);
+}, 120_000); // base PGlite + 17 migrations : lent quand toute la suite tourne en parallèle
 
 afterAll(async () => {
   if (server) await new Promise<void>((resolve) => server.close(() => resolve()));

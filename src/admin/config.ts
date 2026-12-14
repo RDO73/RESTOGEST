@@ -28,6 +28,14 @@ export const ADMIN_LIMITS = {
   maxFactors: 3,
   recoveryCodesCount: 10,
   minPasswordLength: 12,
+  /** « Mot de passe oublié » : lien de 30 min à usage unique, 5 codes faux brûlent le lien. */
+  resetLinkMs: 30 * 60 * 1000,
+  resetMaxCodeAttempts: 5,
+  /** Demandes de lien : 3 par compte et 10 par adresse IP sur une heure (au-delà : rien n'est envoyé). */
+  resetPerAccountPerHour: 3,
+  resetPerIpPerHour: 10,
+  /** Durée minimale de la réponse « lien envoyé » : même délai que l'adresse existe ou non. */
+  resetMinResponseMs: 800,
 } as const;
 
 export const ADMIN_CONFIRM_HEADER = 'x-admin-confirm';
@@ -70,10 +78,23 @@ export function isAdminHost(req: Request): boolean {
 }
 
 /** Adresse de la page Sessions, pour le lien « Ce n'était pas moi » des alertes. */
-export function adminSessionsUrl(): string {
+/**
+ * Adresse publique de l'administration, tirée de la configuration (jamais de l'en-tête Host :
+ * un lien envoyé par e-mail ne doit pas pouvoir être détourné vers un autre domaine).
+ */
+export function adminBaseUrl(): string {
   const host = adminHostnames()[0];
-  const scheme = host.endsWith('.localhost') ? 'http' : 'https';
-  return `${scheme}://${host}/#securite`;
+  const scheme = host.endsWith('.localhost') || host === 'localhost' ? 'http' : 'https';
+  return `${scheme}://${host}`;
+}
+
+export function adminSessionsUrl(): string {
+  return `${adminBaseUrl()}/#securite`;
+}
+
+/** Lien de réinitialisation : le jeton est dans le fragment (#), jamais envoyé aux journaux du serveur ni en Referer. */
+export function adminPasswordResetUrl(token: string): string {
+  return `${adminBaseUrl()}/#reinitialiser=${encodeURIComponent(token)}`;
 }
 
 /** Rôles internes et droits (plan § 2.1). Seul « owner » est utilisé dans ce lot. */

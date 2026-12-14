@@ -125,7 +125,7 @@ export async function saFetch(url, opts = {}) {
 // ------------------------------------------------------------------------------------------
 // Vues de connexion (étape 1, étape 2, enrôlement)
 // ------------------------------------------------------------------------------------------
-const VIEWS = ['admin-login-view', 'admin-mfa-view', 'admin-enroll-view', 'admin-app-view'];
+const VIEWS = ['admin-login-view', 'admin-mfa-view', 'admin-enroll-view', 'admin-forgot-view', 'admin-reset-view', 'admin-app-view'];
 export function showView(id) {
   for (const v of VIEWS) document.getElementById(v)?.classList.toggle('hidden', v !== id);
 }

@@ -495,9 +495,9 @@ describe('ADM-REAUTH — code redemandé avant les actions sensibles', () => {
 
 // ---------------------------------------------------------------------------------------------
 describe('ADM-GARDE — refus par défaut', () => {
-  it('chaque route /api/admin porte une règle adminGuard ; seules connexion, défi et enrôlement sont partiels', () => {
+  it('chaque route /api/admin porte une règle adminGuard ; seules connexion, mot de passe oublié, défi et enrôlement sont partiels', () => {
     const routes = listRoutes(appRef).filter((r) => r.fullPath.startsWith('/api/admin'));
-    expect(routes.length).toBe(38);
+    expect(routes.length).toBe(40);
     const partial: string[] = [];
     for (const r of routes) {
       expect(r.guardTags, r.id).toHaveLength(1);
@@ -513,13 +513,15 @@ describe('ADM-GARDE — refus par défaut', () => {
       }
     }
     expect(partial.sort()).toEqual(
-      ['any /auth/logout', 'any /auth/me', 'enroll /auth/enroll/confirm', 'enroll /auth/enroll/start', 'pending /auth/mfa', 'public /auth/login'].sort()
+      ['any /auth/logout', 'any /auth/me', 'enroll /auth/enroll/confirm', 'enroll /auth/enroll/start', 'pending /auth/mfa', 'public /auth/login',
+       'public /auth/password/forgot', 'public /auth/password/reset'].sort()
     );
   });
 
   it('compte restaurant (même propriétaire) refusé partout, avec ou sans cookie, sur les deux domaines', async () => {
     const owner = await registerOwner('garde');
-    const routes = listRoutes(appRef).filter((r) => r.fullPath.startsWith('/api/admin') && r.fullPath !== '/api/admin/auth/login');
+    // Routes publiques (connexion, mot de passe oublié) : testées à part, elles n'acceptent aucune session.
+    const routes = listRoutes(appRef).filter((r) => r.fullPath.startsWith('/api/admin') && !/\/auth\/(login|password\/)/.test(r.fullPath));
     for (const r of routes) {
       const p = r.fullPath.replace(/:[A-Za-z]+/g, '00000000-0000-4000-8000-0000000000aa');
       const viaAdmin = await hostRequest(baseUrl, p, {
@@ -537,7 +539,7 @@ describe('ADM-GARDE — refus par défaut', () => {
     const admin = await seedAdmin(pool);
     const s = new AdminTestSession(baseUrl, pool, admin);
     await s.raw('/api/admin/auth/login', { method: 'POST', body: { email: admin.email, password: admin.password } });
-    const routes = listRoutes(appRef).filter((r) => r.fullPath.startsWith('/api/admin') && !/\/auth\/(login|mfa|me|logout|enroll)/.test(r.fullPath));
+    const routes = listRoutes(appRef).filter((r) => r.fullPath.startsWith('/api/admin') && !/\/auth\/(login|mfa|me|logout|enroll|password\/)/.test(r.fullPath));
     for (const r of routes) {
       const p = r.fullPath.replace(/:[A-Za-z]+/g, '00000000-0000-4000-8000-0000000000aa');
       const res = await s.raw(p, { method: r.method, body: r.method === 'GET' ? undefined : {} });

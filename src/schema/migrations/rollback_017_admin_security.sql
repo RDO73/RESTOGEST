@@ -14,6 +14,7 @@
 DROP TABLE IF EXISTS public.admin_audit_log;
 DROP FUNCTION IF EXISTS public.trg_admin_audit_log_redact();
 DROP FUNCTION IF EXISTS public.trg_admin_audit_log_immutable();
+DROP TABLE IF EXISTS public.admin_password_resets;
 DROP TABLE IF EXISTS public.admin_login_attempts;
 DROP TABLE IF EXISTS public.admin_sessions;
 DROP TABLE IF EXISTS public.admin_recovery_codes;

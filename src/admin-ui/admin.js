@@ -1115,7 +1115,103 @@ document.getElementById('btn-sa-logout')?.addEventListener('click', async () => 
   showToast('Déconnecté de l’administration', 'info');
 });
 
+// ---------------------------------------------------------------------------------------------
+// Mot de passe oublié : demande du lien, puis lien + code TOTP (ou code de secours) + nouveau mot de passe
+// ---------------------------------------------------------------------------------------------
+let resetToken = null;
+
+document.getElementById('btn-sa-forgot')?.addEventListener('click', () => {
+  const email = document.getElementById('sa-email')?.value.trim() || '';
+  const input = document.getElementById('sa-forgot-email');
+  if (input && email) input.value = email;
+  document.getElementById('sa-forgot-done')?.classList.add('hidden');
+  showView('admin-forgot-view');
+  input?.focus();
+});
+
+document.getElementById('btn-sa-forgot-back')?.addEventListener('click', () => showLoginView());
+document.getElementById('btn-sa-reset-back')?.addEventListener('click', () => {
+  resetToken = null;
+  showLoginView();
+});
+
+document.getElementById('admin-forgot-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = e.target.querySelector('button[type="submit"]');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await saFetch('/api/admin/auth/password/forgot', {
+      method: 'POST',
+      skipAuthReset: true,
+      body: { email: document.getElementById('sa-forgot-email').value.trim() },
+    });
+    const done = document.getElementById('sa-forgot-done');
+    if (done) {
+      done.textContent = res.message || 'Si cette adresse correspond à un compte, un lien vient d’être envoyé.';
+      done.classList.remove('hidden');
+    }
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+document.getElementById('admin-reset-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pwd = document.getElementById('sa-reset-password');
+  const pwd2 = document.getElementById('sa-reset-password2');
+  const code = document.getElementById('sa-reset-code');
+  if (pwd.value !== pwd2.value) {
+    showToast('Les deux mots de passe ne correspondent pas.', 'error');
+    return;
+  }
+  const btn = e.target.querySelector('button[type="submit"]');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await saFetch('/api/admin/auth/password/reset', {
+      method: 'POST',
+      skipAuthReset: true,
+      body: { token: resetToken, code: code.value.trim(), newPassword: pwd.value },
+    });
+    resetToken = null;
+    pwd.value = '';
+    pwd2.value = '';
+    code.value = '';
+    showToast(res.message || 'Mot de passe modifié. Reconnectez-vous.', 'success');
+    showLoginView();
+  } catch (err) {
+    code.value = '';
+    showToast(err.message, 'error');
+    if (err.code === 'ADMIN_RESET_LINK_INVALID' || err.code === 'ADMIN_RESET_NEEDS_MFA') {
+      resetToken = null;
+      showLoginView();
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+/** Lien reçu par e-mail : #reinitialiser=<jeton>. Le jeton est retiré aussitôt de la barre d'adresse. */
+function takeResetTokenFromHash() {
+  const m = /^#reinitialiser=([A-Za-z0-9_\-%.~]+)$/.exec(location.hash || '');
+  if (!m) return null;
+  history.replaceState(null, '', location.pathname);
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return null;
+  }
+}
+
 async function init() {
+  const linkToken = takeResetTokenFromHash();
+  if (linkToken) {
+    resetToken = linkToken;
+    showView('admin-reset-view');
+    document.getElementById('sa-reset-code')?.focus();
+    return;
+  }
   try {
     const me = await saFetch('/api/admin/auth/me', { skipAuthReset: true });
     const st = me.data?.state;

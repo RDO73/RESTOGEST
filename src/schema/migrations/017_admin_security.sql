@@ -104,7 +104,7 @@ CREATE INDEX IF NOT EXISTS idx_admin_sessions_user
 -- ---------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.admin_login_attempts (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    kind VARCHAR(20) NOT NULL CHECK (kind IN ('password', 'mfa', 'alert_failures', 'alert_lock')),
+    kind VARCHAR(20) NOT NULL CHECK (kind IN ('password', 'mfa', 'alert_failures', 'alert_lock', 'reset_request')),
     success BOOLEAN NOT NULL DEFAULT FALSE,
     admin_user_id UUID REFERENCES public.admin_users(id) ON DELETE CASCADE,
     email_hash VARCHAR(64),
@@ -114,6 +114,22 @@ CREATE TABLE IF NOT EXISTS public.admin_login_attempts (
 CREATE INDEX IF NOT EXISTS idx_admin_login_attempts_email ON public.admin_login_attempts(email_hash, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_admin_login_attempts_ip ON public.admin_login_attempts(ip_hash, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_admin_login_attempts_user ON public.admin_login_attempts(admin_user_id, created_at DESC);
+
+-- « Mot de passe oublié » : lien à usage unique (30 min), stocké en empreinte seulement.
+-- Le lien seul ne suffit jamais : un code TOTP ou un code de secours est exigé en plus.
+CREATE TABLE IF NOT EXISTS public.admin_password_resets (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    admin_user_id UUID NOT NULL REFERENCES public.admin_users(id) ON DELETE CASCADE,
+    token_hash VARCHAR(64) NOT NULL UNIQUE,
+    code_attempts SMALLINT NOT NULL DEFAULT 0,
+    ip_hash VARCHAR(64),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ,
+    revoked_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_admin_password_resets_user
+    ON public.admin_password_resets(admin_user_id, created_at DESC);
 
 -- ---------------------------------------------------------------------
 -- 6. JOURNAL ADMINISTRATEUR IMMUABLE
@@ -231,7 +247,7 @@ DECLARE
 BEGIN
     FOREACH t IN ARRAY ARRAY[
         'admin_users', 'admin_mfa_factors', 'admin_recovery_codes', 'admin_sessions',
-        'admin_login_attempts', 'admin_audit_log', 'admin_security_events', 'admin_revoked_tokens'
+        'admin_login_attempts', 'admin_password_resets', 'admin_audit_log', 'admin_security_events', 'admin_revoked_tokens'
     ] LOOP
         EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC', t);
         IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'restogest_app') THEN

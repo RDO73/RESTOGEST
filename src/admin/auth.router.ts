@@ -26,6 +26,7 @@ import { AdminCryptoUnavailableError, adminCryptoReady, timingSafeEqualText } fr
 import { requestOrigin, type RequestOrigin } from './device.js';
 import { adminGuard } from './guard.js';
 import { isLockedOut, registerFailure } from './lockout.js';
+import { completeAdminPasswordReset, requestAdminPasswordReset } from './password-reset.js';
 import { sendAdminAlert, type AdminAlertContext } from './mailer.js';
 import {
   FactorLimitError,
@@ -189,6 +190,74 @@ adminAuthRouter.post(
       });
       setAdminCookies(res, token);
       res.json({ success: true, data: { state } });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// ---------------------------------------------------------------------------------------------
+// Mot de passe oublié : lien par e-mail (30 min, usage unique) + code TOTP ou code de secours
+// ---------------------------------------------------------------------------------------------
+const forgotSchema = z.object({ email: z.string().trim().email().max(255) });
+const FORGOT_MESSAGE =
+  'Si cette adresse correspond à un compte administrateur, un lien valable 30 minutes vient d’y être envoyé. Il vous faudra aussi un code de votre application d’authentification ou un code de secours.';
+
+adminAuthRouter.post(
+  '/auth/password/forgot',
+  adminGuard({ access: 'public', reason: 'mot de passe oublié : même réponse que l’adresse existe ou non' }),
+  async (req, res, next) => {
+    const started = Date.now();
+    try {
+      await ensureDatabaseReady();
+      const parsed = forgotSchema.safeParse(req.body);
+      if (!parsed.success) {
+        fail(res, 400, 'VALIDATION_ERROR', 'Adresse e-mail invalide.', { fields: [{ field: 'email', message: 'Adresse e-mail invalide.' }] });
+        return;
+      }
+      await requestAdminPasswordReset(parsed.data.email, requestOrigin(req));
+      // Même durée minimale de réponse que l'adresse existe ou non (pas de déduction par le temps).
+      const wait = ADMIN_LIMITS.resetMinResponseMs - (Date.now() - started);
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      res.json({ success: true, message: FORGOT_MESSAGE });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const resetSchema = z.object({
+  token: z.string().trim().min(20).max(200),
+  code: z.string().trim().min(6).max(20),
+  newPassword: z.string().min(1).max(200),
+});
+
+adminAuthRouter.post(
+  '/auth/password/reset',
+  adminGuard({ access: 'public', reason: 'mot de passe oublié : lien + code TOTP ou code de secours (jamais le lien seul)' }),
+  async (req, res, next) => {
+    try {
+      await ensureDatabaseReady();
+      if (!adminCryptoReady()) throw new AdminCryptoUnavailableError();
+      const parsed = resetSchema.safeParse(req.body);
+      if (!parsed.success) {
+        fail(res, 400, 'VALIDATION_ERROR', 'Lien, code ou mot de passe manquant.');
+        return;
+      }
+      const out = await completeAdminPasswordReset(parsed.data, requestOrigin(req));
+      if (!out.ok) {
+        fail(res, out.status, out.code, out.message, {
+          ...(out.extra || {}),
+          ...(out.field ? { fields: [{ field: out.field, message: out.message }] } : {}),
+        });
+        return;
+      }
+      clearAdminCookies(res);
+      res.json({
+        success: true,
+        message: 'Mot de passe modifié. Toutes vos sessions ont été fermées : reconnectez-vous avec le nouveau mot de passe.',
+        data: { sessionsClosed: out.revokedSessions },
+      });
     } catch (err) {
       next(err);
     }

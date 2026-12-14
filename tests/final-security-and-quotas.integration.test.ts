@@ -83,7 +83,7 @@ beforeAll(async () => {
   // Super-Admin lot 1 : session d'administration nominative (mot de passe + code), domaine d'administration.
   superAdminToken = await adminTestSession(baseUrl, adminPoolRef!);
   superAdminEmail = String(config.legacySuperAdmin.email);
-}, 30000);
+}, 120_000); // base PGlite + 17 migrations : lent quand toute la suite tourne en parallèle
 
 afterAll(async () => {
   resetRequiredLegalVersions();

@@ -101,8 +101,46 @@
         <input id="sa-password" data-field="password" type="password" required placeholder="••••••••" autocomplete="current-password" />
       </div>
       <button type="submit" class="btn btn-primary btn-full">Connexion Espace Propriétaire</button>
+      <button type="button" id="btn-sa-forgot" class="btn btn-ghost btn-full">Mot de passe oublié ?</button>
     </form>
 
+  </div>
+
+  <!-- MOT DE PASSE OUBLIÉ : DEMANDE DU LIEN -->
+  <div id="admin-forgot-view" class="admin-login-box hidden">
+    <h2 style="margin:0 0 6px;">Mot de passe oublié</h2>
+    <p class="muted-text" style="margin:0 0 16px;font-size:13px;">Indiquez l’adresse de votre compte administrateur. Vous recevrez un lien valable 30 minutes. Pour choisir le nouveau mot de passe, il vous faudra <strong>aussi</strong> un code de votre application d’authentification ou un code de secours.</p>
+    <form id="admin-forgot-form" class="form-stack">
+      <div class="field">
+        <label for="sa-forgot-email">E-mail du compte administrateur</label>
+        <input id="sa-forgot-email" data-field="email" type="email" required autocomplete="email" />
+      </div>
+      <p id="sa-forgot-done" class="muted-text hidden" role="status" style="font-size:13px;"></p>
+      <button type="submit" class="btn btn-primary btn-full">Recevoir le lien</button>
+      <button type="button" id="btn-sa-forgot-back" class="btn btn-outline btn-full">Retour à la connexion</button>
+    </form>
+  </div>
+
+  <!-- MOT DE PASSE OUBLIÉ : NOUVEAU MOT DE PASSE (LIEN + CODE) -->
+  <div id="admin-reset-view" class="admin-login-box hidden">
+    <h2 style="margin:0 0 6px;">Nouveau mot de passe</h2>
+    <p class="muted-text" style="margin:0 0 16px;font-size:13px;">Le lien reçu par e-mail ne suffit pas : saisissez aussi le code à 6 chiffres de votre application d’authentification, ou un code de secours (XXXX-XXXX-XX). Votre double authentification ne change pas. Toutes vos sessions seront fermées.</p>
+    <form id="admin-reset-form" class="form-stack">
+      <div class="field">
+        <label for="sa-reset-code">Code de double authentification ou code de secours</label>
+        <input id="sa-reset-code" data-field="code" class="admin-code-input" type="text" autocomplete="one-time-code" maxlength="12" required placeholder="123456" />
+      </div>
+      <div class="field">
+        <label for="sa-reset-password">Nouveau mot de passe (12 caractères minimum)</label>
+        <input id="sa-reset-password" data-field="newPassword" type="password" required minlength="12" autocomplete="new-password" />
+      </div>
+      <div class="field">
+        <label for="sa-reset-password2">Confirmez le nouveau mot de passe</label>
+        <input id="sa-reset-password2" type="password" required minlength="12" autocomplete="new-password" />
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Enregistrer le nouveau mot de passe</button>
+      <button type="button" id="btn-sa-reset-back" class="btn btn-outline btn-full">Annuler</button>
+    </form>
   </div>
 
   <!-- ÉTAPE 2 : CODE DE DOUBLE AUTHENTIFICATION -->
@@ -179,7 +217,7 @@
     </div>
   </div>
 
-  <script type="module" src="/admin.js?v=20261223"></script>
+  <script type="module" src="/admin.js?v=20261224"></script>
 </body>
 
 </html>
