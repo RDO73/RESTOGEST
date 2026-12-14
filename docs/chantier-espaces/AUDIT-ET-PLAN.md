@@ -125,6 +125,14 @@
 | D2 (interface) | Écrans de gestion des postes multiples, des droits individuels et du plafond individuel (aujourd'hui API seule, réservée au propriétaire). |
 | D3 | Retrait des écritures applicatives `STAFF_*` doublées par les triggers, après observation du journal en production. |
 | D4 | `companies.organization_id` NOT NULL (migration 016), une fois l'ancien code hors service. |
+| Auteur du journal générique | **Regroupé avec D4 dans la même migration 016** (une seule migration, une seule sauvegarde ; décision du 14/12/2026). Le trigger `trg_audit_log_change` (migration 007) ne lit que la session signée : il utilisera aussi l'auteur posé par le serveur (`app.actor_user_id`), avec les mêmes règles anti-usurpation que `app_audit_write` ; `register_company_and_owner` attribuera ses lignes au nouveau propriétaire. Aucune donnée modifiée ; les lignes déjà écrites restent « Système » (journal immuable). Constat du 14/12/2026 : les lignes génériques « Création / Modification » de `company_users` et `roles` et celles de l'inscription s'affichent « Système » dans l'historique d'équipe. |
+
+### Corrections du 14/12/2026 (après l'étape 2, sans migration)
+
+- **Lecture seule** (essai ou abonnement échu) : écran verrouillé de façon centrale (`read-only-lock.js`), message au survol, fenêtre « Régulariser mon abonnement » ; seule écriture permise côté serveur : la clôture d'une caisse déjà ouverte, avec son Z. Commandes QR publiques toujours bloquées ; bascule PIN toujours permise.
+- **Historique d'équipe** : l'API `/api/staff/activity` renvoie `createdAt`, `actorId`, `actorName`, `actorEmail`, `action`, `module` et `source` (régression d'affichage datant du 08/12/2026) ; libellés des actions de l'étape 2.
+- **Abonnement** : la carte de formule nomme la ou les limites dépassées.
+- **Fond de caisse** : confirmation (sans blocage) au-delà d'un seuil par devise (1 000 000 XOF/XAF, 15 000 000 GNF…).
 
 ---
 
