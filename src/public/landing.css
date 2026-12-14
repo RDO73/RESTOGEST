@@ -1290,8 +1290,8 @@ summary:focus-visible,
   color: #c2410c;
 }
 
-.vt {
-  position: relative;
+/* Scène du premier écran (sous les boutons) */
+.lp-hero-scene {
   width: 100%;
   max-width: 1152px;
   margin: 44px auto 0;
@@ -1299,35 +1299,14 @@ summary:focus-visible,
   text-align: left;
 }
 
-.vt-heading {
-  margin: 0 0 14px;
-  text-align: center;
-  font-family: var(--font-display);
-  font-size: clamp(18px, 2.2vw, 22px);
-  font-weight: 800;
-  color: #ffffff;
-}
-
-.vt-stage {
-  display: grid;
-}
-
-.vt-scene {
-  grid-area: 1 / 1;
+/* Une scène : photo, cartes MyRestoGest posées sur l'écran dessiné, mention « démonstration » */
+.vt {
   position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.7s ease, visibility 0s linear 0.7s;
-}
-
-.vt-scene.is-active {
-  z-index: 1;
-  opacity: 1;
-  visibility: visible;
-  transition: opacity 0.7s ease, visibility 0s;
+  margin: 0;
+  text-align: left;
 }
 
 .vt-frame {
@@ -1337,6 +1316,10 @@ summary:focus-visible,
   overflow: hidden;
   background: #1e293b;
   box-shadow: 0 30px 70px rgba(0, 0, 0, 0.45);
+}
+
+.lp-feature-scene .vt-frame {
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
 }
 
 .vt-camera {
@@ -1354,85 +1337,117 @@ summary:focus-visible,
   display: block;
 }
 
-.vt-scene.is-active .vt-camera {
-  animation: vtCam 9s ease-out both;
-}
-
-@keyframes vtCam {
-  from { transform: scale(1); }
-  to { transform: scale(1.05); }
-}
-
-/* Texte de la scène (mobile : sous l'image) */
-.vt-caption {
-  order: 2;
-  padding: 14px 2px 4px;
-  color: #ffffff;
-}
-
-.vt-kicker {
-  margin: 0 0 4px;
+.vt-note {
+  order: 4;
+  margin: 10px 0 0;
   font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #fdba74;
+  color: #64748b;
+  text-align: center;
 }
 
-.vt-kicker span {
-  font-family: var(--font-mono);
+.lp-hero .vt-note { color: #94a3b8; }
+
+/* Sections « fonctionnalités » avec leur scène : texte (+ encart) puis la scène sur toute la largeur */
+.lp-feature-row--scene {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-areas: "copy aside" "scene scene";
+  gap: 32px 56px;
 }
 
-.vt-title {
-  margin: 0 0 6px;
-  font-family: var(--font-display);
-  font-size: clamp(17px, 2vw, 20px);
-  font-weight: 800;
-  line-height: 1.25;
-  color: #ffffff;
+.lp-feature-row--scene.is-reversed {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  grid-template-areas: "aside copy" "scene scene";
 }
 
-.vt-text {
-  margin: 0;
-  font-size: 14.5px;
-  line-height: 1.5;
-  color: #cbd5e1;
+.lp-feature-row--scene.is-solo,
+.lp-feature-row--scene.is-solo.is-reversed {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "copy" "scene";
 }
 
-.vt-cta {
-  margin-top: 12px;
+.lp-feature-row--scene .lp-feature-copy { grid-area: copy; }
+
+.lp-feature-row--scene.is-solo .lp-feature-copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  column-gap: 56px;
+  align-items: start;
 }
 
+.lp-feature-row--scene.is-solo .lp-feature-copy > * { grid-column: 1; }
+.lp-feature-row--scene.is-solo .lp-feature-copy > .lp-feature-tag { justify-self: start; }
+.lp-feature-row--scene.is-solo .lp-feature-copy > .lp-check-list { grid-column: 2; grid-row: 1 / span 3; margin-top: 6px; }
+.lp-feature-row--scene.is-solo .lp-feature-copy > :last-child { grid-column: 2; justify-self: start; }
+
+.lp-feature-aside {
+  grid-area: aside;
+  justify-self: center;
+  width: 100%;
+  max-width: 400px;
+}
+
+.lp-feature-scene {
+  grid-area: scene;
+  min-width: 0;
+}
+
+/* Rapport Z gardé à côté de la scène « Caisse », en plus petit */
+.lp-mini-ui--small { padding: 14px; border-radius: 20px; }
+.lp-mini-ui--small .lp-mini-card { padding: 14px; gap: 9px; font-size: 13px; }
+
+/* QR scannable de la section « Menu QR » */
 .vt-qr {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin-top: 12px;
+  gap: 14px;
+  padding: 20px;
+  border: 1px solid #fed7aa;
+  border-radius: 20px;
+  background: #fff7ed;
 }
 
 .vt-qr-svg {
   flex: 0 0 auto;
-  width: 104px;
-  height: 104px;
-  border-radius: 8px;
+  width: 132px;
+  height: 132px;
+  border: 1px solid #fde2c7;
+  border-radius: 10px;
   background: #ffffff;
 }
 
-.vt-qr {
-  flex-wrap: wrap;
+.vt-qr p {
+  margin: 0;
+  flex: 1 1 160px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: #334155;
 }
+
+.vt-qr p b { color: #0f172a; }
 
 .vt-demo-link {
   flex: 1 1 100%;
   justify-content: center;
 }
 
-.vt-qr p {
-  margin: 0;
-  flex: 1 1 160px;
-  font-size: 13px;
-  line-height: 1.45;
-  color: #e2e8f0;
+@media (min-width: 900px) {
+  /* Sur ordinateur, on scanne avec son téléphone : le bouton reste pour les mobiles */
+  .vt-demo-link { display: none; }
+}
+
+@media (max-width: 899.98px) {
+  /* Mobile : texte de la section, puis la scène en pleine largeur (cartes sous l'image), puis l'encart */
+  .lp-feature-row--scene,
+  .lp-feature-row--scene.is-reversed,
+  .lp-feature-row--scene.is-solo,
+  .lp-feature-row--scene.is-solo.is-reversed {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "copy" "scene" "aside";
+    gap: 24px;
+  }
+  .lp-feature-row--scene.is-solo .lp-feature-copy { display: block; }
+  .lp-feature-aside { max-width: 460px; }
 }
 
 /* Cartes MyRestoGest (mobile : sous le texte, taille lisible) */
@@ -1720,17 +1735,6 @@ summary:focus-visible,
   overflow: hidden;
 }
 
-.vt-pays .vt-pay-on::after {
-  content: 'Wave';
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: #0284c7;
-  color: #ffffff;
-  opacity: 0;
-}
-
 .vt-card--pos .vt-swap { padding: 0 0.8em; }
 
 .vt-ticket {
@@ -1861,184 +1865,104 @@ summary:focus-visible,
 
 .vt-days i { font-style: normal; }
 
-/* Navigation : étapes 01 à 06 et commandes */
-.vt-nav {
-  grid-row: 2;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 18px;
-  margin-top: 16px;
+/* Cartes sous l'image (mobile) sur fond clair : ombre douce et bord */
+.lp-feature-scene .vt-card,
+.lp-feature-scene .vt-ticket-paper {
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
 }
 
-.vt-steps {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 6px;
-  flex: 1 1 520px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.vt-step {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  width: 100%;
-  min-height: 44px;
-  padding: 6px 4px 8px;
-  border: 0;
-  background: transparent;
-  color: #94a3b8;
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.vt-step-n {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.vt-step-l {
-  font-size: 13px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.vt-step:hover,
-.vt-step.is-active {
-  color: #ffffff;
-}
-
-.vt-step-bar {
-  display: block;
-  width: 100%;
-  height: 3px;
-  margin-top: 4px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
-  overflow: hidden;
-}
-
-.vt-step-bar i {
-  display: block;
-  height: 100%;
-  background: linear-gradient(90deg, #ea580c, #f59e0b);
-  transform: scaleX(0);
-  transform-origin: left center;
-}
-
-.vt-step.is-done .vt-step-bar i { transform: scaleX(1); }
-.vt-step.is-active .vt-step-bar i { animation: vtProgress 8s linear forwards; }
-
-@keyframes vtProgress {
-  from { transform: scaleX(0); }
-  to { transform: scaleX(1); }
-}
-
-.vt-controls {
-  display: flex;
-  gap: 8px;
-}
-
-.vt-ctrl {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 14px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.vt-ctrl:hover {
-  background: rgba(255, 255, 255, 0.16);
-}
-
-.vt-ico-play { display: none; }
-.vt.is-paused .vt-ico-play { display: block; }
-.vt.is-paused .vt-ico-pause { display: none; }
-
-.vt-note {
-  margin: 10px 0 0;
-  font-size: 12px;
-  color: #94a3b8;
-  text-align: center;
-}
-
-/* Animations des cartes (rejouées à chaque scène) */
-.vt-scene.is-active .vt-a1,
-.vt-scene.is-active .vt-a2,
-.vt-scene.is-active .vt-a3,
-.vt-scene.is-active .vt-a4,
-.vt-scene.is-active .vt-a5,
-.vt-scene.is-active .vt-a6 {
-  animation: vtRise 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.vt-scene.is-active .vt-a1 { animation-delay: 0.35s; }
-.vt-scene.is-active .vt-a2 { animation-delay: 0.6s; }
-.vt-scene.is-active .vt-a3 { animation-delay: 0.85s; }
-.vt-scene.is-active .vt-a4 { animation-delay: 1.1s; }
-.vt-scene.is-active .vt-a5 { animation-delay: 1.35s; }
-.vt-scene.is-active .vt-a6 { animation-delay: 1.6s; }
-
-@keyframes vtRise {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-.vt-swap-b,
+/* ---------------------------------------------------------------------
+   Apparition des scènes.
+   L'état FINAL est l'état par défaut : sans JavaScript, avec le mouvement
+   réduit ou pour un robot, tout le contenu des cartes est affiché.
+   Le script « arme » la scène (.vt-ready) puis la lance UNE fois (.is-on)
+   quand elle entre à l'écran. Aucune règle ne dépend du survol, du focus
+   ni d'une pause : rien ne peut figer une carte sur une image vide.
+   --------------------------------------------------------------------- */
+.vt-screen { position: relative; }
+.vt-swap-a,
 .vt-seq > * { opacity: 0; }
-.vt-seq > .vt-s1 { opacity: 1; }
+.vt-seq > .vt-s4 { opacity: 1; }
 
-.vt-scene.is-active .vt-swap-a { animation: vtOut 0.4s ease 3.2s forwards; }
-.vt-scene.is-active .vt-swap-b { animation: vtIn 0.4s ease 3.2s forwards; }
-.vt-scene.is-active .vt-seq > .vt-s1 { animation: vtOut 0.35s ease 1.6s forwards; }
-.vt-scene.is-active .vt-seq > .vt-s2 { animation: vtFlash 1.6s ease 1.6s both; }
-.vt-scene.is-active .vt-seq > .vt-s3 { animation: vtFlash 1.6s ease 3.2s both; }
-.vt-scene.is-active .vt-seq > .vt-s4 { animation: vtIn 0.35s ease 4.8s forwards; }
-.vt-scene.is-active .vt-pay-on::after { animation: vtIn 0.3s ease 1.8s forwards; }
-.vt-scene.is-active .vt-tag--out { animation: vtPulse 1.4s ease-in-out 1.8s 2; }
+.vt-pays .vt-pay-on::after {
+  content: 'Wave';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #0284c7;
+  color: #ffffff;
+}
 
-.vt-ticket-paper { transform: translateY(104%); }
-.vt-scene.is-active .vt-ticket-paper { animation: vtPrint 1.8s cubic-bezier(0.25, 1, 0.5, 1) 3.4s forwards; }
+/* Armée, pas encore à l'écran : écran « éteint » (on voit la photo), ticket pas encore imprimé */
+.vt.vt-ready:not(.is-on) .vt-screen > *,
+.vt.vt-ready:not(.is-on) .vt-a1,
+.vt.vt-ready:not(.is-on) .vt-a2,
+.vt.vt-ready:not(.is-on) .vt-a3,
+.vt.vt-ready:not(.is-on) .vt-a4,
+.vt.vt-ready:not(.is-on) .vt-a5,
+.vt.vt-ready:not(.is-on) .vt-a6,
+.vt.vt-ready:not(.is-on) .vt-swap-b,
+.vt.vt-ready:not(.is-on) .vt-seq > *,
+.vt.vt-ready:not(.is-on) .vt-pays .vt-pay-on::after { opacity: 0; }
+.vt.vt-ready:not(.is-on) .vt-swap-a,
+.vt.vt-ready:not(.is-on) .vt-seq > .vt-s1 { opacity: 1; }
+.vt.vt-ready:not(.is-on) .vt-ticket-paper { transform: translateY(104%); }
 
+/* À l'écran : l'écran s'allume, puis le contenu arrive (une seule fois) */
+.vt.is-on .vt-camera { animation: vtCam 9s ease-out both; }
+.vt.is-on .vt-screen > * { animation: vtIn 0.45s ease 0.1s both; }
+.vt.is-on .vt-screen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: #ffffff;
+  pointer-events: none;
+  animation: vtGlow 1s ease 0.15s both;
+}
+.vt.is-on .vt-screen--ticket::after { display: none; }
+
+.vt.is-on .vt-a1,
+.vt.is-on .vt-a2,
+.vt.is-on .vt-a3,
+.vt.is-on .vt-a4,
+.vt.is-on .vt-a5,
+.vt.is-on .vt-a6 { animation: vtRise 0.5s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.vt.is-on .vt-a1 { animation-delay: 0.55s; }
+.vt.is-on .vt-a2 { animation-delay: 0.8s; }
+.vt.is-on .vt-a3 { animation-delay: 1.05s; }
+.vt.is-on .vt-a4 { animation-delay: 1.3s; }
+.vt.is-on .vt-a5 { animation-delay: 1.55s; }
+.vt.is-on .vt-a6 { animation-delay: 1.8s; }
+
+.vt.is-on .vt-swap-a { animation: vtOut 0.4s ease 3.2s both; }
+.vt.is-on .vt-swap-b { animation: vtIn 0.4s ease 3.2s both; }
+.vt.is-on .vt-seq > .vt-s1 { animation: vtOut 0.35s ease 1.8s both; }
+.vt.is-on .vt-seq > .vt-s2 { animation: vtFlash 1.6s ease 1.8s both; }
+.vt.is-on .vt-seq > .vt-s3 { animation: vtFlash 1.6s ease 3.4s both; }
+.vt.is-on .vt-seq > .vt-s4 { animation: vtIn 0.35s ease 5s both; }
+.vt.is-on .vt-pays .vt-pay-on::after { animation: vtIn 0.3s ease 2s both; }
+.vt.is-on .vt-tag--out { animation: vtPulse 1.4s ease-in-out 2s 2; }
+.vt.is-on .vt-ticket-paper { animation: vtPrint 1.8s cubic-bezier(0.25, 1, 0.5, 1) 3.4s both; }
+
+/* Passage photo ↔ cartes posées après l'animation : cadrage final figé, mains toujours calées */
+.vt.is-settled .vt-camera,
+.vt.is-settled.is-overlay .vt-overlay { animation: none; transform: scale(1.05); }
+
+@keyframes vtCam { from { transform: scale(1); } to { transform: scale(1.05); } }
+@keyframes vtRise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes vtIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes vtOut { from { opacity: 1; } to { opacity: 0; } }
+@keyframes vtGlow { from { opacity: 0.55; } to { opacity: 0; } }
 @keyframes vtFlash { 0% { opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes vtPulse { 50% { transform: scale(1.1); } }
 @keyframes vtPrint { from { transform: translateY(104%); } to { transform: translateY(0); } }
 
-/* Pause : bouton, survol (souris), clavier, onglet caché ou vitrine hors écran */
-.vt.is-paused *,
-.vt.is-hidden *,
-.vt:has(:focus-visible) * {
-  animation-play-state: paused !important;
-}
-
-@media (hover: hover) {
-  .vt-stage:hover * {
-    animation-play-state: paused !important;
-  }
-}
-
-/* Dès 900 px : cartes posées sur les écrans dessinés, texte sur l'image */
+/* Dès 900 px : cartes posées sur les écrans dessinés */
 @media (min-width: 900px) {
-  .vt.is-overlay .vt-scene { display: block; }
+  .vt.is-overlay { display: block; }
 
   .vt.is-overlay .vt-overlay {
     position: absolute;
@@ -2054,9 +1978,7 @@ summary:focus-visible,
     transform-origin: var(--ox, 50%) var(--oy, 50%);
   }
 
-  .vt.is-overlay .vt-scene.is-active .vt-overlay {
-    animation: vtCam 9s ease-out both;
-  }
+  .vt.is-overlay.is-on .vt-overlay { animation: vtCam 9s ease-out both; }
 
   .vt.is-overlay .vt-screen {
     position: absolute;
@@ -2069,19 +1991,21 @@ summary:focus-visible,
 
   .vt.is-overlay .vt-screen.is-placed { opacity: 1; }
 
-  .vt.is-overlay .vt-card {
+  .vt.is-overlay .vt-card,
+  .vt.is-overlay .vt-ticket-paper {
+    border: 0;
     border-radius: 3px;
     box-shadow: none;
-    font-size: 13px;
   }
 
+  .vt.is-overlay .vt-card { font-size: 13px; }
   .vt.is-overlay .vt-card--global { font-size: 12.5px; }
   .vt.is-overlay .vt-card--phone { font-size: 11.5px; border-radius: 6px; padding: 0.6em 0.5em; gap: 0.4em; }
   .vt.is-overlay .vt-card--kds { font-size: 11.5px; gap: 0.35em; }
   .vt.is-overlay .vt-card--pos { font-size: 13px; }
   .vt.is-overlay .vt-card--stock { font-size: 12.5px; }
   .vt.is-overlay .vt-card--dash { font-size: 13px; gap: 0.5em; }
-  .vt.is-overlay .vt-ticket-paper { height: 100%; justify-content: space-around; font-size: 9.5px; letter-spacing: -0.02em; box-shadow: none; padding: 0.45em 0.5em; gap: 0.2em; }
+  .vt.is-overlay .vt-ticket-paper { height: 100%; justify-content: space-around; font-size: 9.5px; letter-spacing: -0.02em; padding: 0.45em 0.5em; gap: 0.2em; }
   .vt.is-overlay .vt-tk-more { display: none; }
 
   /* Main / tête au premier plan : au-dessus des cartes, mêmes coordonnées (%) que la photo */
@@ -2093,17 +2017,17 @@ summary:focus-visible,
     user-select: none;
   }
 
-  /* Scène 1 : la partie droite de l'écran est derrière la tête du propriétaire */
+  /* Scène « Salle » : la partie droite de l'écran est derrière la tête du propriétaire */
   .vt.is-overlay .vt-card--global .vt-tiles,
   .vt.is-overlay .vt-card--global .vt-feed { margin-right: 19%; }
 
-  /* Scène 3 : la main couvre le bas à gauche ; statut et bouton à droite */
+  /* Scène « Cuisine » : la main couvre le bas à gauche ; statut et bouton à droite */
   .vt.is-overlay .vt-card--kds .vt-status { order: 1; padding-left: 30%; }
   .vt.is-overlay .vt-card--kds .vt-kds-line { order: 2; }
   .vt.is-overlay .vt-card--kds .vt-kds-actions { order: 3; padding-left: 38%; }
   .vt.is-overlay .vt-card--kds .vt-st { justify-self: end; }
 
-  /* Scène 4 : la main couvre le bas à droite ; moyens de paiement et bouton à gauche */
+  /* Scène « Caisse » : la main couvre le bas à droite ; moyens de paiement et bouton à gauche */
   .vt.is-overlay .vt-card--pos .vt-pays,
   .vt.is-overlay .vt-card--pos .vt-swap { width: 56%; }
   .vt.is-overlay .vt-card--pos .vt-pays { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.25em; }
@@ -2112,7 +2036,6 @@ summary:focus-visible,
   .vt.is-overlay .vt-card--pos .vt-line,
   .vt.is-overlay .vt-card--pos .vt-total { line-height: 1.2; }
   .vt.is-overlay .vt-card--pos .vt-btn { padding: 0.4em 0.3em; line-height: 1.15; }
-  .vt.is-overlay .vt-demo-link { display: none; }
 
   /* Chaque carte occupe tout l'écran dessiné : pas de zone blanche */
   .vt.is-overlay .vt-card--phone .vt-dish { padding: 0.35em 0.4em; }
@@ -2133,85 +2056,17 @@ summary:focus-visible,
   .vt.is-overlay .vt-card--stock .vt-srow { flex: 1 1 auto; padding: 0.15em 0.7em; line-height: 1.2; gap: 0 0.4em; }
   .vt.is-overlay .vt-card--stock .vt-tag { padding: 0.15em 0.55em; }
   .vt.is-overlay .vt-card--stock .vt-bar { font-size: 0.88em; }
-
-  .vt.is-overlay .vt-caption {
-    position: absolute;
-    z-index: 2;
-    max-width: 340px;
-    margin: 18px;
-    padding: 16px 18px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 14px;
-    background: rgba(15, 23, 42, 0.86);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
-  }
-
-  .vt.is-overlay [data-cap='tl'] .vt-caption { top: 0; left: 0; }
-  .vt.is-overlay [data-cap='tr'] .vt-caption { top: 0; right: 0; }
-  .vt.is-overlay [data-cap='bl'] .vt-caption { bottom: 0; left: 0; }
-  .vt.is-overlay [data-cap='br'] .vt-caption { bottom: 0; right: 0; }
-
-  .vt.is-overlay .vt-scene.is-active .vt-caption {
-    animation: vtRise 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.15s both;
-  }
-}
-
-@media (max-width: 899.98px) {
-  .vt { --vt-nav-h: 124px; }
-  .vt-stage { position: relative; display: block; }
-  .vt-scene { position: absolute; top: 0; left: 0; right: 0; }
-  .vt-scene.is-active { position: relative; }
-  .vt-scene:not(.is-active) .vt-caption,
-  .vt-scene:not(.is-active) .vt-overlay { visibility: hidden; }
-  .vt-caption { margin-top: var(--vt-nav-h); }
-  .vt-nav {
-    position: absolute;
-    z-index: 2;
-    top: 0;
-    left: 0;
-    right: 0;
-    /* marge en % = % de la largeur : 56,25 % = bas de l'image 16:9 */
-    margin-top: 56.25%;
-    height: var(--vt-nav-h);
-    flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: stretch;
-    justify-content: center;
-    gap: 8px;
-  }
-  .vt-steps { flex: 0 0 auto; }
-  .vt-controls { justify-content: center; }
 }
 
 @media (max-width: 640px) {
-  .vt { margin-top: 32px; padding-bottom: 36px; }
+  .lp-hero-scene { margin-top: 32px; padding-bottom: 36px; }
   .vt-frame { border-radius: 12px; }
-  .vt-steps { gap: 2px; }
-  .vt-step { padding: 6px 1px 8px; }
-  .vt-step-l { font-size: 11px; }
 }
 
-@media (max-width: 420px) {
-  .vt-ctrl-l { display: none; }
-  .vt-steps { gap: 5px; }
-  .vt-step-l { font-size: 10.5px; }
-}
-
-/* Mouvement réduit : pas de défilement automatique ni d'animation, état final affiché */
+/* Mouvement réduit : aucune animation, état final affiché d'emblée (le script n'arme pas la scène) */
 @media (prefers-reduced-motion: reduce) {
-  .vt-scene,
-  .vt-scene.is-active { transition: none; }
-
   .vt *,
   .vt *::after {
     animation: none !important;
   }
-
-  .vt-swap-a,
-  .vt-seq > * { opacity: 0 !important; }
-  .vt-swap-b,
-  .vt-seq > .vt-s4,
-  .vt-pays .vt-pay-on::after { opacity: 1 !important; }
-  .vt-ticket-paper { transform: none !important; }
-  .vt-step.is-active .vt-step-bar i { transform: scaleX(1); }
 }

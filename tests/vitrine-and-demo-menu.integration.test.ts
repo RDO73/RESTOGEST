@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { IDbPool } from '../src/db/pool.js';
 
 /**
- * Vitrine « Une journée de service » de la page d'accueil :
+ * Scènes animées de la page d'accueil (une par section) :
  *  - /menu-demo : adresse stable du QR imprimé dans la vitrine, qui retrouve côté serveur une table
  *    active de l'espace démo et redirige vers son menu public (même après réinitialisation de la démo
  *    ou régénération du jeton par un visiteur). Jamais d'autre entreprise, jamais de plantage :
@@ -18,6 +18,21 @@ import type { IDbPool } from '../src/db/pool.js';
 const publicDir = path.join(__dirname, '..', 'src', 'public');
 const vitrineDir = path.join(publicDir, 'img', 'vitrine');
 const indexHtml = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+const landingCss = fs.readFileSync(path.join(publicDir, 'landing.css'), 'utf8');
+
+/** HTML d'une scène (<figure id=... class="vt">…</figure>). */
+function figureHtml(id: string): string {
+  const start = indexHtml.indexOf('<figure id="' + id + '"');
+  if (start < 0) throw new Error('scène absente : ' + id);
+  return indexHtml.slice(start, indexHtml.indexOf('</figure>', start));
+}
+
+/** Bloc fonctionnalité (<article>) qui contient la scène. */
+function sectionOf(id: string): string {
+  const at = indexHtml.indexOf('<figure id="' + id + '"');
+  const start = indexHtml.lastIndexOf('<article', at);
+  return indexHtml.slice(start, indexHtml.indexOf('</article>', at));
+}
 
 let server: Server;
 let baseUrl = '';
@@ -182,16 +197,16 @@ describe('Images de la vitrine', () => {
   });
 
   it('les calques « main » sont au-dessus des cartes, dans le même cadre animé que les cartes', () => {
-    const scenes = indexHtml.split('<div class="vt-scene').slice(1);
-    for (const n of [0, 2, 3, 4]) {
-      const ov = scenes[n].slice(scenes[n].indexOf('<div class="vt-overlay">'));
+    for (const id of ['vt-salle', 'vt-cuisine', 'vt-caisse', 'vt-stocks']) {
+      const fig = figureHtml(id);
+      const ov = fig.slice(fig.indexOf('<div class="vt-overlay">'));
       const lastScreen = ov.lastIndexOf('<div class="vt-screen');
       const fg = ov.indexOf('<img class="vt-fg"');
       expect(fg).toBeGreaterThan(lastScreen);
       expect(ov.slice(fg)).toMatch(/aria-hidden="true"/);
     }
-    expect(scenes[1]).not.toContain('vt-fg');
-    expect(scenes[5]).not.toContain('vt-fg');
+    expect(figureHtml('vt-menu-qr')).not.toContain('vt-fg');
+    expect(figureHtml('vt-bilan')).not.toContain('vt-fg');
   });
 
   it('sont servies avec un cache long immuable', async () => {
@@ -226,15 +241,81 @@ describe('Page d’accueil — premier écran et QR', () => {
     expect(indexHtml).not.toMatch(/lp-mockup|lp-pos-|lp-phone-/);
   });
 
-  it('scène 2 : bouton « Ouvrir le menu de démo » vers /menu-demo (pour les téléphones), à côté du QR', () => {
-    expect(indexHtml).toMatch(/<a class="lp-btn lp-btn-primary vt-demo-link" href="\/menu-demo">Ouvrir le menu de démo<\/a>/);
-    const css = fs.readFileSync(path.join(publicDir, 'landing.css'), 'utf8');
-    expect(css).toMatch(/\.vt\.is-overlay \.vt-demo-link \{ display: none; \}/);
+  it('section « Menu QR » : QR scannable et bouton « Ouvrir le menu de démo » vers /menu-demo (pour les téléphones)', () => {
+    const qrSection = sectionOf('vt-menu-qr');
+    expect(qrSection).toContain('id="menu-qr"');
+    expect(qrSection).toMatch(/<svg class="vt-qr-svg"/);
+    expect(qrSection).toMatch(/<a class="lp-btn lp-btn-primary vt-demo-link" href="\/menu-demo">Ouvrir le menu de démo<\/a>/);
+    // Caché seulement sur grand écran (on scanne alors avec son téléphone)
+    expect(landingCss).toMatch(/@media \(min-width: 900px\) \{[^}]*\.vt-demo-link \{ display: none; \}/);
+  });
+});
+
+describe('Page d’accueil — une scène par section (plus de carrousel)', () => {
+  it('chaque scène est dans la section qui explique la même fonction', () => {
+    const hero = indexHtml.slice(indexHtml.indexOf('<section id="top"'), indexHtml.indexOf('</section>', indexHtml.indexOf('<section id="top"')));
+    expect(hero).toContain('<figure id="vt-salle"');
+    const expected: Array<[string, string]> = [
+      ['vt-caisse', 'Encaissez vite et fermez la journée en un clic.'],
+      ['vt-menu-qr', 'Vos clients commandent à table, la cuisine reçoit tout de suite.'],
+      ['vt-cuisine', 'La cuisine suit chaque commande QR jusqu’au service.'],
+      ['vt-stocks', 'Chaque plat vendu met votre stock à jour.'],
+      ['vt-bilan', 'Vos chiffres du jour, sans attendre la fin du mois.'],
+    ];
+    for (const [id, title] of expected) expect(sectionOf(id)).toContain(`<h3>${title}</h3>`);
+    expect((indexHtml.match(/<figure id="vt-[a-z-]+" class="vt" data-vt/g) || []).length).toBe(6);
+    // Maquettes remplacées par les scènes ; Rapport Z (à côté de la caisse) et WhatsApp gardés
+    expect(indexHtml).not.toContain('Écran Cuisine (KDS) · Commandes QR');
+    expect(indexHtml).not.toContain('Stocks &amp; Recettes Anti-Coulage');
+    expect(sectionOf('vt-caisse')).toContain('Rapport Z · Clôture du soir');
+    expect(indexHtml).toContain('Livraison WhatsApp · #LIV-108');
   });
 
-  it('la navigation de la vitrine est dans la scène (placée sous l’image sur mobile)', () => {
-    const stage = indexHtml.slice(indexHtml.indexOf('<div class="vt-stage">'), indexHtml.indexOf('<p class="vt-sr" aria-live'));
-    expect(stage).toContain('<div class="vt-nav">');
-    expect((stage.match(/class="vt-scene/g) || []).length).toBe(6);
+  it('le carrousel et sa barre de navigation ont disparu', () => {
+    for (const gone of ['vt-stage', 'vt-nav', 'vt-step', 'data-live', 'aria-roledescription="carrousel"', 'vt-caption', 'data-toggle']) {
+      expect(indexHtml).not.toContain(gone);
+    }
+    const js = fs.readFileSync(path.join(publicDir, 'js', 'vitrine.js'), 'utf8');
+    expect(js).not.toMatch(/autoplay|setPlaying|is-paused|ArrowRight/);
+    expect(landingCss).not.toMatch(/\.vt-(nav|step|ctrl|stage|scene)\b/);
+  });
+
+  it('images légères : seule la scène du premier écran est chargée tout de suite, les autres en différé', () => {
+    const imgs = [...indexHtml.matchAll(/<img class="vt-img"[^>]*>/g)].map((m) => m[0]);
+    expect(imgs.length).toBe(6);
+    expect(imgs[0]).toMatch(/fetchpriority="high"/);
+    expect(imgs[0]).not.toMatch(/loading="lazy"/);
+    for (const img of imgs.slice(1)) {
+      expect(img).toMatch(/ src="\/img\/vitrine\//); // visible même sans JavaScript
+      expect(img).toMatch(/loading="lazy"/);
+      expect(img).not.toMatch(/fetchpriority/);
+    }
+  });
+
+  it('contenu visible sans survol : aucune règle de pause, de survol ou de focus ne fige les cartes', () => {
+    // Le défaut corrigé : « animation-play-state: paused » au survol figeait les cartes sur leur première image (vide).
+    const vtCss = landingCss.slice(landingCss.indexOf('.lp-hero-scene {')).replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(vtCss).not.toMatch(/animation-play-state/);
+    expect(vtCss).not.toMatch(/\.vt[^{]*:(hover|focus|focus-visible|focus-within)/);
+    expect(vtCss).not.toMatch(/:has\(/);
+    // État par défaut = état final : rien n'est caché tant que le script n'a pas armé la scène (.vt-ready)
+    const hidingRules = [...vtCss.matchAll(/([^{}]+)\{[^}]*(?:opacity:\s*0[;\s]|translateY\(104%\))[^}]*\}/g)].map((m) => m[1].trim());
+    const allowedWithoutJs = /^(\.vt-swap-a,\s*\.vt-seq > \*|\.vt\.is-overlay \.vt-screen|@keyframes|from|0%|to|100%)/;
+    for (const sel of hidingRules) {
+      if (/@keyframes|^(from|to|\d+%)/.test(sel)) continue;
+      const ok = sel.split(',').every((part) => /\.vt-ready:not\(\.is-on\)/.test(part)) || allowedWithoutJs.test(sel);
+      expect(ok, `règle qui cache du contenu sans armement : ${sel}`).toBe(true);
+    }
+    // Animations lancées par l'apparition (.is-on), jamais rejouées, remplies jusqu'à l'état final
+    expect(vtCss).toMatch(/\.vt\.is-on \.vt-a1[\s\S]*?animation: vtRise [^;]*both;/);
+    expect(vtCss).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.vt \*,\s*\.vt \*::after \{\s*animation: none !important;/);
+  });
+
+  it('le script arme les scènes seulement s’il peut les animer, et les lance une seule fois à l’écran', () => {
+    const js = fs.readFileSync(path.join(publicDir, 'js', 'vitrine.js'), 'utf8');
+    expect(js).toMatch(/const canAnimate = 'IntersectionObserver' in window && !reducedMotion\.matches;/);
+    expect(js).toMatch(/if \(!canAnimate\) return;/);
+    expect(js).toMatch(/io\.unobserve\(entry\.target\)/);
+    expect(js).not.toMatch(/mouseenter|mouseover|pointerenter|:hover/);
   });
 });
