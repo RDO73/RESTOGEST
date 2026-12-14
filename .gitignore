@@ -23,3 +23,6 @@ coverage/
 
 # Originaux des images de la vitrine (lourds, jamais commités ni servis)
 assets-src/
+
+# Résultats et captures des tests de bout en bout
+test-results/
