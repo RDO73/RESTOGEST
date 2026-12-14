@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Server } from 'node:http';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { AdminTestSession, adminTestSession, hostRequest } from './helpers/admin-session.js';
 import type { IDbPool } from '../src/db/pool.js';
 import { clearRateLimitStoreForTests } from '../src/middlewares/rate-limit.js';
 import { withFirstLogin } from './helpers/first-login.js';
@@ -364,7 +365,8 @@ describe('Recette complète — Persistance, Multi-utilisateurs RBAC, Isolation 
       })).status
     ).toBe(403);
     expect((await api('/api/staff', { token: waiterToken })).status).toBe(403);
-    expect((await api('/api/admin/establishments', { token: waiterToken })).status).toBe(403);
+    // Super-Admin lot 1 : sur le domaine principal, l'administration n'existe pas (404).
+    expect((await api('/api/admin/establishments', { token: waiterToken })).status).toBe(404);
 
     // CAISSIER : peut enregistrer une dépense, mais bloqué (403) sur gestion équipe, création produit & /admin
     const cashierExp = await api('/api/cash/expenses', {
@@ -499,20 +501,16 @@ describe('Recette complète — Persistance, Multi-utilisateurs RBAC, Isolation 
   });
 
   it('5. Super-Admin : fiche détaillée d’établissement, alertes live et révocation persistante après déconnexion', async () => {
-    const { config } = await import('../src/config/env.js');
-    const saLogin = await api('/api/admin/auth/login', {
-      method: 'POST',
-      body: { email: config.superAdmin.email, password: config.superAdmin.password },
-    });
-    expect(saLogin.status).toBe(200);
-    const saToken = saLogin.body.data.token as string;
+    // Super-Admin lot 1 : session d'administration nominative (mot de passe + code), domaine d'administration.
+    const saToken = await adminTestSession(baseUrl, adminPoolRef!);
+    const saCookie = saToken.cookieHeader();
 
-    const alertsRes = await api('/api/admin/alerts', { token: saToken });
+    const alertsRes = await saToken.api('/api/admin/alerts', {});
     expect(alertsRes.status).toBe(200);
     expect(Array.isArray(alertsRes.body.data.alerts)).toBe(true);
     expect(typeof alertsRes.body.data.counts.pendingPayments).toBe('number');
 
-    const detailRes = await api(`/api/admin/establishments/${companyAId}`, { token: saToken });
+    const detailRes = await saToken.api(`/api/admin/establishments/${companyAId}`, {});
     expect(detailRes.status).toBe(200);
     expect(detailRes.body.data.establishment.id).toBe(companyAId);
     expect(detailRes.body.data.users.length).toBeGreaterThanOrEqual(5); // Propriétaire + 4 employés
@@ -520,10 +518,11 @@ describe('Recette complète — Persistance, Multi-utilisateurs RBAC, Isolation 
     expect(JSON.stringify(detailRes.body.data)).not.toContain('password_hash');
 
     // Déconnexion Super-Admin persistante en base (résiste au vidage mémoire / redémarrage)
-    const saLogout = await api('/api/admin/auth/logout', { method: 'POST', token: saToken });
+    const saLogout = await saToken.api('/api/admin/auth/logout', { method: 'POST' });
     expect(saLogout.status).toBe(200);
     clearInMemoryRevocationFn?.();
-    const afterLogout = await api('/api/admin/auth/me', { token: saToken });
+    // Le cookie de la session fermée ne vaut plus rien (session révoquée en base).
+    const afterLogout = await hostRequest(baseUrl, '/api/admin/auth/me', { headers: { Cookie: saCookie } });
     expect(afterLogout.status).toBe(401);
   });
 

@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="fr">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Administration — MyRestoGest</title>
+  <meta name="referrer" content="no-referrer" />
+  <meta name="robots" content="noindex, nofollow" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    .admin-shell {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 24px 16px 60px;
+    }
+
+    .admin-topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 16px 20px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      margin-bottom: 20px;
+    }
+
+    .admin-code-input {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 22px;
+      letter-spacing: 6px;
+      text-align: center;
+    }
+
+    .admin-recovery-list {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px 16px;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 15px;
+      padding: 12px;
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+      margin: 12px 0;
+    }
+
+    .admin-qr {
+      display: block;
+      margin: 12px auto;
+      background: #fff;
+      padding: 8px;
+      border-radius: 8px;
+    }
+
+    .admin-secret-text {
+      font-family: ui-monospace, Consolas, monospace;
+      word-break: break-all;
+      font-size: 13px;
+      padding: 8px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    .admin-login-box {
+      max-width: 440px;
+      margin: 60px auto;
+      padding: 28px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    }
+  </style>
+</head>
+
+<body>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- CONNEXION EXCLUSIVE SUPER-ADMIN -->
+  <div id="admin-login-view" class="admin-login-box">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:18px;">
+      <div class="logo-mark">SA</div>
+      <div>
+        <h2 style="margin:0;">Accès Propriétaire</h2>
+        <p class="muted-text" style="margin:2px 0 0;font-size:12px;">Administration globale MyRestoGest (Sénégal &amp;
+          Guinée)</p>
+      </div>
+    </div>
+
+    <form id="admin-login-form" class="form-stack">
+      <div class="field">
+        <label for="sa-email">E-mail Propriétaire / Super-Admin</label>
+        <input id="sa-email" data-field="email" type="email" required placeholder="admin@myrestogest.com" autocomplete="email" />
+      </div>
+      <div class="field">
+        <label for="sa-password">Mot de passe Super-Admin</label>
+        <input id="sa-password" data-field="password" type="password" required placeholder="••••••••" autocomplete="current-password" />
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Connexion Espace Propriétaire</button>
+      <button type="button" id="btn-sa-forgot" class="btn btn-ghost btn-full">Mot de passe oublié ?</button>
+    </form>
+
+  </div>
+
+  <!-- MOT DE PASSE OUBLIÉ : DEMANDE DU LIEN -->
+  <div id="admin-forgot-view" class="admin-login-box hidden">
+    <h2 style="margin:0 0 6px;">Mot de passe oublié</h2>
+    <p class="muted-text" style="margin:0 0 16px;font-size:13px;">Indiquez l’adresse de votre compte administrateur. Vous recevrez un lien valable 30 minutes. Pour choisir le nouveau mot de passe, il vous faudra <strong>aussi</strong> un code de votre application d’authentification ou un code de secours.</p>
+    <form id="admin-forgot-form" class="form-stack">
+      <div class="field">
+        <label for="sa-forgot-email">E-mail du compte administrateur</label>
+        <input id="sa-forgot-email" data-field="email" type="email" required autocomplete="email" />
+      </div>
+      <p id="sa-forgot-done" class="muted-text hidden" role="status" style="font-size:13px;"></p>
+      <button type="submit" class="btn btn-primary btn-full">Recevoir le lien</button>
+      <button type="button" id="btn-sa-forgot-back" class="btn btn-outline btn-full">Retour à la connexion</button>
+    </form>
+  </div>
+
+  <!-- MOT DE PASSE OUBLIÉ : NOUVEAU MOT DE PASSE (LIEN + CODE) -->
+  <div id="admin-reset-view" class="admin-login-box hidden">
+    <h2 style="margin:0 0 6px;">Nouveau mot de passe</h2>
+    <p class="muted-text" style="margin:0 0 16px;font-size:13px;">Le lien reçu par e-mail ne suffit pas : saisissez aussi le code à 6 chiffres de votre application d’authentification, ou un code de secours (XXXX-XXXX-XX). Votre double authentification ne change pas. Toutes vos sessions seront fermées.</p>
+    <form id="admin-reset-form" class="form-stack">
+      <div class="field">
+        <label for="sa-reset-code">Code de double authentification ou code de secours</label>
+        <input id="sa-reset-code" data-field="code" class="admin-code-input" type="text" autocomplete="one-time-code" maxlength="12" required placeholder="123456" />
+      </div>
+      <div class="field">
+        <label for="sa-reset-password">Nouveau mot de passe (12 caractères minimum)</label>
+        <input id="sa-reset-password" data-field="newPassword" type="password" required minlength="12" autocomplete="new-password" />
+      </div>
+      <div class="field">
+        <label for="sa-reset-password2">Confirmez le nouveau mot de passe</label>
+        <input id="sa-reset-password2" type="password" required minlength="12" autocomplete="new-password" />
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Enregistrer le nouveau mot de passe</button>
+      <button type="button" id="btn-sa-reset-back" class="btn btn-outline btn-full">Annuler</button>
+    </form>
+  </div>
+
+  <!-- ÉTAPE 2 : CODE DE DOUBLE AUTHENTIFICATION -->
+  <div id="admin-mfa-view" class="admin-login-box hidden">
+    <h2 style="margin:0 0 6px;">Double authentification</h2>
+    <p class="muted-text" style="margin:0 0 16px;font-size:13px;">Saisissez le code à 6 chiffres de votre application d’authentification, ou un code de secours (XXXX-XXXX-XX).</p>
+    <form id="admin-mfa-form" class="form-stack">
+      <div class="field">
+        <label for="sa-mfa-code">Code</label>
+        <input id="sa-mfa-code" data-field="code" class="admin-code-input" type="text" inputmode="text" autocomplete="one-time-code" maxlength="12" required placeholder="123456" />
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Valider</button>
+      <button type="button" id="btn-sa-mfa-cancel" class="btn btn-outline btn-full">Annuler</button>
+    </form>
+  </div>
+
+  <!-- PREMIER ENRÔLEMENT OBLIGATOIRE -->
+  <div id="admin-enroll-view" class="admin-login-box hidden" style="max-width:520px;"></div>
+
+  <!-- TABLEAU DE BORD SUPER-ADMIN -->
+  <div id="admin-app-view" class="admin-shell hidden">
+    <header class="admin-topbar">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <div class="logo-mark">SA</div>
+        <div>
+          <h2 style="margin:0;">Super-Admin MyRestoGest — Sénégal (XOF) &amp; Guinée (GNF)</h2>
+          <p class="muted-text" style="margin:2px 0 0;font-size:12px;">
+            Pilotage des établissements inscrits, validation Wave / Orange Money / UBA et finances SaaS
+          </p>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <button id="btn-sa-dashboard" type="button" class="btn btn-outline btn-sm">📊 Tableau de bord</button>
+        <button id="btn-sa-security" type="button" class="btn btn-outline btn-sm">🔐 Sécurité</button>
+        <button id="btn-sa-journal" type="button" class="btn btn-outline btn-sm">🧾 Journal admin</button>
+        <button id="btn-sa-refresh" type="button" class="btn btn-outline btn-sm">🔄 Actualiser</button>
+        <button id="btn-sa-logout" type="button" class="btn btn-danger btn-sm">Déconnexion</button>
+      </div>
+    </header>
+
+    <main id="admin-main-content"></main>
+  </div>
+
+  <!-- MODALE FICHE DÉTAILLÉE SUPER-ADMIN -->
+  <div id="sa-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true"
+    aria-labelledby="sa-modal-title">
+    <div class="modal-card" style="max-width:780px;width:95%;">
+      <div class="modal-header">
+        <h3 id="sa-modal-title">Fiche Établissement</h3>
+        <button id="sa-modal-close" type="button" class="icon-btn" aria-label="Fermer">&times;</button>
+      </div>
+      <div id="sa-modal-body" class="modal-body" style="max-height:78vh;overflow:auto;"></div>
+    </div>
+  </div>
+
+  <!-- CONFIRMATION PAR CODE (actions sensibles) -->
+  <div id="sa-confirm-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sa-confirm-title">
+    <div class="modal-card" style="max-width:420px;width:95%;">
+      <div class="modal-header">
+        <h3 id="sa-confirm-title">Confirmez avec votre code</h3>
+      </div>
+      <form id="sa-confirm-form" class="modal-body form-stack">
+        <p id="sa-confirm-text" class="muted-text" style="margin:0;font-size:13px;"></p>
+        <div class="field">
+          <label for="sa-confirm-code">Code à 6 chiffres</label>
+          <input id="sa-confirm-code" class="admin-code-input" type="text" autocomplete="one-time-code" maxlength="12" required />
+          <p id="sa-confirm-error" class="sa-confirm-error" role="alert" style="color:var(--danger);font-size:12px;margin:4px 0 0;"></p>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" id="sa-confirm-cancel" class="btn btn-outline">Annuler</button>
+          <button type="submit" class="btn btn-primary">Confirmer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="/admin.js?v=20261226"></script>
+</body>
+
+</html>

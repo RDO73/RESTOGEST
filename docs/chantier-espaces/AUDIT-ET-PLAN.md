@@ -181,6 +181,19 @@
 - **Répétition** de la 016 sur une copie jetable de la sauvegarde de production avant le déploiement. La copie a été supprimée.
 - **Comptes de test** `qa.etape3.*` et `qa.etape3b.*` : neutralisés sur la préprod (rien supprimé).
 
+### Sauvegarde et déploiement
+- **Sauvegarde Neon :** `backup-avant-016-20261214` (`br-withered-butterfly-bennov4l`), copie de la production prise avant la mise en ligne, sans expiration. **À conserver**, comme `backup-avant-015-20261214` : suppression uniquement sur accord explicite.
+- **Répétition** sur une copie jetable de cette sauvegarde : la 016 s'applique en 655 ms ; 8 entreprises ; journal de 93 lignes à l'empreinte identique ; aucun établissement sans organisation ; journal toujours protégé ; second passage sans rien à appliquer. La copie a été supprimée.
+- **Production :** déploiement `restogest-ldvl1f2md` (main `c74e914`, via `chantier-espaces-roles` → `qualite-site` → `main`). La 016 s'est appliquée en 118 ms et `/health` répond 16/16.
+- **Vérifications après la mise en ligne** (HTTP public, et une copie jetable de la production supprimée ensuite ; aucune requête sur la base de production) :
+  - journal : 93 lignes identiques à la sauvegarde, modification et suppression refusées ;
+  - 8 entreprises, toutes rattachées à une organisation ; aucune organisation active sans propriétaire actif ;
+  - vitrine 243/243, menu QR, démo sans verrouillage, connexion, mot de passe oublié : 22/22 ;
+  - journaux Vercel : 0 erreur et 0 réponse 5xx.
+- **Retour arrière possible :**
+  - code : `restogest-d3cwlwg9u`, compatible avec la base en 016 ;
+  - base : `backup-avant-016-20261214`, après accord préalable.
+
 ### Reporté
 - Appareil et dernière activité des sessions : Super-Admin lot 1.
 - Partie B (vitrine mobile, animations, performance) : après validation de la partie A en production.

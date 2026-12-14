@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type { Server } from 'node:http';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { AdminTestSession, adminTestSession } from './helpers/admin-session.js';
 import type { IDbPool } from '../src/db/pool.js';
 import { withFirstLogin } from './helpers/first-login.js';
 
@@ -15,7 +16,7 @@ let baseUrl = '';
 let tempDataDir: string | null = null;
 let adminPoolRef: IDbPool | null = null;
 let appPoolRef: IDbPool | null = null;
-let superAdminToken = '';
+let superAdminToken: AdminTestSession;
 let originalNodeEnv: string | undefined;
 
 async function apiRaw(
@@ -74,16 +75,9 @@ beforeAll(async () => {
     });
   });
 
-  const adminLogin = await api('/api/admin/auth/login', {
-    method: 'POST',
-    body: {
-      email: config.superAdmin.email,
-      password: config.superAdmin.password,
-    },
-  });
-  expect(adminLogin.status).toBe(200);
-  superAdminToken = adminLogin.body.data.token;
-}, 30000);
+  // Super-Admin lot 1 : session d'administration nominative (mot de passe + code), domaine d'administration.
+  superAdminToken = await adminTestSession(baseUrl, adminPoolRef!);
+}, 120_000); // base PGlite + 17 migrations : lent quand toute la suite tourne en parallèle
 
 afterAll(async () => {
   if (originalNodeEnv === undefined) {
@@ -173,9 +167,8 @@ describe('Audit Global & Pré-Production — Corrections Complètes MyRestoGest'
 
   it('2. Super-Admin POST /api/admin/establishments/demo : crée un compte démo immédiatement utilisable sans 403 ni oubli CGU', async () => {
     const demoEmail = `demo.sa.${Date.now()}@myrestogest.com`;
-    const demoRes = await api('/api/admin/establishments/demo', {
+    const demoRes = await superAdminToken.api('/api/admin/establishments/demo', {
       method: 'POST',
-      token: superAdminToken,
       body: {
         companyName: 'Bistro Plateau Test',
         email: demoEmail,
@@ -470,7 +463,11 @@ describe('Audit Global & Pré-Production — Corrections Complètes MyRestoGest'
       [companyId]
     );
 
-    const estList = await api('/api/admin/establishments', { token: superAdminToken });
+    // Super-Admin lot 1 : le domaine de test admin.localhost n'existe pas en mode production (NODE_ENV forcé au test 4).
+    const envDuringTest = process.env.NODE_ENV;
+    process.env.NODE_ENV = originalNodeEnv;
+    const estList = await superAdminToken.api('/api/admin/establishments', {});
+    process.env.NODE_ENV = envDuringTest;
     expect(estList.status).toBe(200);
     const found = estList.body.data.find((c: any) => c.id === companyId);
     expect(found).toBeDefined();

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Server } from 'node:http';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { AdminTestSession, adminTestSession } from './helpers/admin-session.js';
 import type { IDbPool } from '../src/db/pool.js';
 import { withFirstLogin } from './helpers/first-login.js';
 
@@ -66,7 +67,7 @@ beforeAll(async () => {
       resolve();
     });
   });
-}, 30000);
+}, 120_000); // base PGlite + 17 migrations : lent quand toute la suite tourne en parallèle
 
 afterAll(async () => {
   if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -155,7 +156,7 @@ describe('RESTOGEST V1.3 — Marché Africain, Multi-Devises & Wave SN (+2217889
     ).toBe(false);
   });
 
-  let superAdminToken = '';
+  let superAdminToken: AdminTestSession;
 
   it('3. Refuse Wave SN hors Sénégal, bloque les gérants sur /admin et maintient les paiements en attente de validation Super-Admin', async () => {
     // Tentative d'utiliser manual_wave_sn depuis la Guinée -> 400 INVALID_COUNTRY_PAYMENT_METHOD
@@ -206,31 +207,23 @@ describe('RESTOGEST V1.3 — Marché Africain, Multi-Devises & Wave SN (+2217889
       token: tokenSn,
       body: { note: 'Auto-validation interdite' },
     });
-    expect(forbiddenConfirm.status).toBe(403);
+    // Super-Admin lot 1 : sur le domaine principal, l'administration n'existe pas (404).
+    expect(forbiddenConfirm.status).toBe(404);
 
     const forbiddenEst = await api('/api/admin/establishments', { token: tokenSn });
-    expect(forbiddenEst.status).toBe(403);
+    expect(forbiddenEst.status).toBe(404);
 
     // Authentification exclusive Super-Admin
-    const adminLoginRes = await api('/api/admin/auth/login', {
-      method: 'POST',
-      body: {
-        email: process.env.SUPER_ADMIN_EMAIL || 'admin@myrestogest.com',
-        password: process.env.SUPER_ADMIN_PASSWORD || 'RestoGestAdmin2026!',
-      },
-    });
-    expect(adminLoginRes.status).toBe(200);
-    superAdminToken = adminLoginRes.body.data.token;
+    superAdminToken = await adminTestSession(baseUrl, adminPoolRef!);
 
     // Liste des établissements SN & GN dans l'espace Super-Admin
-    const estRes = await api('/api/admin/establishments', { token: superAdminToken });
+    const estRes = await superAdminToken.api('/api/admin/establishments', {});
     expect(estRes.status).toBe(200);
     expect(estRes.body.data.length).toBeGreaterThanOrEqual(2);
 
     // Validation réelle par le Super-Administrateur -> active l'abonnement & émet la facture
-    const confirmRes = await api(`/api/subscriptions/admin/transactions/${waveSnTxId}/confirm`, {
+    const confirmRes = await superAdminToken.api(`/api/subscriptions/admin/transactions/${waveSnTxId}/confirm`, {
       method: 'POST',
-      token: superAdminToken,
       body: { note: 'Réception vérifiée sur compte Wave +221788979342' },
     });
     expect(confirmRes.status).toBe(200);
@@ -257,23 +250,20 @@ describe('RESTOGEST V1.3 — Marché Africain, Multi-Devises & Wave SN (+2217889
     expect(gnTx.body.data.transaction.currency).toBe('GNF');
     expect(Number(gnTx.body.data.transaction.gross_amount)).toBe(435000);
 
-    await api(`/api/subscriptions/admin/transactions/${gnTx.body.data.transaction.id}/confirm`, {
+    await superAdminToken.api(`/api/subscriptions/admin/transactions/${gnTx.body.data.transaction.id}/confirm`, {
       method: 'POST',
-      token: superAdminToken,
       body: { note: 'Virement GNF vérifié' },
     });
 
     // Mise à jour taux de change & ajout tarif local Côte d'Ivoire
-    const rateRes = await api('/api/subscriptions/admin/exchange-rates', {
+    const rateRes = await superAdminToken.api('/api/subscriptions/admin/exchange-rates', {
       method: 'PUT',
-      token: superAdminToken,
       body: { baseCurrency: 'XOF', targetCurrency: 'GNF', rate: 15.2, source: 'Test BCEAO' },
     });
     expect(rateRes.status).toBe(200);
 
-    const cpRes = await api('/api/subscriptions/admin/country-prices', {
+    const cpRes = await superAdminToken.api('/api/subscriptions/admin/country-prices', {
       method: 'PUT',
-      token: superAdminToken,
       body: {
         countryCode: 'CI',
         planCode: 'ESSENTIEL',
@@ -287,7 +277,7 @@ describe('RESTOGEST V1.3 — Marché Africain, Multi-Devises & Wave SN (+2217889
     expect(cpRes.status).toBe(200);
 
     // Vérifier Finances RESTOGEST : XOF et GNF séparés + estimation consolidée
-    const ovRes = await api('/api/subscriptions/admin/overview', { token: superAdminToken });
+    const ovRes = await superAdminToken.api('/api/subscriptions/admin/overview', {});
     expect(ovRes.status).toBe(200);
     const byCur = ovRes.body.data.multiCurrency.totalsByCurrency;
     const xofRow = byCur.find((r: any) => r.currency === 'XOF');
@@ -297,9 +287,8 @@ describe('RESTOGEST V1.3 — Marché Africain, Multi-Devises & Wave SN (+2217889
     expect(ovRes.body.data.multiCurrency.reportingEstimate.isIndicativeEstimate).toBe(true);
 
     // Remboursement de la transaction GNF
-    const refRes = await api(`/api/subscriptions/admin/transactions/${gnTx.body.data.transaction.id}/refund`, {
+    const refRes = await superAdminToken.api(`/api/subscriptions/admin/transactions/${gnTx.body.data.transaction.id}/refund`, {
       method: 'POST',
-      token: superAdminToken,
       body: { reason: 'Erreur double virement client Conakry' },
     });
     expect(refRes.status).toBe(200);
@@ -307,9 +296,8 @@ describe('RESTOGEST V1.3 — Marché Africain, Multi-Devises & Wave SN (+2217889
   });
 
   it('5. Permet au Super-Admin de créer un compte restaurant de démonstration immédiatement opérationnel', async () => {
-    const demoRes = await api('/api/admin/establishments/demo', {
+    const demoRes = await superAdminToken.api('/api/admin/establishments/demo', {
       method: 'POST',
-      token: superAdminToken,
       body: {
         companyName: 'Bistro Plateau',
         email: 'info-demo@myrestogest.com',

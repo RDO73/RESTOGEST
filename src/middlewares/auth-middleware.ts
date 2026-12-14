@@ -1,6 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
 import {
-  ADMIN_SESSION_COOKIE_NAME,
   CSRF_COOKIE_NAME,
   SESSION_COOKIE_NAME,
   extractNamedCookie,
@@ -33,35 +32,8 @@ declare global {
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
-let adminRevokedTableReady = false;
-
-export async function persistAdminTokenRevocation(tokenHash: string): Promise<void> {
-  markTokenRevoked(tokenHash);
-  try {
-    if (!adminRevokedTableReady) {
-      await adminPool.query(
-        `CREATE TABLE IF NOT EXISTS public.admin_revoked_tokens (
-           token_hash VARCHAR(64) PRIMARY KEY,
-           revoked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-         )`
-      );
-      adminRevokedTableReady = true;
-    }
-    await adminPool.query(
-      `INSERT INTO public.admin_revoked_tokens (token_hash, revoked_at)
-       VALUES ($1, NOW())
-       ON CONFLICT (token_hash) DO NOTHING`,
-      [tokenHash]
-    );
-  } catch {
-    // fallback to in-memory set if DB unavailable
-  }
-}
-
-function isAdminEndpoint(req: Request): boolean {
-  const url = req.originalUrl || `${req.baseUrl || ''}${req.path || ''}`;
-  return url.startsWith('/api/admin') || url.startsWith('/api/subscriptions/admin');
-}
+/** Étape 3A § 11 / Super-Admin lot 1 : dernière activité d'une session restaurant, écrite au plus toutes les 5 min. */
+const SESSION_TOUCH_INTERVAL_SECONDS = 5 * 60;
 
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
@@ -75,8 +47,8 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     }
   }
   if (!token) {
-    const cookieName = isAdminEndpoint(req) ? ADMIN_SESSION_COOKIE_NAME : SESSION_COOKIE_NAME;
-    token = extractTokenFromCookieHeader(req.headers.cookie, cookieName);
+    // Les routes des restaurants ne lisent QUE le cookie des restaurants (jamais celui de l'administration).
+    token = extractTokenFromCookieHeader(req.headers.cookie, SESSION_COOKIE_NAME);
     if (token) authenticatedViaCookie = true;
   }
 
@@ -114,34 +86,17 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       return;
     }
 
-    if (session.role === 'SUPER_ADMIN') {
-      // Vérification persistante de la révocation Super-Admin (survit aux redémarrages serverless)
-      try {
-        const regRes = await adminPool.query(
-          `SELECT to_regclass('public.admin_revoked_tokens') AS tbl`
-        );
-        if (regRes.rows[0]?.tbl) {
-          adminRevokedTableReady = true;
-          const revRes = await adminPool.query(
-            `SELECT 1 FROM public.admin_revoked_tokens WHERE token_hash = $1 LIMIT 1`,
-            [session.tokenHash]
-          );
-          if (revRes.rows.length > 0) {
-            markTokenRevoked(session.tokenHash);
-            res.status(401).json({
-              success: false,
-              code: 'SESSION_EXPIRED',
-              error: 'Session Super-Admin révoquée. Veuillez vous reconnecter.',
-            });
-            return;
-          }
-        }
-      } catch {
-        // non-blocking if DB not yet initialized
-      }
-      session.roleName = 'Super-Administrateur';
-      session.permissions = { all: true };
-    } else {
+    if (String(session.role || '').toUpperCase() === 'SUPER_ADMIN') {
+      // Super-Admin lot 1 (faille S3) : un jeton d'administration n'ouvre AUCUNE route des restaurants.
+      // L'administration a ses propres sessions en base (admin_sessions), lues seulement par adminGuard.
+      res.status(401).json({
+        success: false,
+        code: 'SESSION_EXPIRED',
+        error: 'Session invalide pour cet espace. Veuillez vous reconnecter.',
+      });
+      return;
+    }
+    {
       // Vérification persistante dans public.user_sessions + chargement temps réel du rôle & permissions
       let resolvedPermissions: PermissionsMap | null = null;
       let sessionLookupFailed = false;
@@ -152,7 +107,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
         // Étape 2 : droits effectifs = union des postes + droits individuels ; une affectation
         // suspendue (suspended_at renseigné ou is_active = false) est refusée à CHAQUE requête.
         const dbSession = await adminPool.query(
-          `SELECT s.id AS session_id, s.revoked_at, s.expires_at,
+          `SELECT s.id AS session_id, s.revoked_at, s.expires_at, s.last_seen_at,
                   u.is_active AS user_active,
                   c.is_active AS company_active,
                   c.organization_id,
@@ -211,6 +166,18 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
           session.space = resolveSpace(livePerms);
           session.primaryRoleCode = row.primary_role_code || session.role || null;
           session.mustChangePassword = row.must_change_password === true;
+          // Dernière activité : une seule requête conditionnelle, au plus toutes les 5 minutes.
+          const lastSeen = row.last_seen_at ? new Date(row.last_seen_at).getTime() : 0;
+          if (Date.now() - lastSeen > SESSION_TOUCH_INTERVAL_SECONDS * 1000) {
+            await adminPool
+              .query(
+                `UPDATE public.user_sessions SET last_seen_at = NOW()
+                  WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < NOW() - make_interval(secs => $2::double precision))
+                  RETURNING id`,
+                [row.session_id, SESSION_TOUCH_INTERVAL_SECONDS]
+              )
+              .catch(() => undefined);
+          }
         }
       } catch {
         // Si la table n'est pas encore initialisée (ex. cold-start démo PGlite), repli contrôlé ci-dessous
@@ -266,28 +233,6 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
 }
 
 export const OWNER_SUPER_ADMIN_USER_ID = '00000000-0000-0000-0000-000000000001';
-
-/**
- * Middleware strict réservant l'accès exclusivement au compte Propriétaire / Super-Admin.
- * Tout restaurateur ou employé authentifié reçoit HTTP 403.
- */
-export function requireSuperAdmin(req: Request, res: Response, next: NextFunction): void {
-  if (
-    !req.auth ||
-    String(req.auth.role || '').toUpperCase() !== 'SUPER_ADMIN' ||
-    req.auth.userId !== OWNER_SUPER_ADMIN_USER_ID
-  ) {
-    res.status(403).json({
-      success: false,
-      error: {
-        code: 'SUPER_ADMIN_REQUIRED',
-        message: 'Accès réservé exclusivement au propriétaire de MyRestoGest.',
-      },
-    });
-    return;
-  }
-  next();
-}
 
 /**
  * Middleware de contrôle d'autorisations côté serveur par permission métier.

@@ -235,7 +235,7 @@ staffRouter.post('/', guard.perm('staff:manage'), async (req, res, next) => {
     const data = createStaffSchema.parse(req.body);
 
     const normalizedEmail = data.email.trim().toLowerCase();
-    if (normalizedEmail === config.superAdmin.email.trim().toLowerCase()) {
+    if (config.legacySuperAdmin.email && normalizedEmail === config.legacySuperAdmin.email) {
       res.status(403).json({
         success: false,
         error: 'Ce compte système ne peut pas être rattaché comme employé.',
@@ -1574,7 +1574,8 @@ staffRouter.get('/:userId/sessions', guard.perm('staff:manage', { readOnly: 'not
     }
     const scope = await sessionScopeCompanyIds(req);
     const result = await adminPool.query(
-      `SELECT s.id, s.company_id, c.name AS company_name, s.created_at, s.expires_at, s.token_hash = $3 AS is_current
+      `SELECT s.id, s.company_id, c.name AS company_name, s.created_at, s.expires_at, s.token_hash = $3 AS is_current,
+              s.device_label, COALESCE(s.last_seen_at, s.created_at) AS last_seen_at
        FROM public.user_sessions s
        JOIN public.companies c ON c.id = s.company_id
        WHERE s.user_id = $1 AND s.company_id = ANY($2::UUID[])
@@ -1591,6 +1592,9 @@ staffRouter.get('/:userId/sessions', guard.perm('staff:manage', { readOnly: 'not
         companyName: r.company_name,
         openedAt: r.created_at,
         expiresAt: r.expires_at,
+        // Migration 017 : appareil (navigateur et système) et dernière activité (mise à jour au plus toutes les 5 min).
+        device: r.device_label || null,
+        lastSeenAt: r.last_seen_at,
         current: r.is_current === true,
       })),
     });

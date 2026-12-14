@@ -35,7 +35,6 @@ export interface VerifiedSession extends TokenPayload {
 }
 
 export const SESSION_COOKIE_NAME = 'restogest_session';
-export const ADMIN_SESSION_COOKIE_NAME = 'restogest_admin_session';
 export const CSRF_COOKIE_NAME = 'restogest_csrf';
 
 const revokedTokenHashes = new Set<string>();
@@ -115,20 +114,6 @@ export function setSessionCookie(res: Response, token: string): void {
 
 export function clearSessionCookie(res: Response): void {
   res.clearCookie(SESSION_COOKIE_NAME, {
-    path: '/',
-    sameSite: 'strict' as const,
-    httpOnly: true,
-    secure: isSecureCookieEnv(),
-  });
-}
-
-export function setAdminSessionCookie(res: Response, token: string): void {
-  res.cookie(ADMIN_SESSION_COOKIE_NAME, token, getSessionCookieOptions());
-  setCsrfCookie(res);
-}
-
-export function clearAdminSessionCookie(res: Response): void {
-  res.clearCookie(ADMIN_SESSION_COOKIE_NAME, {
     path: '/',
     sameSite: 'strict' as const,
     httpOnly: true,

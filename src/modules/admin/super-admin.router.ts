@@ -1,34 +1,26 @@
 import { redactAuditValue } from '../../audit/redact.js';
-import { guard } from '../../auth/guard.js';
-import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { config } from '../../config/env.js';
 import { adminPool, appPool, ensureDatabaseReady } from '../../db/pool.js';
 import { runSequentially } from '../../db/sequential-guard.js';
 import { hashPassword } from '../../auth/password.js';
-import {
-  clearAdminSessionCookie,
-  generateSessionToken,
-  setAdminSessionCookie,
-} from '../../auth/jwt.js';
-import {
-  persistAdminTokenRevocation,
-  requireAuth,
-} from '../../middlewares/auth-middleware.js';
-import {
-  checkLoginRateLimit,
-  recordLoginFailure,
-  resetLoginFailures,
-} from '../../middlewares/rate-limit.js';
+import { adminActorForTenantAudit, adminGuard } from '../../admin/guard.js';
 import { recordUserTermsAcceptance } from '../subscriptions/subscription-guard.service.js';
 
+/**
+ * Routes de la plateforme (établissements, utilisateurs, journaux, alertes), servies uniquement sur le
+ * domaine d'administration. Super-Admin lot 1 : chaque route porte la garde unique adminGuard
+ * (session en base + double authentification + droit du rôle + code pour les actions sensibles) ;
+ * la connexion est dans src/admin/auth.router.ts. Chaque écriture est journalisée avec son auteur
+ * dans admin_audit_log.
+ */
 export const superAdminRouter = Router();
 
 export const SUPER_ADMIN_USER_ID = '00000000-0000-0000-0000-000000000001';
 export const SUPER_ADMIN_PLATFORM_ID = '00000000-0000-0000-0000-000000000000';
 
 interface AdminAuthEvent {
+  id?: string;
   created_at: string;
   action: string;
   table_name: string;
@@ -36,143 +28,9 @@ interface AdminAuthEvent {
   user_email: string;
   new_values: Record<string, any>;
 }
-const adminSecurityEvents: AdminAuthEvent[] = [];
-let adminEventsTableReady = false;
-
-async function ensureAdminSecurityEventsTable(): Promise<void> {
-  if (adminEventsTableReady) return;
-  await adminPool.query(
-    `CREATE TABLE IF NOT EXISTS public.admin_security_events (
-       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-       action VARCHAR(100) NOT NULL,
-       table_name VARCHAR(100) NOT NULL DEFAULT 'super_admin_security',
-       company_name VARCHAR(255) NOT NULL DEFAULT 'MyRestoGest Plateforme',
-       user_email VARCHAR(255) NOT NULL,
-       new_values JSONB NOT NULL DEFAULT '{}'::jsonb
-     )`
-  );
-  adminEventsTableReady = true;
-}
-
-function recordAdminSecurityEvent(action: string, details: Record<string, any>): void {
-  const evt: AdminAuthEvent = {
-    created_at: new Date().toISOString(),
-    action,
-    table_name: 'super_admin_security',
-    company_name: 'MyRestoGest Plateforme',
-    user_email: config.superAdmin.email,
-    new_values: details,
-  };
-  adminSecurityEvents.unshift(evt);
-  if (adminSecurityEvents.length > 100) adminSecurityEvents.pop();
-  void (async () => {
-    try {
-      await ensureAdminSecurityEventsTable();
-      await adminPool.query(
-        `INSERT INTO public.admin_security_events (action, table_name, company_name, user_email, new_values)
-         VALUES ($1, $2, $3, $4, $5::jsonb)`,
-        [evt.action, evt.table_name, evt.company_name, evt.user_email, JSON.stringify(details)]
-      );
-    } catch {
-      // non-blocking
-    }
-  })();
-}
-
-const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
-});
-
-function timingSafeTextEqual(a: string, b: string): boolean {
-  const hashA = crypto.createHash('sha256').update(a).digest();
-  const hashB = crypto.createHash('sha256').update(b).digest();
-  return crypto.timingSafeEqual(hashA, hashB);
-}
-
-// Authentification exclusive du Propriétaire / Super-Admin (limitée à 5 échecs / 15 min)
-superAdminRouter.post('/auth/login', guard.public('connexion Super-Admin (limitation de débit)'), checkLoginRateLimit('admin_login'), async (req, res, next) => {
-  try {
-    await ensureDatabaseReady();
-    const parsed = loginSchema.parse(req.body);
-    const inputEmail = parsed.email.trim().toLowerCase();
-
-    const emailMatch = timingSafeTextEqual(inputEmail, config.superAdmin.email);
-    const passwordMatch = timingSafeTextEqual(parsed.password, config.superAdmin.password);
-
-    if (!emailMatch || !passwordMatch) {
-      recordLoginFailure(req, 'admin_login');
-      recordAdminSecurityEvent('SUPER_ADMIN_LOGIN_FAILED', { status: 'rejected' });
-      res.status(401).json({
-        success: false,
-        error: {
-          code: 'INVALID_SUPER_ADMIN_CREDENTIALS',
-          message: 'Identifiants invalides.',
-        },
-        code: 'INVALID_CREDENTIALS',
-        fields: [{ field: 'password', message: 'E-mail ou mot de passe incorrect.' }],
-      });
-      return;
-    }
-
-    resetLoginFailures(req, 'admin_login');
-    recordAdminSecurityEvent('SUPER_ADMIN_LOGIN_SUCCESS', { status: 'authenticated' });
-
-    const session = generateSessionToken(SUPER_ADMIN_USER_ID, SUPER_ADMIN_PLATFORM_ID, {
-      tenantId: SUPER_ADMIN_PLATFORM_ID,
-      role: 'SUPER_ADMIN',
-      email: config.superAdmin.email,
-      fullName: config.superAdmin.fullName,
-      companyName: 'MyRestoGest Plateforme SaaS',
-      currency: 'XOF',
-      isDemo: false,
-    });
-
-    setAdminSessionCookie(res, session.token);
-
-    res.json({
-      success: true,
-      data: {
-        token: session.token,
-        user: {
-          id: SUPER_ADMIN_USER_ID,
-          email: config.superAdmin.email,
-          fullName: config.superAdmin.fullName,
-          role: 'SUPER_ADMIN',
-        },
-      },
-    });
-  } catch (err) {
-    next(err);
-  }
-});
-
-superAdminRouter.get('/auth/me', requireAuth, guard.superAdmin(), (req, res) => {
-  res.json({
-    success: true,
-    data: {
-      user: {
-        id: req.auth!.userId,
-        email: req.auth!.email,
-        fullName: req.auth!.fullName || config.superAdmin.fullName,
-        role: 'SUPER_ADMIN',
-      },
-    },
-  });
-});
-
-superAdminRouter.post('/auth/logout', requireAuth, guard.superAdmin(), async (req, res) => {
-  if (req.auth?.tokenHash) {
-    await persistAdminTokenRevocation(req.auth.tokenHash);
-  }
-  clearAdminSessionCookie(res);
-  recordAdminSecurityEvent('SUPER_ADMIN_LOGOUT', { status: 'revoked' });
-  res.json({ success: true, message: 'Session Super-Admin fermée et révoquée.' });
-});
 
 // Liste complète des établissements inscrits (Sénégal & Guinée) avec leur statut d'abonnement
-superAdminRouter.get('/establishments', requireAuth, guard.superAdmin(), async (req, res, next) => {
+superAdminRouter.get('/establishments', adminGuard({ access: 'session', perm: 'clients:read' }), async (req, res, next) => {
   try {
 
     const countryFilter = req.query.countryCode ? String(req.query.countryCode).toUpperCase() : null;
@@ -262,7 +120,7 @@ const createDemoEstablishmentSchema = z.object({
 });
 
 // Création directe d'un compte / établissement de démonstration par le Super-Admin
-superAdminRouter.post('/establishments/demo', requireAuth, guard.superAdmin(), async (req, res, next) => {
+superAdminRouter.post('/establishments/demo', adminGuard({ access: 'session', perm: 'demo:create', action: 'platform.establishment.demo_created' }), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const parsed = createDemoEstablishmentSchema.parse(req.body);
@@ -370,7 +228,7 @@ superAdminRouter.post('/establishments/demo', requireAuth, guard.superAdmin(), a
         [
           companyId,
           JSON.stringify({
-            actor: 'SUPER_ADMIN',
+            ...adminActorForTenantAudit(),
             companyName: finalCompanyName,
             countryCode,
             status: parsed.status,
@@ -380,11 +238,6 @@ superAdminRouter.post('/establishments/demo', requireAuth, guard.superAdmin(), a
     } catch {
       // non-blocking
     }
-    recordAdminSecurityEvent('SUPER_ADMIN_DEMO_CREATED', {
-      companyId,
-      companyName: finalCompanyName,
-      countryCode,
-    });
 
     res.status(201).json({
       success: true,
@@ -412,8 +265,7 @@ const toggleStatusSchema = z.object({
 // Suspension ou réactivation directe d'un établissement par le Propriétaire
 superAdminRouter.post(
   '/establishments/:companyId/status',
-  requireAuth,
-  guard.superAdmin(),
+  adminGuard({ access: 'session', perm: 'clients:suspend', confirm: 'action', action: 'platform.establishment.status', targetType: 'company', targetParam: 'companyId' }),
   async (req, res, next) => {
     try {
       await ensureDatabaseReady();
@@ -471,18 +323,13 @@ superAdminRouter.post(
             actionName,
             JSON.stringify({ is_active: previousActive }),
             JSON.stringify({
-              actor: 'SUPER_ADMIN',
+              ...adminActorForTenantAudit(),
               is_active: parsed.isActive,
               reason: parsed.reason || null,
             }),
           ]
         );
 
-        recordAdminSecurityEvent(actionName, {
-          companyId,
-          companyName,
-          isActive: parsed.isActive,
-        });
 
         res.json({
           success: true,
@@ -502,7 +349,7 @@ superAdminRouter.post(
 );
 
 // Liste globale des utilisateurs et leurs rôles / permissions (lecture Propriétaire exclusivement)
-superAdminRouter.get('/users', requireAuth, guard.superAdmin(), async (req, res, next) => {
+superAdminRouter.get('/users', adminGuard({ access: 'session', perm: 'clients:read' }), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const countryFilter = req.query.countryCode ? String(req.query.countryCode).toUpperCase() : null;
@@ -545,8 +392,7 @@ superAdminRouter.get('/users', requireAuth, guard.superAdmin(), async (req, res,
 // Activation ou suspension d'un utilisateur d'établissement par le Propriétaire
 superAdminRouter.post(
   '/users/:userId/status',
-  requireAuth,
-  guard.superAdmin(),
+  adminGuard({ access: 'session', perm: 'clients:suspend', confirm: 'action', action: 'platform.user.status', targetType: 'user', targetParam: 'userId' }),
   async (req, res, next) => {
     try {
       await ensureDatabaseReady();
@@ -607,7 +453,7 @@ superAdminRouter.post(
               userId,
               JSON.stringify({ is_active: Boolean(targetUser.is_active) }),
               JSON.stringify({
-                actor: 'SUPER_ADMIN',
+                ...adminActorForTenantAudit(),
                 is_active: parsed.isActive,
                 reason: parsed.reason || null,
               }),
@@ -615,11 +461,6 @@ superAdminRouter.post(
           );
         }
 
-        recordAdminSecurityEvent(actionName, {
-          userId,
-          userEmail: targetUser.email,
-          isActive: parsed.isActive,
-        });
 
         res.json({
           success: true,
@@ -642,7 +483,7 @@ superAdminRouter.post(
 const sanitizeAuditValue = redactAuditValue;
 
 // Journaux d'activité et événements de sécurité (lecture Propriétaire exclusivement)
-superAdminRouter.get('/audit-logs', requireAuth, guard.superAdmin(), async (req, res, next) => {
+superAdminRouter.get('/audit-logs', adminGuard({ access: 'session', perm: 'clients:read' }), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const limitRaw = Number(req.query.limit || 80);
@@ -675,8 +516,7 @@ superAdminRouter.get('/audit-logs', requireAuth, guard.superAdmin(), async (req,
 
       let persistedAdminEvents: AdminAuthEvent[] = [];
       try {
-        await ensureAdminSecurityEventsTable();
-        const secRes = await client.query(
+                const secRes = await client.query(
           `SELECT id, created_at, action, table_name, company_name, user_email, new_values
            FROM public.admin_security_events
            ORDER BY created_at DESC
@@ -693,7 +533,7 @@ superAdminRouter.get('/audit-logs', requireAuth, guard.superAdmin(), async (req,
           new_values: sanitizeAuditValue(r.new_values),
         }));
       } catch {
-        persistedAdminEvents = [...adminSecurityEvents];
+        persistedAdminEvents = [];
       }
 
       const merged = [...persistedAdminEvents, ...dbEvents]
@@ -712,8 +552,7 @@ superAdminRouter.get('/audit-logs', requireAuth, guard.superAdmin(), async (req,
 // Fiche détaillée d'un établissement (sans aucun secret ni mot de passe)
 superAdminRouter.get(
   '/establishments/:companyId',
-  requireAuth,
-  guard.superAdmin(),
+  adminGuard({ access: 'session', perm: 'clients:read' }),
   async (req, res, next) => {
     try {
       await ensureDatabaseReady();
@@ -810,7 +649,7 @@ superAdminRouter.get(
 );
 
 // Notifications & alertes opérationnelles de la plateforme pour le Propriétaire
-superAdminRouter.get('/alerts', requireAuth, guard.superAdmin(), async (_req, res, next) => {
+superAdminRouter.get('/alerts', adminGuard({ access: 'session', perm: 'clients:read' }), async (_req, res, next) => {
   try {
     await ensureDatabaseReady();
     const client = await adminPool.connect();

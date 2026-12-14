@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AdminTestSession, adminTestSession } from './helpers/admin-session.js';
 import type { IDbPool } from '../src/db/pool.js';
 import { buildCatalogTemplateCsv } from '../src/modules/catalog/spreadsheet-import.js';
 import { withFirstLogin } from './helpers/first-login.js';
@@ -76,16 +77,9 @@ async function createEmployee(permissions: Record<string, boolean>, label: strin
   return { id: created.body.data.id as string, token: login.body.data.token as string };
 }
 
-async function superAdminToken(): Promise<string> {
-  const res = await api('/api/admin/auth/login', {
-    method: 'POST',
-    body: {
-      email: process.env.SUPER_ADMIN_EMAIL || 'admin@myrestogest.com',
-      password: process.env.SUPER_ADMIN_PASSWORD || 'RestoGestAdmin2026!',
-    },
-  });
-  expect(res.status).toBe(200);
-  return res.body.data.token;
+// Super-Admin lot 1 : session d'administration nominative (mot de passe + code), domaine d'administration.
+async function superAdminToken(): Promise<AdminTestSession> {
+  return adminTestSession(baseUrl, adminPoolRef!);
 }
 
 beforeAll(async () => {
@@ -380,9 +374,8 @@ describe('Phase 8 — Correctifs ciblés (permissions, propriétaire, import, pr
     expect(String(firstRow.rows[0].failure_reason)).toContain(second.body.data.transaction.transaction_ref);
 
     const adminTok = await superAdminToken();
-    const confirm = await api(`/api/subscriptions/admin/transactions/${secondId}/confirm`, {
+    const confirm = await adminTok.api(`/api/subscriptions/admin/transactions/${secondId}/confirm`, {
       method: 'POST',
-      token: adminTok,
       body: {},
     });
     expect(confirm.status).toBe(200);
@@ -397,9 +390,8 @@ describe('Phase 8 — Correctifs ciblés (permissions, propriétaire, import, pr
     expect(reuse.body.error.code).toBe('PROMO_ALREADY_USED');
 
     // Confirmer l'ancienne tentative remisée est refusé (pas de double remise)
-    const doubleConfirm = await api(`/api/subscriptions/admin/transactions/${firstId}/confirm`, {
+    const doubleConfirm = await adminTok.api(`/api/subscriptions/admin/transactions/${firstId}/confirm`, {
       method: 'POST',
-      token: adminTok,
       body: {},
     });
     expect(doubleConfirm.status).toBe(409);

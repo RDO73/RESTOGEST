@@ -16,6 +16,7 @@
     "013_production_backfill_and_hardening.sql": "3ba50ee066360694b1c0f12658f67cea00b321b85c0f62535ff24540148adc5e",
     "014_pos_express_photos_pin_and_hardening.sql": "1d63d539d375559a42304ec65d4c8e4e1fea9fe65126d6ecc38acb45d10f9e4e",
     "015_organizations_assignments_audit.sql": "b21a915c777d1cbd75423a9eca641565141e4decd1d018a48070e3b68fd34d32",
-    "016_org_required_and_audit_author.sql": "da6a9da12b7995053558257efcde0709990df291dc5087e681fe5e47973262a1"
+    "016_org_required_and_audit_author.sql": "da6a9da12b7995053558257efcde0709990df291dc5087e681fe5e47973262a1",
+    "017_admin_security.sql": "3745dc7c9eee0907c23b51dcf67ec1bd2c0eb96da755146b5694b03288abf9f2"
   }
 }

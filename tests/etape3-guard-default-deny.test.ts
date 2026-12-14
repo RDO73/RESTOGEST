@@ -43,6 +43,14 @@ const RENAMED_ROUTES: Record<string, string> = {
   '_ALL /api/staff/:userId,/:userId/status,/:userId/pin,/:userId/sessions/revoke': '_ALL /api/staff/:userId,/:userId/status,/:userId/pin',
 };
 const isSubscriptionAdminRoute = (id: string) => /^[A-Z]+ \/api\/subscriptions\/admin\//.test(id);
+/**
+ * Super-Admin lot 1 (docs/chantier-espaces/SUPER-ADMIN-LOT1-PLAN.md) : l'administration a sa garde unique
+ * (adminGuard), son domaine et sa propre suite « refus par défaut » (tests/super-admin-lot1.integration.test.ts).
+ * Ses routes (/api/admin/*, anciennes /api/subscriptions/admin/* et la page /admin) sortent de cette comparaison.
+ */
+const isAdministrationRoute = (id: string) => /^[A-Z]+ (\/api\/admin(\/|$)|\/api\/subscriptions\/admin\/|\/admin$)/.test(id);
+/** Faille S3 : le rôle SUPER_ADMIN n'ouvre plus aucune permission des restaurants (allow → deny voulu). */
+const SUPER_ADMIN_PROFILE = 'super-admin';
 
 /** Routes ajoutées par l'étape 3 (absentes de l'instantané) : leur règle est testée par leurs propres suites. */
 const NEW_ROUTES_PREFIX = /^(GET|POST|PUT|DELETE) \/api\/(audit|overview|auth\/change-password|staff\/(:userId\/(assignments|sessions)|sessions))/;
@@ -76,6 +84,7 @@ describe('D1 — équivalence avec les règles d’avant la refonte', () => {
     const after = await computeDecisionTable(app);
     const diffs: string[] = [];
     for (const [routeId, row] of Object.entries(after)) {
+      if (isAdministrationRoute(routeId)) continue;
       const old = before[RENAMED_ROUTES[routeId] || routeId];
       if (!old) {
         if (!NEW_ROUTES_PREFIX.test(routeId)) diffs.push(`route absente de l’instantané : ${routeId}`);
@@ -88,12 +97,15 @@ describe('D1 — équivalence avec les règles d’avant la refonte', () => {
         if (reference === decision) continue;
         const justified =
           (MOVED_FROM_HANDLER[routeId] || isSubscriptionAdminRoute(routeId)) && reference === 'allow' && decision === 'deny';
+        const adminRoleClosed = profile === SUPER_ADMIN_PROFILE && reference === 'allow' && decision === 'deny';
+        if (adminRoleClosed) continue;
         const limiterArtefact = RATE_LIMITED_PUBLIC.has(routeId) && reference === 'deny' && decision === 'allow';
         if (!justified && !limiterArtefact) diffs.push(`${routeId} [${profile}] : ${reference} → ${decision}`);
       }
     }
     for (const routeId of Object.keys(before)) {
       const renamedTo = Object.keys(RENAMED_ROUTES).find((k) => RENAMED_ROUTES[k] === routeId);
+      if (isAdministrationRoute(routeId)) continue;
       if (!after[routeId] && !(renamedTo && after[renamedTo])) diffs.push(`route disparue : ${routeId}`);
     }
     expect(diffs).toEqual([]);
@@ -103,12 +115,14 @@ describe('D1 — équivalence avec les règles d’avant la refonte', () => {
     const after = await computeDecisionTable(app);
     expect(after['GET /api/subscriptions/invoices/:id']['poste:owner']).toBe('allow');
     expect(after['GET /api/subscriptions/invoices/:id']['seul:subscription:manage']).toBe('allow');
-    expect(after['GET /api/subscriptions/invoices/:id']['super-admin']).toBe('allow');
+    // Super-Admin lot 1 (S3) : le rôle SUPER_ADMIN n'ouvre plus les routes des restaurants.
+    expect(after['GET /api/subscriptions/invoices/:id']['super-admin']).toBe('deny');
     expect(after['GET /api/subscriptions/invoices/:id']['poste:manager']).toBe('deny');
     expect(after['POST /api/auth/establishments']['poste:owner']).toBe('allow');
     expect(after['POST /api/auth/establishments']['poste:manager']).toBe('deny');
-    expect(after['POST /api/subscriptions/admin/payouts']['super-admin']).toBe('allow');
-    expect(after['POST /api/subscriptions/admin/payouts']['poste:owner']).toBe('deny');
+    // Les anciennes routes /api/subscriptions/admin/* n'existent plus (déplacées sous /api/admin/finance).
+    expect(after['POST /api/subscriptions/admin/payouts']).toBeUndefined();
+    for (const [profile, decision] of Object.entries(after['POST /api/admin/finance/payouts'])) expect(decision, profile).toBe('deny');
     for (const routeId of RATE_LIMITED_PUBLIC) {
       expect(after[routeId], routeId).toBeDefined();
       for (const [profile, decision] of Object.entries(after[routeId])) expect(decision, `${routeId} [${profile}]`).toBe('allow');

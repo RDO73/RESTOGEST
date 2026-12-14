@@ -5,6 +5,7 @@ import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { IDbPool } from '../src/db/pool.js';
 import { withFirstLogin } from './helpers/first-login.js';
+import { hostRequest } from './helpers/admin-session.js';
 
 // Étape 3 (E2) : première connexion d'un compte au mot de passe provisoire (voir le module).
 const api = withFirstLogin(apiRaw);
@@ -131,9 +132,10 @@ describe('401 : refus d’identifiants ≠ session expirée', () => {
   });
 
   it('Super-Admin : mauvais identifiants rattachés au mot de passe, message neutre', async () => {
-    const r = await api('/api/admin/auth/login', { method: 'POST', body: { email: 'personne@teranga.sn', password: 'PasLeBon!2026' } });
+    // Super-Admin lot 1 : la connexion d'administration n'existe que sur son domaine.
+    const r = await hostRequest(baseUrl, '/api/admin/auth/login', { method: 'POST', body: { email: 'personne@teranga.sn', password: 'PasLeBon!2026' } });
     expect(r.status).toBe(401);
-    expect(r.body.error.code).toBe('INVALID_SUPER_ADMIN_CREDENTIALS');
+    expect(r.body.error.code).toBe('INVALID_ADMIN_CREDENTIALS');
     expect(fieldOf(r.body, 'password')).toBe('E-mail ou mot de passe incorrect.');
   });
 });

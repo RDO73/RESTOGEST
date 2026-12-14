@@ -1,8 +1,9 @@
 import { guard } from '../../auth/guard.js';
+import { adminActorForTenantAudit, adminGuard } from '../../admin/guard.js';
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { OWNER_SUPER_ADMIN_USER_ID, requireAuth } from '../../middlewares/auth-middleware.js';
+import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { adminPool, type IDbClient } from '../../db/pool.js';
 import { config } from '../../config/env.js';
 import {
@@ -28,6 +29,12 @@ function subscriptionErrorFields(code?: string, message?: string): { fields?: Ar
 }
 
 export const subscriptionsRouter = Router();
+/**
+ * Super-Admin lot 1 : espace « Finances » de l'administration, monté sur /api/admin/finance (domaine
+ * d'administration uniquement). Chaque route porte adminGuard ; les anciennes adresses
+ * /api/subscriptions/admin/* n'existent plus (404).
+ */
+export const subscriptionsAdminRouter = Router();
 
 async function withAdminTransaction<T>(fn: (client: IDbClient) => Promise<T>): Promise<T> {
   const client = await adminPool.connect();
@@ -1298,12 +1305,10 @@ subscriptionsRouter.post('/transactions', guard.perm('subscription:manage', { re
 // -------------------------------------------------------------
 subscriptionsRouter.get('/invoices/:id', guard.perm('subscription:manage', { readOnly: 'not-applicable' }), async (req, res, next) => {
   try {
-    // Faille H1 (audit du 13/12/2026) : seul le Super-Admin plateforme lit une facture de n'importe
-    // quelle entreprise. Tout autre utilisateur ne voit que les factures de l'entreprise de SA session,
+    // Faille H1 (audit du 13/12/2026) : un utilisateur ne voit que les factures de l'entreprise de SA session,
     // avec la permission d'abonnement. Une facture d'une autre entreprise répond 404 (existence non révélée).
-    const isPlatformAdmin =
-      String(req.auth?.role || '').toUpperCase() === 'SUPER_ADMIN' && req.auth?.userId === OWNER_SUPER_ADMIN_USER_ID;
-    if (!isPlatformAdmin && !hasPermission(req.auth?.permissions, 'subscription:manage', req.auth?.role)) {
+    // Super-Admin lot 1 (S3) : aucune exception « Super-Admin » ici, l'administration a ses propres routes.
+    if (!hasPermission(req.auth?.permissions, 'subscription:manage', req.auth?.role)) {
       res.status(403).json({
         error: { code: 'FORBIDDEN_PERMISSION', message: 'Accès refusé : la consultation des factures est réservée à la gestion de l’abonnement.' },
       });
@@ -1317,12 +1322,10 @@ subscriptionsRouter.get('/invoices/:id', guard.perm('subscription:manage', { rea
     const invoiceId = parsedId.data;
     const client = await adminPool.connect();
     try {
-      const invRes = isPlatformAdmin
-        ? await client.query(`SELECT si.* FROM public.saas_invoices si WHERE si.id = $1`, [invoiceId])
-        : await client.query(
-            `SELECT si.* FROM public.saas_invoices si WHERE si.id = $1 AND si.company_id = $2`,
-            [invoiceId, req.auth!.companyId]
-          );
+      const invRes = await client.query(
+        `SELECT si.* FROM public.saas_invoices si WHERE si.id = $1 AND si.company_id = $2`,
+        [invoiceId, req.auth!.companyId]
+      );
       if (invRes.rows.length === 0) {
         res.status(404).json({ error: { code: 'INVOICE_NOT_FOUND', message: 'Facture SaaS introuvable.' } });
         return;
@@ -1382,29 +1385,13 @@ async function safeAuditLog(
       opts.action,
       opts.tableName,
       opts.recordId || null,
-      JSON.stringify(opts.newValues),
+      JSON.stringify({ ...(opts.newValues || {}), ...adminActorForTenantAudit() }),
     ]
   );
 }
 
-function ensurePlatformAdminAccess(req: any, res: any): boolean {
-  const roleUpper = String(req.auth?.role || '').toUpperCase();
-  if (!req.auth || roleUpper !== 'SUPER_ADMIN' || req.auth.userId !== OWNER_SUPER_ADMIN_USER_ID) {
-    res.status(403).json({
-      success: false,
-      error: {
-        code: 'SUPER_ADMIN_REQUIRED',
-        message: 'Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).',
-      },
-    });
-    return false;
-  }
-  return true;
-}
-
-subscriptionsRouter.get('/admin/overview', guard.superAdmin('Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).'), async (req, res, next) => {
+subscriptionsAdminRouter.get('/overview', adminGuard({ access: 'session', perm: 'finance:read' }), async (req, res, next) => {
   try {
-    if (!ensurePlatformAdminAccess(req, res)) return;
 
     const period = String(req.query.period || 'all');
     const statusFilter = req.query.status ? String(req.query.status) : null;
@@ -1620,9 +1607,8 @@ const updateMerchantSettingsSchema = z.object({
   mtnMomoMerchantNumber: z.string().max(60).optional().nullable(),
 });
 
-subscriptionsRouter.put('/admin/merchant-settings', guard.superAdmin('Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).'), async (req, res, next) => {
+subscriptionsAdminRouter.put('/merchant-settings', adminGuard({ access: 'session', perm: 'pricing:write', confirm: 'settings', action: 'finance.merchant_settings.updated' }), async (req, res, next) => {
   try {
-    if (!ensurePlatformAdminAccess(req, res)) return;
     const parsed = updateMerchantSettingsSchema.parse(req.body);
 
     const client = await adminPool.connect();
@@ -1683,9 +1669,8 @@ subscriptionsRouter.put('/admin/merchant-settings', guard.superAdmin('Accès ré
 
 
 // Approbation manuelle d'une transaction en attente par le Super-Admin
-subscriptionsRouter.post('/admin/transactions/:id/confirm', guard.superAdmin('Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).'), async (req, res, next) => {
+subscriptionsAdminRouter.post('/transactions/:id/confirm', adminGuard({ access: 'session', perm: 'payments:decide', confirm: 'action', action: 'finance.transaction.confirmed', targetType: 'transaction', targetParam: 'id' }), async (req, res, next) => {
   try {
-    if (!ensurePlatformAdminAccess(req, res)) return;
     const txId = req.params.id;
     const note = String(req.body?.note || 'Validation manuelle par Super-Admin').trim();
 
@@ -1731,9 +1716,8 @@ subscriptionsRouter.post('/admin/transactions/:id/confirm', guard.superAdmin('Ac
   }
 });
 
-subscriptionsRouter.post('/admin/transactions/:id/reject', guard.superAdmin('Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).'), async (req, res, next) => {
+subscriptionsAdminRouter.post('/transactions/:id/reject', adminGuard({ access: 'session', perm: 'payments:decide', confirm: 'action', action: 'finance.transaction.rejected', targetType: 'transaction', targetParam: 'id' }), async (req, res, next) => {
   try {
-    if (!ensurePlatformAdminAccess(req, res)) return;
     const txId = req.params.id;
     const reason = String(req.body?.reason || 'Preuve de paiement non conforme').trim();
 
@@ -1802,9 +1786,8 @@ const adminSubscriptionStatusSchema = z.object({
   reason: z.string().min(4, 'Un motif explicite est obligatoire pour toute action administrative.'),
 });
 
-subscriptionsRouter.post('/admin/subscriptions/:id/status', guard.superAdmin('Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).'), async (req, res, next) => {
+subscriptionsAdminRouter.post('/subscriptions/:id/status', adminGuard({ access: 'session', perm: 'clients:suspend', confirm: 'action', action: 'finance.subscription.status', targetType: 'subscription', targetParam: 'id' }), async (req, res, next) => {
   try {
-    if (!ensurePlatformAdminAccess(req, res)) return;
     const subId = req.params.id;
     const parsed = adminSubscriptionStatusSchema.parse(req.body);
 
@@ -1954,9 +1937,8 @@ const createPayoutSchema = z.object({
   notes: z.string().max(400).optional().nullable(),
 });
 
-subscriptionsRouter.post('/admin/payouts', guard.superAdmin('Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).'), async (req, res, next) => {
+subscriptionsAdminRouter.post('/payouts', adminGuard({ access: 'session', perm: 'payments:decide', confirm: 'action', action: 'finance.payout.recorded' }), async (req, res, next) => {
   try {
-    if (!ensurePlatformAdminAccess(req, res)) return;
     const parsed = createPayoutSchema.parse(req.body);
     const netSettled = Math.max(0, parsed.grossCollectedAmount - parsed.providerFeesAmount);
     const payoutRef = `PAYOUT-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
@@ -2011,9 +1993,8 @@ const updatePlanSchema = z.object({
   isActive: z.boolean().optional(),
 });
 
-subscriptionsRouter.put('/admin/plans/:code', guard.superAdmin('Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).'), async (req, res, next) => {
+subscriptionsAdminRouter.put('/plans/:code', adminGuard({ access: 'session', perm: 'pricing:write', confirm: 'settings', action: 'finance.plan.updated', targetType: 'plan', targetParam: 'code' }), async (req, res, next) => {
   try {
-    if (!ensurePlatformAdminAccess(req, res)) return;
     const planCode = String(req.params.code || '').toUpperCase();
     const parsed = updatePlanSchema.parse(req.body);
 
@@ -2067,9 +2048,8 @@ subscriptionsRouter.put('/admin/plans/:code', guard.superAdmin('Accès réservé
 });
 
 // Remboursement d'une transaction SaaS confirmée (Section 10, 12, 14)
-subscriptionsRouter.post('/admin/transactions/:id/refund', guard.superAdmin('Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).'), async (req, res, next) => {
+subscriptionsAdminRouter.post('/transactions/:id/refund', adminGuard({ access: 'session', perm: 'payments:decide', confirm: 'action', action: 'finance.transaction.refunded', targetType: 'transaction', targetParam: 'id' }), async (req, res, next) => {
   try {
-    if (!ensurePlatformAdminAccess(req, res)) return;
     const txId = req.params.id;
     const reason = String(req.body?.reason || '').trim();
     if (reason.length < 4) {
@@ -2143,9 +2123,8 @@ const countrySchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-subscriptionsRouter.post('/admin/countries', guard.superAdmin('Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).'), async (req, res, next) => {
+subscriptionsAdminRouter.post('/countries', adminGuard({ access: 'session', perm: 'pricing:write', confirm: 'settings', action: 'finance.country.saved' }), async (req, res, next) => {
   try {
-    if (!ensurePlatformAdminAccess(req, res)) return;
     const parsed = countrySchema.parse(req.body);
     const code = parsed.code.trim().toUpperCase();
     const currencyCode = parsed.currencyCode.trim().toUpperCase();
@@ -2214,9 +2193,8 @@ const countryPriceSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-subscriptionsRouter.put('/admin/country-prices', guard.superAdmin('Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).'), async (req, res, next) => {
+subscriptionsAdminRouter.put('/country-prices', adminGuard({ access: 'session', perm: 'pricing:write', confirm: 'settings', action: 'finance.country_prices.updated' }), async (req, res, next) => {
   try {
-    if (!ensurePlatformAdminAccess(req, res)) return;
     const parsed = countryPriceSchema.parse(req.body);
     const countryCode = parsed.countryCode.trim().toUpperCase();
     const currencyCode = parsed.currencyCode.trim().toUpperCase();
@@ -2275,9 +2253,8 @@ const exchangeRateSchema = z.object({
   source: z.string().min(2).max(100).default('Manuel Super-Admin'),
 });
 
-subscriptionsRouter.put('/admin/exchange-rates', guard.superAdmin('Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).'), async (req, res, next) => {
+subscriptionsAdminRouter.put('/exchange-rates', adminGuard({ access: 'session', perm: 'pricing:write', confirm: 'settings', action: 'finance.exchange_rate.updated' }), async (req, res, next) => {
   try {
-    if (!ensurePlatformAdminAccess(req, res)) return;
     const parsed = exchangeRateSchema.parse(req.body);
     const base = parsed.baseCurrency.trim().toUpperCase();
     const target = parsed.targetCurrency.trim().toUpperCase();
@@ -2336,9 +2313,8 @@ const receptionAccountSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-subscriptionsRouter.post('/admin/reception-accounts', guard.superAdmin('Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).'), async (req, res, next) => {
+subscriptionsAdminRouter.post('/reception-accounts', adminGuard({ access: 'session', perm: 'pricing:write', confirm: 'settings', action: 'finance.reception_account.saved' }), async (req, res, next) => {
   try {
-    if (!ensurePlatformAdminAccess(req, res)) return;
     const parsed = receptionAccountSchema.parse(req.body);
 
     const client = await adminPool.connect();
@@ -2400,9 +2376,8 @@ const countryMethodSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-subscriptionsRouter.put('/admin/country-payment-methods', guard.superAdmin('Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).'), async (req, res, next) => {
+subscriptionsAdminRouter.put('/country-payment-methods', adminGuard({ access: 'session', perm: 'pricing:write', confirm: 'settings', action: 'finance.payment_methods.updated' }), async (req, res, next) => {
   try {
-    if (!ensurePlatformAdminAccess(req, res)) return;
     const parsed = countryMethodSchema.parse(req.body);
 
     const client = await adminPool.connect();
@@ -2449,9 +2424,8 @@ subscriptionsRouter.put('/admin/country-payment-methods', guard.superAdmin('Acc�
 });
 
 // Activation / désactivation d'un prestataire de paiement (Section 8 & 13)
-subscriptionsRouter.put('/admin/providers/:code', guard.superAdmin('Accès réservé exclusivement au propriétaire de RESTOGEST (/admin).'), async (req, res, next) => {
+subscriptionsAdminRouter.put('/providers/:code', adminGuard({ access: 'session', perm: 'pricing:write', confirm: 'settings', action: 'finance.provider.updated', targetType: 'provider', targetParam: 'code' }), async (req, res, next) => {
   try {
-    if (!ensurePlatformAdminAccess(req, res)) return;
     const code = String(req.params.code || '').trim().toLowerCase();
     const schema = z.object({
       isActive: z.boolean().optional(),

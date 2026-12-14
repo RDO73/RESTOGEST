@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AdminTestSession, adminTestSession } from './helpers/admin-session.js';
 import type { IDbPool } from '../src/db/pool.js';
 import { withFirstLogin } from './helpers/first-login.js';
 
@@ -106,16 +107,9 @@ async function register(label: string) {
   return { token: reg.body.data.token as string, companyId: reg.body.data.companyId as string, email };
 }
 
-async function superAdminToken(): Promise<string> {
-  const res = await api('/api/admin/auth/login', {
-    method: 'POST',
-    body: {
-      email: process.env.SUPER_ADMIN_EMAIL || 'admin@myrestogest.com',
-      password: process.env.SUPER_ADMIN_PASSWORD || 'RestoGestAdmin2026!',
-    },
-  });
-  expect(res.status).toBe(200);
-  return res.body.data.token;
+// Super-Admin lot 1 : session d'administration nominative (mot de passe + code), domaine d'administration.
+async function superAdminToken(): Promise<AdminTestSession> {
+  return adminTestSession(baseUrl, adminPoolRef!);
 }
 
 async function saleIdByInvoice(invoiceNumber: string): Promise<string> {
@@ -209,9 +203,8 @@ describe('Lot 1 / étape 1 — failles fermées', () => {
     });
     expect(tx.status).toBe(201);
     const admin = await superAdminToken();
-    const confirm = await api(`/api/subscriptions/admin/transactions/${tx.body.data.transaction.id}/confirm`, {
+    const confirm = await admin.api(`/api/subscriptions/admin/transactions/${tx.body.data.transaction.id}/confirm`, {
       method: 'POST',
-      token: admin,
       body: { note: 'Lot 1 — preuve H1' },
     });
     expect(confirm.status).toBe(200);
@@ -233,8 +226,9 @@ describe('Lot 1 / étape 1 — failles fermées', () => {
     // Identifiant malformé : 404 sans erreur serveur
     expect((await api('/api/subscriptions/invoices/pas-un-uuid', { token: ownerA })).status).toBe(404);
 
-    // Super-Admin de la plateforme : accès conservé
-    expect((await api(`/api/subscriptions/invoices/${invoiceId}`, { token: admin })).status).toBe(200);
+    // Super-Admin lot 1 (S3) : une session d'administration n'ouvre aucune route des restaurants,
+    // pas même la lecture d'une facture (l'administration n'existe que sous /api/admin).
+    expect((await admin.api(`/api/subscriptions/invoices/${invoiceId}`, {})).status).toBe(404);
   });
 
   it('M3 : un employé ne voit ni paiements, ni factures, ni coordonnées, et ne peut ni payer ni tester un code promo', async () => {

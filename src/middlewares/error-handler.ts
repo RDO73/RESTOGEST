@@ -70,6 +70,12 @@ export function errorHandler(
     return;
   }
 
+  // Administration indisponible par configuration (clé TOTP absente, Argon2 absent) : refus, jamais de repli.
+  if (err?.statusCode === 503 && typeof err?.code === 'string' && err.code.startsWith('ADMIN_')) {
+    res.status(503).json({ success: false, code: err.code, error: { code: err.code, message: err.message } });
+    return;
+  }
+
   // Erreurs applicatives typées (Quotas d'abonnement, Mode lecture seule, Version CGU/CGV)
   if (typeof err?.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 500) {
     res.status(err.statusCode).json({
