@@ -5,6 +5,10 @@ import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { IDbPool } from '../src/db/pool.js';
 import { buildCatalogTemplateCsv } from '../src/modules/catalog/spreadsheet-import.js';
+import { withFirstLogin } from './helpers/first-login.js';
+
+// Étape 3 (E2) : première connexion d'un compte au mot de passe provisoire (voir le module).
+const api = withFirstLogin(apiRaw);
 
 /**
  * Phase 8 — Correctifs ciblés du sprint qualite-site :
@@ -26,7 +30,7 @@ let tempDataDir: string | null = null;
 let adminPoolRef: IDbPool | null = null;
 let appPoolRef: IDbPool | null = null;
 
-async function api(
+async function apiRaw(
   urlPath: string,
   opts: { method?: string; token?: string; body?: any; rawBody?: string } = {}
 ): Promise<{ status: number; body: any }> {

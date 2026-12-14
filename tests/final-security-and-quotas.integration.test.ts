@@ -4,6 +4,10 @@ import path from 'node:path';
 import type { Server } from 'node:http';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { IDbPool } from '../src/db/pool.js';
+import { withFirstLogin } from './helpers/first-login.js';
+
+// Étape 3 (E2) : première connexion d'un compte au mot de passe provisoire (voir le module).
+const api = withFirstLogin(apiRaw);
 
 let getRequiredLegalVersions: () => { cguVersion: string; cgvVersion: string; privacyPolicyVersion: string };
 let resetRequiredLegalVersions: () => any;
@@ -17,7 +21,7 @@ let appPoolRef: IDbPool | null = null;
 let superAdminToken = '';
 let superAdminEmail = '';
 
-async function api(
+async function apiRaw(
   endpoint: string,
   opts: {
     method?: string;

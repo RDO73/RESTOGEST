@@ -6,6 +6,10 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import type { IDbPool } from '../src/db/pool.js';
 import { clearRateLimitStoreForTests } from '../src/middlewares/rate-limit.js';
 import { errorHandler } from '../src/middlewares/error-handler.js';
+import { withFirstLogin } from './helpers/first-login.js';
+
+// Étape 3 (E2) : première connexion d'un compte au mot de passe provisoire (voir le module).
+const api = withFirstLogin(apiRaw);
 
 let server: Server;
 let baseUrl = '';
@@ -13,7 +17,7 @@ let tempDataDir: string | null = null;
 let adminPoolRef: IDbPool | null = null;
 let appPoolRef: IDbPool | null = null;
 
-async function api(
+async function apiRaw(
   endpoint: string,
   opts: {
     method?: string;

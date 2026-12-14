@@ -4,6 +4,10 @@ import path from 'node:path';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { IDbPool } from '../src/db/pool.js';
+import { withFirstLogin } from './helpers/first-login.js';
+
+// Étape 3 (E2) : première connexion d'un compte au mot de passe provisoire (voir le module).
+const api = withFirstLogin(apiRaw);
 
 /**
  * Prix libre : un prix d'article différent du catalogue n'est accepté que d'un compte disposant de
@@ -20,7 +24,7 @@ let appPoolRef: IDbPool | null = null;
 let owner = { token: '', email: '', companyId: '' };
 const PASSWORD = 'MotDePassePrix!2026';
 
-async function api(urlPath: string, opts: { method?: string; token?: string; body?: any } = {}) {
+async function apiRaw(urlPath: string, opts: { method?: string; token?: string; body?: any } = {}) {
   const headers: Record<string, string> = {};
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';

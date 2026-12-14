@@ -10,12 +10,16 @@ interface AttemptBucket {
 
 const failureStore = new Map<string, AttemptBucket>();
 
+export type RateLimitScope = 'client_login' | 'admin_login' | 'change_password';
+
 function extractClientKey(req: Request, scope: string): string {
   const forwarded = req.headers['x-forwarded-for'];
   const ip =
     (typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : null) ||
     req.socket?.remoteAddress ||
     'unknown';
+  // Changement de mot de passe : compteur propre au compte connecté (jamais à l'e-mail saisi).
+  if (scope === 'change_password') return `${scope}|${String((req as any).auth?.userId || 'anonyme')}`;
   const email =
     typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 120) : '';
   return `${scope}|${ip}|${email}`;
@@ -31,7 +35,7 @@ function getActiveBucket(key: string): AttemptBucket | null {
   return bucket;
 }
 
-export function checkLoginRateLimit(scope: 'client_login' | 'admin_login') {
+export function checkLoginRateLimit(scope: RateLimitScope) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const key = extractClientKey(req, scope);
     const bucket = getActiveBucket(key);
@@ -43,7 +47,10 @@ export function checkLoginRateLimit(scope: 'client_login' | 'admin_login') {
       res.setHeader('Retry-After', String(retryAfterSec));
       res.status(429).json({
         success: false,
-        error: 'Trop de tentatives de connexion échouées. Veuillez réessayer dans 15 minutes.',
+        error:
+          scope === 'change_password'
+            ? 'Trop de tentatives avec un mot de passe actuel incorrect. Veuillez réessayer dans 15 minutes.'
+            : 'Trop de tentatives de connexion échouées. Veuillez réessayer dans 15 minutes.',
       });
       return;
     }
@@ -51,7 +58,7 @@ export function checkLoginRateLimit(scope: 'client_login' | 'admin_login') {
   };
 }
 
-export function recordLoginFailure(req: Request, scope: 'client_login' | 'admin_login'): number {
+export function recordLoginFailure(req: Request, scope: RateLimitScope): number {
   const key = extractClientKey(req, scope);
   const existing = getActiveBucket(key);
   if (!existing) {
@@ -62,7 +69,7 @@ export function recordLoginFailure(req: Request, scope: 'client_login' | 'admin_
   return existing.failures;
 }
 
-export function resetLoginFailures(req: Request, scope: 'client_login' | 'admin_login'): void {
+export function resetLoginFailures(req: Request, scope: RateLimitScope): void {
   const key = extractClientKey(req, scope);
   failureStore.delete(key);
 }

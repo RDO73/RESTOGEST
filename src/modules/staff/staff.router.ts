@@ -395,10 +395,11 @@ staffRouter.post('/', guard.perm('staff:manage'), async (req, res, next) => {
             [foundUser.id]
           );
           await client.query(
-            `INSERT INTO public.user_credentials (user_id, password_hash, algo)
-             VALUES ($1, $2, 'argon2id')
+            // Étape 3 (E2) : mot de passe posé par le propriétaire ou le gérant = provisoire.
+            `INSERT INTO public.user_credentials (user_id, password_hash, algo, must_change_password)
+             VALUES ($1, $2, 'argon2id', TRUE)
              ON CONFLICT (user_id) DO UPDATE
-             SET password_hash = EXCLUDED.password_hash, updated_at = NOW()`,
+             SET password_hash = EXCLUDED.password_hash, must_change_password = TRUE, updated_at = NOW()`,
             [foundUser.id, passwordHash]
           );
           await client.query(
@@ -424,8 +425,9 @@ staffRouter.post('/', guard.perm('staff:manage'), async (req, res, next) => {
           targetUser = userInsert.rows[0];
 
           await client.query(
-            `INSERT INTO public.user_credentials (user_id, password_hash, algo)
-             VALUES ($1, $2, 'argon2id')`,
+            // Étape 3 (E2) : mot de passe provisoire, à changer à la première connexion.
+            `INSERT INTO public.user_credentials (user_id, password_hash, algo, must_change_password)
+             VALUES ($1, $2, 'argon2id', TRUE)`,
             [targetUser.id, passwordHash]
           );
         }
@@ -569,10 +571,17 @@ staffRouter.put('/:userId', guard.perm('staff:manage'), async (req, res, next) =
 
       if (data.password) {
         const newHash = await hashPassword(data.password);
+        // Étape 3 (E2) : réinitialisé par un autre = provisoire, sessions du compte révoquées.
+        const resetByOther = targetUserId !== actorUserId;
         await client.query(
-          `UPDATE public.user_credentials SET password_hash = $2, updated_at = NOW() WHERE user_id = $1`,
-          [targetUserId, newHash]
+          `UPDATE public.user_credentials
+              SET password_hash = $2, must_change_password = $3, updated_at = NOW()
+            WHERE user_id = $1`,
+          [targetUserId, newHash, resetByOther]
         );
+        if (resetByOther) {
+          await client.query(`UPDATE public.user_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`, [targetUserId]);
+        }
       }
 
       let nextRoleName = current.role_name || 'Employé';

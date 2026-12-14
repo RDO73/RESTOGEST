@@ -29,6 +29,15 @@ const MOVED_FROM_HANDLER: Record<string, string> = {
   'GET /api/subscriptions/invoices/:id': 'subscription:manage ou Super-Admin, déjà vérifié dans le gestionnaire (H1)',
   'POST /api/auth/establishments': 'propriétaire (accès complet), déjà vérifié dans le gestionnaire',
 };
+/**
+ * Routes publiques du menu QR protégées par un limiteur de débit : dans l'instantané, le compteur
+ * du limiteur (partagé entre les profils) a fini par répondre 429, enregistré à tort comme « deny ».
+ * Ce n'est pas une règle d'accès : la route est publique pour tous, ce que le second test vérifie.
+ */
+const RATE_LIMITED_PUBLIC = new Set([
+  'POST /api/public/qr/menu/:qrToken/orders',
+  'POST /api/public/qr/menu/:qrToken/service-request',
+]);
 const isSubscriptionAdminRoute = (id: string) => /^[A-Z]+ \/api\/subscriptions\/admin\//.test(id);
 
 /** Routes ajoutées par l'étape 3 (absentes de l'instantané) : leur règle est testée par leurs propres suites. */
@@ -69,10 +78,14 @@ describe('D1 — équivalence avec les règles d’avant la refonte', () => {
         continue;
       }
       for (const [profile, decision] of Object.entries(row)) {
-        if (old[profile] === decision) continue;
+        // Permission ajoutée après l'instantané (ex. audit:read) : seule, elle ne doit rien ouvrir de plus
+        // qu'un compte sans aucun droit sur les routes existantes.
+        const reference = profile in old ? old[profile] : old['aucun-droit'];
+        if (reference === decision) continue;
         const justified =
-          (MOVED_FROM_HANDLER[routeId] || isSubscriptionAdminRoute(routeId)) && old[profile] === 'allow' && decision === 'deny';
-        if (!justified) diffs.push(`${routeId} [${profile}] : ${old[profile]} → ${decision}`);
+          (MOVED_FROM_HANDLER[routeId] || isSubscriptionAdminRoute(routeId)) && reference === 'allow' && decision === 'deny';
+        const limiterArtefact = RATE_LIMITED_PUBLIC.has(routeId) && reference === 'deny' && decision === 'allow';
+        if (!justified && !limiterArtefact) diffs.push(`${routeId} [${profile}] : ${reference} → ${decision}`);
       }
     }
     for (const routeId of Object.keys(before)) {
@@ -91,5 +104,9 @@ describe('D1 — équivalence avec les règles d’avant la refonte', () => {
     expect(after['POST /api/auth/establishments']['poste:manager']).toBe('deny');
     expect(after['POST /api/subscriptions/admin/payouts']['super-admin']).toBe('allow');
     expect(after['POST /api/subscriptions/admin/payouts']['poste:owner']).toBe('deny');
+    for (const routeId of RATE_LIMITED_PUBLIC) {
+      expect(after[routeId], routeId).toBeDefined();
+      for (const [profile, decision] of Object.entries(after[routeId])) expect(decision, `${routeId} [${profile}]`).toBe('allow');
+    }
   });
 });

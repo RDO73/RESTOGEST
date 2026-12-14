@@ -30,7 +30,8 @@ export type PermissionKey =
   | 'sales:refund'
   | 'sales:discount_override'
   | 'catalog:cost'
-  | 'finance:read';
+  | 'finance:read'
+  | 'audit:read';
 
 export type PermissionsMap = {
   all?: boolean;
@@ -73,6 +74,7 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { key: 'customers:read', label: 'Consulter le fichier clients', group: '12. Clients' },
   { key: 'customers:write', label: 'Créer, modifier et gérer des clients', group: '12. Clients' },
   { key: 'staff:manage', label: 'Gérer l’équipe, les rôles, PIN et autorisations', group: '13. Équipe & employés' },
+  { key: 'audit:read', label: 'Consulter l’historique des actions de l’établissement', group: '13. Équipe & employés' },
   { key: 'settings:manage', label: 'Gérer les paramètres et l’abonnement', group: '14. Paramètres établissement' },
   { key: 'subscription:manage', label: 'Gérer l’abonnement, les paiements et les factures MyRestoGest', group: '14. Paramètres établissement' },
 ];

@@ -21,7 +21,8 @@ function createSlidingWindowLimiter(opts: {
   message: string;
 }) {
   const hits = new Map<string, { count: number; resetAt: number }>();
-  return (req: Request, res: Response, next: NextFunction) => {
+  // Fonction nommée : reconnue comme limiteur de débit par les outils de test des accès.
+  return function publicRateLimiter(req: Request, res: Response, next: NextFunction) {
     const key = String(req.ip || req.headers['x-forwarded-for'] || 'local');
     const now = Date.now();
     const entry = hits.get(key);

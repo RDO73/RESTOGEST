@@ -4,6 +4,10 @@ import path from 'node:path';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { IDbPool } from '../src/db/pool.js';
+import { withFirstLogin } from './helpers/first-login.js';
+
+// Étape 3 (E2) : première connexion d'un compte au mot de passe provisoire (voir le module).
+const api = withFirstLogin(apiRaw);
 
 /**
  * Chantier « espaces & rôles » — lot 1 / étape 1 : preuves de fermeture des failles.
@@ -34,7 +38,7 @@ let ownerB = '';
 let productId = '';
 const PASSWORD = 'MotDePasseLot1!2026';
 
-async function api(
+async function apiRaw(
   urlPath: string,
   opts: { method?: string; token?: string; body?: any } = {}
 ): Promise<{ status: number; body: any }> {

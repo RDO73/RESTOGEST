@@ -5,6 +5,10 @@ import type { Server } from 'node:http';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import type { IDbPool } from '../src/db/pool.js';
 import { clearRateLimitStoreForTests } from '../src/middlewares/rate-limit.js';
+import { withFirstLogin } from './helpers/first-login.js';
+
+// Étape 3 (E2) : première connexion d'un compte au mot de passe provisoire (voir le module).
+const api = withFirstLogin(apiRaw);
 
 let clearInMemoryRevocationFn: (() => void) | null = null;
 
@@ -14,7 +18,7 @@ let tempDataDir: string | null = null;
 let adminPoolRef: IDbPool | null = null;
 let appPoolRef: IDbPool | null = null;
 
-async function api(
+async function apiRaw(
   endpoint: string,
   opts: {
     method?: string;
@@ -328,7 +332,8 @@ describe('Recette complète — Persistance, Multi-utilisateurs RBAC, Isolation 
     });
     expect(aLogin.status).toBe(200);
     expect(aLogin.body.data.role.code).toBe('accountant');
-    expect(aLogin.body.data.role.defaultRoute).toBe('dashboard');
+    // Étape 3 (ETAPE-3A-PLAN.md § 2.2) : le comptable arrive sur la Trésorerie (poste principal).
+    expect(aLogin.body.data.role.defaultRoute).toBe('cash');
     accountantToken = aLogin.body.data.token;
 
     const sLogin = await api('/api/auth/login', {

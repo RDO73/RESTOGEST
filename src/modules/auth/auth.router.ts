@@ -1,4 +1,5 @@
 import { guard } from '../../auth/guard.js';
+import { SPACE_LABELS, homeRouteFor, navFor, resolveSpace } from '../../auth/spaces.js';
 import crypto from 'node:crypto';
 import { Router, type Response } from 'express';
 import { z } from 'zod';
@@ -21,7 +22,7 @@ import {
   verifyStaffPin,
 } from './pin-and-phone.js';
 import {
-  getDefaultRouteForRole,
+  expandImpliedPermissions,
   inferRoleCode,
   isPrivilegedPermissions,
   sanitizePermissions,
@@ -334,7 +335,7 @@ authRouter.post('/login', guard.public('connexion (limitation de débit)'), chec
 
     // Recherche de l'utilisateur et de son mot de passe haché (via adminPool)
     const userResult = await adminPool.query(
-      `SELECT u.id, u.email, u.full_name, u.is_active, uc.password_hash
+      `SELECT u.id, u.email, u.full_name, u.is_active, uc.password_hash, uc.must_change_password
        FROM public.users u
        JOIN public.user_credentials uc ON uc.user_id = u.id
        WHERE LOWER(u.email) = LOWER($1)`,
@@ -417,7 +418,7 @@ authRouter.post('/login', guard.public('connexion (limitation de débit)'), chec
     const livePermissions = effectivePermissionsFromRow(targetCompany);
     const resolvedRoleName = targetCompany.role_name || (livePermissions.all ? 'Propriétaire' : 'Employé');
     const resolvedRoleCode = inferRoleCode(resolvedRoleName, livePermissions);
-    const defaultRoute = getDefaultRouteForRole(resolvedRoleCode, livePermissions);
+    const defaultRoute = homeRouteFor(resolveSpace(livePermissions), resolvedRoleCode, livePermissions);
 
     // Création session & token auto-porteur avec le rôle réel de l'utilisateur
     const session = generateSessionToken(user.id, targetCompanyId, {
@@ -456,6 +457,8 @@ authRouter.post('/login', guard.public('connexion (limitation de débit)'), chec
       data: {
         token: session.token,
         isDemo,
+        // Étape 3 (E2) : l'interface n'ouvre que la page de changement du mot de passe provisoire.
+        mustChangePassword: user.must_change_password === true,
         user: {
           id: user.id,
           email: user.email,
@@ -507,7 +510,19 @@ authRouter.get('/me', requireAuth, guard.auth('profil de la session courante', {
           : sanitizePermissions(roleRes.rows[0]?.role_permissions);
       const roleName = roleRes.rows[0]?.role_name || auth.roleName || (perms.all ? 'Propriétaire' : 'Employé');
       const roleCode = inferRoleCode(roleName, perms);
-      const defaultRoute = getDefaultRouteForRole(roleCode, perms);
+      // Étape 3 : espace, postes, écrans autorisés et page d'accueil calculés par le serveur.
+      const rolesRes = await client.query(
+        `SELECT r.name, r.role_code, cur.is_primary
+         FROM public.company_user_roles cur
+         JOIN public.roles r ON r.company_id = cur.company_id AND r.id = cur.role_id
+         WHERE cur.company_id = $1 AND cur.user_id = $2
+         ORDER BY cur.is_primary DESC, r.name ASC`,
+        [auth.companyId, auth.userId]
+      );
+      const space = auth.space || resolveSpace(perms);
+      const primaryRoleCode =
+        rolesRes.rows.find((r: any) => r.is_primary)?.role_code || auth.primaryRoleCode || roleCode;
+      const homeRoute = homeRouteFor(space, primaryRoleCode, perms);
 
       return {
         user: userRes.rows[0],
@@ -516,9 +531,17 @@ authRouter.get('/me', requireAuth, guard.auth('profil de la session courante', {
           code: roleCode,
           name: roleName,
           isOwner: perms.all === true,
-          defaultRoute,
-          permissions: perms,
+          defaultRoute: homeRoute,
+          // Droits effectifs déjà développés par le serveur (permissions impliquées comprises).
+          permissions: expandImpliedPermissions(perms),
         },
+        roles: rolesRes.rows.map((r: any) => ({ code: r.role_code || 'custom', name: r.name, isPrimary: r.is_primary === true })),
+        space,
+        spaceLabel: SPACE_LABELS[space],
+        primaryRoleCode,
+        nav: navFor(perms),
+        homeRoute,
+        mustChangePassword: auth.mustChangePassword === true,
         isDemo: Boolean(auth.isDemo || auth.companyId === DEMO_TENANT_ID),
       };
     });
@@ -559,23 +582,40 @@ async function listSwitchableEstablishments(auth: {
   userId: string;
   companyId: string;
   isDemo?: boolean;
-}): Promise<Array<{ id: string; name: string; current: boolean }>> {
+}): Promise<Array<{ id: string; name: string; current: boolean; organizationId: string; organizationName: string; sameOrganization: boolean }>> {
   if (auth.isDemo || auth.companyId === DEMO_TENANT_ID) return [];
+  // Étape 3 (E3) : s'y ajoutent les établissements des AUTRES organisations dont la personne est
+  // propriétaire active ; aucun autre établissement d'une autre organisation n'est proposé.
   const result = await adminPool.query(
-    `SELECT c.id, c.name
+    `SELECT c.id, c.name, c.organization_id, o.name AS organization_name,
+            (c.organization_id = cur.organization_id) AS same_org
      FROM public.company_users cu
      JOIN public.companies c ON c.id = cu.company_id
+     JOIN public.organizations o ON o.id = c.organization_id
      JOIN public.companies cur ON cur.id = $2
      WHERE cu.user_id = $1
        AND cu.is_active = TRUE
        AND cu.suspended_at IS NULL
        AND c.is_active = TRUE
-       AND c.organization_id IS NOT NULL
-       AND c.organization_id = cur.organization_id
-     ORDER BY c.name ASC, c.id ASC`,
+       AND (
+         c.organization_id = cur.organization_id
+         OR EXISTS (
+           SELECT 1 FROM public.organization_members om
+           WHERE om.organization_id = c.organization_id AND om.user_id = $1
+             AND om.org_role = 'owner' AND om.is_active = TRUE
+         )
+       )
+     ORDER BY (c.organization_id = cur.organization_id) DESC, o.name ASC, c.name ASC, c.id ASC`,
     [auth.userId, auth.companyId]
   );
-  return result.rows.map((row: any) => ({ id: row.id, name: row.name, current: row.id === auth.companyId }));
+  return result.rows.map((row: any) => ({
+    id: row.id,
+    name: row.name,
+    current: row.id === auth.companyId,
+    organizationId: row.organization_id,
+    organizationName: row.organization_name,
+    sameOrganization: row.same_org === true,
+  }));
 }
 
 /**
@@ -626,7 +666,12 @@ authRouter.post('/switch-establishment', requireAuth, guard.auth('bascule : affe
                 c.organization_id, cur.organization_id AS current_organization_id,
                 cu.is_active AS membership_active, u.is_active AS user_active, u.email, u.full_name,
                 r.name AS role_name, r.permissions AS role_permissions,
-                ${ACCESS_COLUMNS_SQL}
+                ${ACCESS_COLUMNS_SQL},
+                EXISTS (
+                  SELECT 1 FROM public.organization_members om
+                  WHERE om.organization_id = c.organization_id AND om.user_id = $2
+                    AND om.org_role = 'owner' AND om.is_active = TRUE
+                ) AS is_target_org_owner
          FROM public.companies c
          JOIN public.companies cur ON cur.id = $3
          JOIN public.company_users cu ON cu.company_id = c.id AND cu.user_id = $2
@@ -644,7 +689,8 @@ authRouter.post('/switch-establishment', requireAuth, guard.auth('bascule : affe
         t.user_active !== true ||
         t.suspended_at ||
         !t.organization_id ||
-        t.organization_id !== t.current_organization_id
+        // Même organisation ; ou (E3) organisation dont la personne est propriétaire active.
+        (t.organization_id !== t.current_organization_id && t.is_target_org_owner !== true)
       ) {
         await client.query('ROLLBACK');
         denied();
@@ -699,7 +745,7 @@ authRouter.post('/switch-establishment', requireAuth, guard.auth('bascule : affe
           code: roleCode,
           name: roleName,
           isOwner: livePermissions.all === true,
-          defaultRoute: getDefaultRouteForRole(roleCode, livePermissions),
+          defaultRoute: homeRouteFor(resolveSpace(livePermissions), roleCode, livePermissions),
           permissions: livePermissions,
         },
       };
@@ -1224,7 +1270,7 @@ authRouter.post('/pin-switch', requireAuth, guard.auth('bascule par PIN : règle
     const livePermissions = effectivePermissionsFromRow(m);
     const resolvedRoleName = m.role_name || (livePermissions.all ? 'Propriétaire' : 'Employé');
     const resolvedRoleCode = inferRoleCode(resolvedRoleName, livePermissions);
-    const defaultRoute = getDefaultRouteForRole(resolvedRoleCode, livePermissions);
+    const defaultRoute = homeRouteFor(resolveSpace(livePermissions), resolvedRoleCode, livePermissions);
 
     const session = generateSessionToken(m.id, companyId, {
       tenantId: companyId,
@@ -1370,6 +1416,100 @@ authRouter.post('/forgot-password', guard.public('demande de réinitialisation d
 });
 
 // Réinitialisation effective du mot de passe à partir d'un jeton valide (usage unique)
+/**
+ * Étape 3 — « Changer mon mot de passe » (tout utilisateur connecté, y compris en lecture seule et
+ * pendant un mot de passe provisoire). Mêmes règles que la réinitialisation (8 à 128 caractères),
+ * mot de passe actuel vérifié, essais limités par compte. Effets : marqueur provisoire levé, autres
+ * sessions révoquées (la session courante est conservée), action journalisée sans aucune valeur.
+ */
+const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Saisissez votre mot de passe actuel.').max(128),
+    newPassword: z
+      .string()
+      .min(8, 'Le nouveau mot de passe doit contenir au moins 8 caractères.')
+      .max(128, 'Le nouveau mot de passe ne doit pas dépasser 128 caractères.'),
+    confirmPassword: z.string().max(128),
+  })
+  .superRefine((v, ctx) => {
+    if (v.confirmPassword !== v.newPassword) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['confirmPassword'], message: 'Les deux mots de passe ne correspondent pas.' });
+    }
+    if (v.newPassword.length >= 8 && v.newPassword === v.currentPassword) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['newPassword'], message: 'Choisissez un mot de passe différent de l’actuel.' });
+    }
+  });
+
+authRouter.post(
+  '/change-password',
+  requireAuth,
+  guard.auth('changement de son propre mot de passe', { allowDuringPasswordChange: true }),
+  checkLoginRateLimit('change_password'),
+  async (req, res, next) => {
+    try {
+      await ensureDatabaseReady();
+      const auth = req.auth!;
+      if (String(auth.role || '').toUpperCase() === 'SUPER_ADMIN' || auth.isDemo || auth.companyId === DEMO_TENANT_ID) {
+        res.status(403).json({
+          success: false,
+          error: { code: 'PASSWORD_CHANGE_NOT_ALLOWED', message: 'Le mot de passe de ce compte ne peut pas être modifié ici.' },
+        });
+        return;
+      }
+      const data = changePasswordSchema.parse(req.body);
+
+      const credRes = await adminPool.query(`SELECT password_hash FROM public.user_credentials WHERE user_id = $1`, [auth.userId]);
+      const currentHash = credRes.rows[0]?.password_hash;
+      if (!currentHash || !(await verifyPassword(currentHash, data.currentPassword))) {
+        recordLoginFailure(req, 'change_password');
+        res.status(400).json({
+          success: false,
+          error: { code: 'CURRENT_PASSWORD_INVALID', message: 'Mot de passe actuel incorrect.' },
+          fields: [{ field: 'currentPassword', message: 'Mot de passe actuel incorrect.' }],
+        });
+        return;
+      }
+
+      const newHash = await hashPassword(data.newPassword);
+      const client = await adminPool.connect();
+      try {
+        await client.query('BEGIN');
+        await setAuditActor(client, {
+          userId: auth.userId,
+          sessionId: auth.sessionId,
+          auditIp: auth.auditIp,
+          auditUserAgent: auth.auditUserAgent,
+        });
+        await client.query(
+          `UPDATE public.user_credentials
+              SET password_hash = $2, must_change_password = FALSE, password_changed_at = NOW(), updated_at = NOW()
+            WHERE user_id = $1`,
+          [auth.userId, newHash]
+        );
+        await client.query(
+          `UPDATE public.user_sessions SET revoked_at = NOW()
+            WHERE user_id = $1 AND revoked_at IS NULL AND token_hash <> $2`,
+          [auth.userId, auth.tokenHash]
+        );
+        await client.query(
+          `SELECT public.app_audit_write($1::UUID, 'auth.password_changed', 'user_credentials', $2::UUID, NULL, $3::jsonb)`,
+          [auth.companyId, auth.userId, JSON.stringify({ wasTemporary: auth.mustChangePassword === true })]
+        );
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+      resetLoginFailures(req, 'change_password');
+      res.json({ success: true, message: 'Votre mot de passe a été modifié. Vos autres appareils ont été déconnectés.' });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
 authRouter.post('/reset-password', guard.public('réinitialisation par jeton à usage unique'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
