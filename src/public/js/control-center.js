@@ -370,14 +370,20 @@ async function loadAudit(state, h, { append = false } = {}) {
   }
 }
 
+const VALUE_LABELS = { establishment: 'établissement', organization: 'organisation', completed: 'validée', pending: 'en attente', cancelled: 'annulée', cash: 'espèces' };
+
 function fmtDetail(obj) {
   if (!obj) return '';
+  // Le nom du poste suffit quand il est présent : son code ferait doublon.
+  const hasRoleName = obj.role_name != null || obj.roleName != null;
   return Object.entries(obj)
+    .filter(([k]) => !(hasRoleName && /^role_?code$/i.test(k)))
     .map(([k, v]) => {
       let val = v;
       if (Array.isArray(v)) val = v.join(', ');
       else if (v && typeof v === 'object') val = Object.keys(v).filter((x) => v[x] === true).join(', ') || JSON.stringify(v);
       else if (/^role(_?code)?$/i.test(k) && ROLE_CODE_LABELS[v]) val = ROLE_CODE_LABELS[v];
+      else if (typeof v === 'string' && VALUE_LABELS[v]) val = VALUE_LABELS[v];
       else if (v === true) val = 'oui';
       else if (v === false) val = 'non';
       return `<span class="cc-detail"><em>${esc(DETAIL_LABELS[k] || k)}</em> ${esc(val ?? '—')}</span>`;
