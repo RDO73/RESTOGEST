@@ -711,6 +711,26 @@ export async function requireActiveSubscriptionWriteAccess(
   res: Response,
   next: NextFunction
 ): Promise<void> {
+  await checkSubscriptionWriteAccess(req, res, next, false);
+}
+
+/**
+ * Variante du garde pour un routeur dont certaines écritures restent permises en lecture seule
+ * (la réacceptation des CGU/CGV reste exigée). Utilisée par la caisse : la clôture d'une caisse
+ * déjà ouverte reste possible pour ne pas perdre la journée (décision du 14/12/2026).
+ */
+export function requireActiveSubscriptionWriteAccessExcept(
+  allowedInReadOnly: (req: Request) => boolean
+): (req: Request, res: Response, next: NextFunction) => Promise<void> {
+  return (req, res, next) => checkSubscriptionWriteAccess(req, res, next, allowedInReadOnly(req));
+}
+
+async function checkSubscriptionWriteAccess(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+  allowedInReadOnly: boolean
+): Promise<void> {
   try {
     const method = req.method.toUpperCase();
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
@@ -737,6 +757,11 @@ export async function requireActiveSubscriptionWriteAccess(
           currentRequiredCgvVersion: termsStatus.currentRequiredCgvVersion,
         },
       });
+      return;
+    }
+
+    if (allowedInReadOnly) {
+      next();
       return;
     }
 

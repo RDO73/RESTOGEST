@@ -1963,3 +1963,13 @@ input[type='radio'].is-invalid {
   outline: 2px solid var(--danger, #dc2626);
   outline-offset: 2px;
 }
+
+/* Lecture seule (essai ou abonnement échu) : commandes d’écriture verrouillées par read-only-lock.js */
+.ro-locked,
+.ro-locked:hover {
+  opacity: 0.45;
+  cursor: not-allowed !important;
+  filter: grayscale(0.35);
+  box-shadow: none !important;
+  transform: none !important;
+}

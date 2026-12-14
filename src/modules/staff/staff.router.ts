@@ -1117,7 +1117,7 @@ staffRouter.get('/activity', async (req, res, next) => {
     params.push(limit);
 
     const result = await adminPool.query(
-      `SELECT al.id, al.created_at, al.action, al.table_name, al.record_id,
+      `SELECT al.id, al.created_at, al.action, al.table_name, al.record_id, al.source,
               u.id AS user_id, u.full_name AS user_name, u.email AS user_email
        FROM public.audit_logs al
        LEFT JOIN public.users u ON u.id = al.user_id
@@ -1127,7 +1127,21 @@ staffRouter.get('/activity', async (req, res, next) => {
       params
     );
 
-    res.json({ success: true, data: result.rows });
+    // Contrat de l'écran « Historique d'activité de l'équipe » (staff-ui.js) : noms camelCase explicites.
+    // actorId / actorName / actorEmail sont nuls seulement quand l'action n'a réellement pas d'auteur.
+    const data = result.rows.map((row: any) => ({
+      id: row.id,
+      createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
+      action: row.action,
+      module: row.table_name || null,
+      recordId: row.record_id || null,
+      source: row.source || null,
+      actorId: row.user_id || null,
+      actorName: row.user_name || null,
+      actorEmail: row.user_email || null,
+    }));
+
+    res.json({ success: true, data });
   } catch (error) {
     next(error);
   }
