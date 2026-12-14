@@ -40,18 +40,19 @@ function askConfirmCode(kind, errorMessage, allowRecovery) {
       resolve(null);
       return;
     }
-    text.textContent =
+    // Le message d'erreur n'a PAS la classe field-error : form-errors.js retire ces éléments à chaque envoi.
+    if (text) text.textContent =
       kind === 'settings'
         ? 'Modification d’un réglage : saisissez un code de votre application. Il reste valable 5 minutes pour les autres réglages.'
         : `Action sensible : saisissez un nouveau code de votre application${allowRecovery ? ' (ou un code de secours)' : ''}.`;
-    err.textContent = errorMessage || '';
+    if (err) err.textContent = errorMessage || '';
     input.value = '';
     backdrop.classList.remove('hidden');
     setTimeout(() => input.focus(), 30);
     const done = (value) => {
       backdrop.classList.add('hidden');
       form.removeEventListener('submit', onSubmit);
-      cancel.removeEventListener('click', onCancel);
+      cancel?.removeEventListener('click', onCancel);
       resolve(value);
     };
     const onSubmit = (e) => {
@@ -61,7 +62,7 @@ function askConfirmCode(kind, errorMessage, allowRecovery) {
     };
     const onCancel = () => done(null);
     form.addEventListener('submit', onSubmit);
-    cancel.addEventListener('click', onCancel);
+    cancel?.addEventListener('click', onCancel);
   });
 }
 

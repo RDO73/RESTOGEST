@@ -444,6 +444,13 @@ describe('ADM-FINANCES — page Finances du propriétaire et finances de la plat
     expect((await mainRequest('/api/subscriptions/admin/overview', { headers: { Cookie: sa.cookieHeader() } })).status).toBe(404);
   });
 
+  it('fenêtre de reconfirmation : son message d’erreur survit aux envois (pas de classe field-error, retirée par form-errors.js)', () => {
+    const html = fs.readFileSync(path.resolve('src/admin-ui/index.html'), 'utf8');
+    const tag = /<p id="sa-confirm-error"[^>]*>/.exec(html)?.[0] || '';
+    expect(tag).not.toBe('');
+    expect(tag).not.toMatch(/class="[^"]*\bfield-error\b/);
+  });
+
   it('l’interface d’administration n’appelle plus aucune adresse /api/subscriptions/admin/*', () => {
     for (const f of ['src/admin-ui/admin.js', 'src/admin-ui/admin-core.js', 'src/admin-ui/index.html']) {
       expect(fs.readFileSync(path.resolve(f), 'utf8')).not.toMatch(/\/api\/subscriptions\/admin/);
