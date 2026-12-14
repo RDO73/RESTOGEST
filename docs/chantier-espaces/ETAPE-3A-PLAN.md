@@ -413,3 +413,15 @@ Aucune autre colonne des 7 tables n'est une empreinte, un jeton, une clé ou un 
 Hors déclencheur générique : les lignes applicatives `user_terms_acceptances` portent une clé `proofHash` (32 lignes) : empreinte de preuve d'acceptation des CGU, qui n'est pas un secret ; elle est néanmoins masquée à l'affichage (liste blanche) et dans le journal Super-Admin.
 
 **Règle de la 016 (défense en profondeur)** : `app_audit_redact()` retire les colonnes nommées ci-dessus **et** toute clé dont le nom se termine par `_hash`, `_token`, `_secret`, ou contient `password`, `api_key` ou `gateway_response`, quelle que soit la table, y compris pour les tables suivies à l'avenir.
+
+## 11. Écarts et précisions constatés pendant la mise en œuvre (14/12/2026)
+
+| Point | Écart ou précision | Raison |
+|---|---|---|
+| 016, D4 | `SET NOT NULL` direct au lieu de `CHECK … NOT VALID` puis `VALIDATE` | tables `companies` minuscules (39 lignes en préprod) : verrou de quelques millisecondes ; condition préalable vérifiée dans la migration |
+| § 3.4 Sessions | la liste montre l'établissement, l'heure d'ouverture et l'expiration, **sans appareil ni dernière activité** | `user_sessions` n'a pas ces colonnes ; les ajouter élargirait la 016 et imposerait une écriture à chaque requête. À planifier à part si souhaité |
+| E4 gérant | « données financières » = lignes paiements, remboursements, dépenses et abonnement exclues ; montants retirés du détail des ventes | l'activité de vente de l'équipe reste visible ; l'écran « Historique d'activité de l'équipe » existant est conservé à l'identique (rien de perdu) |
+| E4 portée | le gérant voit l'établissement **actif** de sa session | une session est liée à un seul établissement (étape 2) ; il change d'établissement pour voir l'autre |
+| Affectations | un nouvel établissement doit avoir ses CGU acceptées par le propriétaire avant d'y affecter quelqu'un (message clair 409) | règle existante d'acceptation des CGU par établissement |
+| Source « admin » | affichée « Application » | désigne une écriture du serveur de l'application, pas du support (les actions du support sont nommées `SUPER_ADMIN_*`) |
+| E1 préprod | 98 lignes anciennes portent la clé `pin_hash`, dont 31 avec une empreinte réelle (le relevé du § 10) | les autres ont la valeur nulle ; toutes restent (journal immuable) et sont masquées à la lecture |
