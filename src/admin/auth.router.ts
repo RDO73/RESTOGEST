@@ -426,6 +426,7 @@ adminAuthRouter.post(
   async (req, res, next) => {
     try {
       const ctx = req.admin!.session;
+      req.admin!.skipAutoJournal = true; // une seule ligne : admin.logout ci-dessous
       await revokeAdminSession(ctx.sessionId, 'logout');
       await writeAdminAudit({
         adminUserId: ctx.admin.id,

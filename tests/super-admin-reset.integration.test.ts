@@ -306,6 +306,15 @@ describe('ADM-MDP — changer mon mot de passe (ancien mot de passe + code TOTP)
   });
 });
 
+describe('ADM-JOURNAL — une seule ligne par action', () => {
+  it('déconnexion : une seule ligne admin.logout (pas de doublon automatique)', async () => {
+    const s = await adminTestSession(baseUrl, pool);
+    expect((await s.raw('/api/admin/auth/logout', { method: 'POST' })).status).toBe(200);
+    const r = await pool.query(`SELECT action FROM public.admin_audit_log WHERE admin_user_id = $1 AND action ILIKE '%logout%'`, [s.admin.id]);
+    expect(r.rows.map((x: any) => x.action)).toEqual(['admin.logout']);
+  });
+});
+
 // ---------------------------------------------------------------------------------------------
 describe('ADM-SEPARE — compte administrateur et compte restaurant de même adresse', () => {
   async function pair(label: string) {
