@@ -161,6 +161,7 @@ staffRouter.get('/', guard.perm('staff:manage'), async (req, res, next) => {
       `SELECT u.id, u.email, u.full_name, u.is_active AS user_active, u.created_at,
               cu.is_active AS membership_active, cu.joined_at,
               (cu.pin_hash IS NOT NULL) AS has_pin, cu.pin_updated_at,
+              cu.suspension_reason, COALESCE(uc.must_change_password, FALSE) AS must_change_password,
               r.id AS role_id, r.name AS role_name, r.permissions AS role_permissions,
               ${ACCESS_COLUMNS_SQL},
               (
@@ -175,6 +176,7 @@ staffRouter.get('/', guard.perm('staff:manage'), async (req, res, next) => {
               ) AS last_activity_at
        FROM public.company_users cu
        JOIN public.users u ON u.id = cu.user_id
+       LEFT JOIN public.user_credentials uc ON uc.user_id = u.id
        LEFT JOIN public.roles r ON r.company_id = cu.company_id AND r.id = cu.role_id
        WHERE cu.company_id = $1
        ORDER BY (COALESCE((r.permissions->>'all')::boolean, false)) DESC, cu.joined_at ASC`,
@@ -203,6 +205,9 @@ staffRouter.get('/', guard.perm('staff:manage'), async (req, res, next) => {
         maxDiscountPct: resolveMaxDiscountPct(row.limits),
         effectivePermissions: effectivePermissionsFromRow(row),
         suspendedAt: row.suspended_at || null,
+        suspensionReason: row.suspension_reason || null,
+        // Étape 3 (§ 3.1) : mot de passe provisoire pas encore changé.
+        mustChangePassword: row.must_change_password === true,
       };
     });
 

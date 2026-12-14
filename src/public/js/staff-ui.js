@@ -178,6 +178,9 @@ const AUDIT_ACTION_LABELS = {
   'role.removed': 'Poste retiré',
   'role.permissions_changed': 'Permissions du poste modifiées',
   'session.switched': 'Changement d’établissement',
+  // Étape 3
+  'auth.password_changed': 'Mot de passe changé',
+  'sessions.revoked_all': 'Déconnexion de toutes les sessions',
   'sale.cancelled': 'Vente annulée',
   'sale.refunded': 'Vente remboursée',
   'sale.discount_over_cap': 'Remise au-delà du plafond',
@@ -203,6 +206,7 @@ const TABLE_NAME_LABELS = {
   roles: 'Rôles & Permissions',
   user_terms_acceptances: 'Consentements CGU/CGV',
   user_sessions: 'Sessions',
+  user_credentials: 'Compte',
   dining_tables: 'Plan de salle',
   qr_orders: 'Commandes QR',
   company_user_roles: 'Postes de l’équipe',
@@ -400,7 +404,7 @@ export function renderStaffModule(state) {
           </div>
           <div class="field-row">
             <div class="field">
-              <label for="st-password">Mot de passe initial (8 car. min.)</label>
+              <label for="st-password">Mot de passe provisoire (8 car. min.)</label>
               <div style="display:flex;gap:6px;">
                 <input id="st-password" data-field="password" type="password" required minlength="8" placeholder="Employe2026!" autocomplete="new-password" style="flex:1;" />
                 <button type="button" id="btn-gen-staff-pwd" class="btn btn-outline btn-sm">Aléatoire</button>
@@ -449,7 +453,7 @@ export function renderStaffModule(state) {
                   <button type="button" id="btn-copy-staff-creds" class="btn btn-success btn-sm">Copier les accès</button>
                 </div>
                 <div class="mono" style="margin-top:6px;font-size:12px;">
-                  E-mail : <strong>${esc(state.lastCreatedStaff.email)}</strong> &nbsp;|&nbsp; Mot de passe : <strong>${esc(state.lastCreatedStaff.password)}</strong>
+                  E-mail : <strong>${esc(state.lastCreatedStaff.email)}</strong> &nbsp;|&nbsp; Mot de passe provisoire : <strong>${esc(state.lastCreatedStaff.password)}</strong> <span class="muted-text">(à changer à la première connexion)</span>
                 </div>
               </div>`
             : ''
@@ -489,7 +493,7 @@ export function renderStaffModule(state) {
                             <div class="muted-text" style="font-size:11px;">${esc(permCount)} • ${m.hasPin ? '<span style="color:#059669;font-weight:600;">PIN 4 chiffres actif</span>' : 'Sans PIN rapide'}</div>
                           </td>
                           <td data-label="Statut">
-                            <span class="status-pill ${m.isActive ? 'status-open' : 'status-closed'}">${m.isActive ? 'Actif' : 'Suspendu'}</span>
+                            <span class="status-pill ${m.isActive ? 'status-open' : 'status-closed'}">${m.isActive ? 'Actif' : 'Suspendu'}</span>${m.mustChangePassword ? ' <span class="status-pill status-pending" title="La personne doit choisir son mot de passe à la première connexion">Mot de passe provisoire</span>' : ''}${!m.isActive && m.suspensionReason ? `<div class="muted-text" style="font-size:12px;margin-top:4px;">Motif : ${esc(m.suspensionReason)}</div>` : ''}
                           </td>
                           <td data-label="Actions">
                             <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -773,6 +777,39 @@ export function bindStaffModule(state, { openModal, closeModal, confirmActionMod
     btn.addEventListener('click', () => {
       const nextActive = btn.dataset.nextActive === 'true';
       const member = (state.staffMembers || []).find((m) => m.id === btn.dataset.staffToggle);
+      if (!nextActive) {
+        // Étape 3 : suspension motivée (le motif figure dans l'historique) ; permise en lecture seule (E5).
+        openModal(
+          `Suspendre ${member?.fullName || 'ce compte'} ?`,
+          `<form id="staff-suspend-form" class="form-stack" novalidate>
+            <p style="margin:0;line-height:1.6;">${esc(member?.fullName || 'Cet employé')} sera immédiatement déconnecté et ne pourra plus accéder à l'établissement, ni par mot de passe ni par code PIN.</p>
+            <div class="field">
+              <label for="staff-suspend-reason">Motif (facultatif, visible dans l’historique)</label>
+              <textarea id="staff-suspend-reason" data-field="reason" maxlength="300" rows="3" placeholder="Ex. : départ de l’établissement"></textarea>
+            </div>
+            <div style="display:flex;gap:8px;justify-content:flex-end;">
+              <button type="button" class="btn btn-outline" id="btn-staff-suspend-cancel">Annuler</button>
+              <button type="submit" class="btn btn-danger">Suspendre</button>
+            </div>
+          </form>`
+        );
+        document.getElementById('btn-staff-suspend-cancel')?.addEventListener('click', closeModal);
+        const form = document.getElementById('staff-suspend-form');
+        form?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          withFormSubmit(form, async () => {
+            const reason = document.getElementById('staff-suspend-reason').value.trim();
+            await apiFetch(`/api/staff/${btn.dataset.staffToggle}/status`, {
+              method: 'POST',
+              body: { isActive: false, ...(reason ? { reason } : {}) },
+            });
+            closeModal();
+            showToast('Employé suspendu et déconnecté', 'success');
+            await refreshAllData({ force: true });
+          });
+        });
+        return;
+      }
       confirmActionModal({
         title: nextActive ? 'Réactiver ce compte employé ?' : 'Suspendre ce compte employé ?',
         message: nextActive

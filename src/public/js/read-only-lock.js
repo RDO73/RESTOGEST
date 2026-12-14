@@ -3,7 +3,8 @@
 // de proposer à l'écran des actions qui seront refusées.
 //
 // Restent actifs : consultation, filtres, recherches, exports, impressions (Z, tickets, QR), l'écran
-// Abonnement (paiement, facturation), la bascule PIN, la déconnexion et la clôture d'une caisse déjà ouverte.
+// Abonnement (paiement, facturation), la bascule PIN, la déconnexion, la clôture d'une caisse déjà ouverte
+// et, depuis l'étape 3, la suspension d'un compte, « Déconnecter partout » et le changement de mot de passe.
 
 export const READONLY_LOCK_MESSAGE =
   'Abonnement échu : régularisez votre abonnement pour reprendre les saisies.';
@@ -16,12 +17,15 @@ export const READONLY_ALLOWED_FORMS = Object.freeze([
   'form-sub-company-settings', // paramètres de facturation (pays, devise, WhatsApp)
   'forgot-password-form',
   'complete-reset-pw-form',
+  'change-password-form', // Étape 3 : changer son mot de passe reste possible
+  'staff-suspend-form', // Étape 3 (E5) : suspendre un compte est une action de sécurité
 ]);
 
 /** Boutons d'action directe (hors formulaire) qui écrivent ou ouvrent un formulaire d'écriture. */
 export const READONLY_WRITE_ACTION_SELECTORS = Object.freeze([
   // Équipe
-  '[data-staff-toggle]', '[data-staff-pin]', '[data-staff-edit]', '[data-staff-delete]',
+  // Étape 3 (E5) : la suspension reste permise ; seule la réactivation est verrouillée.
+  '[data-staff-toggle][data-next-active="true"]', '[data-staff-pin]', '[data-staff-edit]', '[data-staff-delete]',
   // Catalogue, recettes, fournisseurs, clients
   '[data-edit-product]', '[data-delete-product]', '[data-edit-category]', '[data-delete-category]',
   '[data-edit-recipe]', '[data-delete-recipe]', '[data-edit-supplier]', '[data-delete-supplier]',

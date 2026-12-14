@@ -54,7 +54,7 @@ const TECHNICAL_SQL = `(al.action IN ('INSERT','UPDATE','DELETE') AND al.table_n
 const FINANCIAL_TABLES_SQL = `al.table_name IN ('payments','refunds','expenses')`;
 
 /** Détail d'une ligne : liste blanche de champs non sensibles. */
-const DETAIL_KEY = /^(status|state|reason|[a-z_]*reason|cancel[a-z_]*|role|roles|role_?name|role_?code|role_?id|permissions|permission_?overrides|overrides|grant|deny|limits|max_?discount_?pct|is_?active|is_?primary|scope|count|self|establishments|was_?temporary|name|full_?name|payment_?method|method|quantity|[a-z_]*price[a-z_]*|[a-z_]*amount[a-z_]*|[a-z_]*total[a-z_]*|discount[a-z_]*|cap[a-z_]*|currency)$/i;
+const DETAIL_KEY = /^(status|state|reason|[a-z_]*reason|cancel[a-z_]*|role|roles|role_?name|role_?code|permissions|permission_?overrides|overrides|grant|deny|limits|max_?discount_?pct|is_?active|is_?primary|scope|count|self|establishments|was_?temporary|name|full_?name|payment_?method|method|quantity|[a-z_]*price[a-z_]*|[a-z_]*amount[a-z_]*|[a-z_]*total[a-z_]*|discount[a-z_]*|cap[a-z_]*|currency)$/i;
 const FINANCIAL_KEY = /(price|amount|total|cost|paid|change_?due|balance|discount_?value)/i;
 
 export function whitelistAuditDetail(value: unknown, opts: { financial: boolean }): Record<string, unknown> | null {
@@ -125,8 +125,12 @@ const MODULE_LABELS: Record<string, string> = {
   products: 'Catalogue',
   user_credentials: 'Compte',
   user_sessions: 'Sessions',
+  user_terms_acceptances: 'Conditions d’utilisation',
+  subscriptions: 'Abonnement',
 };
-const SOURCE_LABELS: Record<string, string> = { app: 'Application', admin: 'Administration', trigger: 'Automatique', system: 'Automatique' };
+// « admin » désigne une écriture faite par le serveur de l'application (connexion d'administration de la base),
+// pas le support : pour la personne qui lit, c'est l'application. Les actions du support sont nommées SUPER_ADMIN_*.
+const SOURCE_LABELS: Record<string, string> = { app: 'Application', admin: 'Application', trigger: 'Automatique', system: 'Automatique' };
 
 export function actionLabel(action: string): string {
   return ACTION_LABELS[action] || action;
@@ -305,7 +309,7 @@ auditRouter.get(
           it.actionLabel,
           it.moduleLabel || '',
           it.recordRef || '',
-          SOURCE_LABELS[it.source || ''] || '',
+          SOURCE_LABELS[it.source || ''] || 'Application',
         ]);
       }
       if (nextCursor) res.setHeader('X-Audit-Next-Cursor', nextCursor);

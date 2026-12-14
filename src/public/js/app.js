@@ -28,6 +28,20 @@ import {
   bindCustomersModule,
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
+import {
+  renderOverview,
+  bindOverview,
+  renderFinance,
+  bindFinance,
+  renderAudit,
+  bindAudit,
+  renderAccount,
+  bindAccount,
+  renderForcedPasswordChange,
+  renderControlCenter,
+  bindControlCenter,
+  invalidateControlCenter,
+} from './control-center.js';
 import { installReadOnlyLock } from './read-only-lock.js';
 import { cashOpeningConfirmThreshold, needsCashOpeningConfirmation } from './cash-opening.js';
 import './password-toggle.js';
@@ -83,6 +97,14 @@ const state = {
   company: null,
   role: { code: 'owner', name: 'Propriétaire', isOwner: true, defaultRoute: 'dashboard', permissions: { all: true } },
   isDemo: false,
+  // Étape 3 : espace, menu et page d'accueil calculés par le serveur (/api/auth/me).
+  space: null,
+  spaceLabel: '',
+  nav: null,
+  homeRoute: null,
+  roles: [],
+  notices: [],
+  mustChangePassword: false,
   isRefreshing: false,
   refreshSeq: 0,
   appliedRefreshSeq: 0,
@@ -147,6 +169,10 @@ const state = {
 };
 
 const ROUTE_META = {
+  overview: { title: 'Vue d’ensemble', sub: 'Tous vos établissements en un coup d’œil' },
+  finance: { title: 'Finances', sub: 'Chiffre d’affaires, remboursements, dépenses et solde par période' },
+  audit: { title: 'Historique des actions', sub: 'Qui a fait quoi, quand et où : filtres et export' },
+  account: { title: 'Mon compte', sub: 'Profil et mot de passe' },
   dashboard: { title: 'Tableau de bord', sub: 'Indicateurs clés et alertes en temps réel' },
   tables: { title: 'Tables & QR Codes', sub: 'Plan de salle, QR Codes par table, menu digital et options produits' },
   'qr-orders': { title: 'Commandes QR & Cuisine', sub: 'Réception en direct, écran cuisine (KDS), encaissement et statistiques' },
@@ -161,7 +187,12 @@ const ROUTE_META = {
   'saas-admin': { title: 'Finances MyRestoGest', sub: 'Pilotage des revenus SaaS, abonnements clients, factures et reversements' },
 };
 
+// Repli seulement (avant la première réponse de /api/auth/me) : la liste qui fait foi est state.nav.
 const ROUTE_PERMISSIONS = {
+  overview: ['__owner_only__'],
+  finance: ['finance:read'],
+  audit: ['audit:read', 'staff:manage'],
+  account: [],
   dashboard: ['dashboard:read', 'reports:read'],
   tables: ['tables:read', 'tables:write'],
   'qr-orders': ['qr_orders:read', 'qr_orders:write'],
@@ -174,16 +205,6 @@ const ROUTE_PERMISSIONS = {
   staff: ['staff:manage'],
   subscription: ['settings:manage', 'subscription:manage'],
   'saas-admin': ['__super_admin_only__'],
-};
-
-// Rétrocompatibilité (miroir de IMPLIED_PERMISSIONS côté serveur, src/auth/permissions.ts) : catalog:delete reste distinct.
-const IMPLIED_PERMISSIONS = {
-  'cash:read': ['expenses:read'],
-  'cash:write': ['expenses:read', 'expenses:write', 'sales:cancel'],
-  'catalog:read': ['recipes:read'],
-  'catalog:write': ['recipes:read', 'recipes:write'],
-  'settings:manage': ['subscription:manage'],
-  'pos:pay': ['sales:cancel'],
 };
 
 // Lot 1 / étape 1 : sans catalog:cost, le serveur renvoie null pour les coûts / PMP / valorisations.
@@ -205,30 +226,48 @@ function discountMaxAttrs(subtotal, cur) {
   return `max="${cap}" data-max-message="${esc(`Remise limitée à ${DEFAULT_MAX_DISCOUNT_PCT} % (${fmtMoney(cap, cur)}) : au-delà, la validation d’un gérant est requise.`)}"`;
 }
 
+// Étape 3 : le serveur renvoie les droits effectifs déjà développés (permissions impliquées comprises) :
+// plus de copie locale des règles d'implication.
 function can(required) {
   const perms = state.role?.permissions || {};
   if (perms.all === true) return true;
-  const effective = { ...perms };
-  Object.entries(IMPLIED_PERMISSIONS).forEach(([src, implied]) => {
-    if (perms[src] === true) implied.forEach((k) => { effective[k] = true; });
-  });
   const list = Array.isArray(required) ? required : [required];
-  return list.some((p) => effective[p] === true);
+  return list.some((p) => perms[p] === true);
 }
 
 function canAccessRoute(route) {
+  if (state.mustChangePassword) return route === 'account';
+  if (route === 'saas-admin') return can(ROUTE_PERMISSIONS['saas-admin']);
+  if (Array.isArray(state.nav) && state.nav.length) return state.nav.includes(route);
   const req = ROUTE_PERMISSIONS[route];
   if (!req) return true;
+  if (req.length === 0) return true;
+  if (req[0] === '__owner_only__') return state.role?.permissions?.all === true;
   return can(req);
 }
 
+/** Étape 3 : applique le profil renvoyé par /api/auth/me (espace, menu, page d'accueil). */
+function applyMeProfile(me) {
+  if (!me) return;
+  state.space = me.space || null;
+  state.spaceLabel = me.spaceLabel || '';
+  state.nav = Array.isArray(me.nav) ? me.nav : null;
+  state.homeRoute = me.homeRoute || null;
+  state.roles = Array.isArray(me.roles) ? me.roles : [];
+  state.notices = Array.isArray(me.notices) ? me.notices : [];
+  state.mustChangePassword = me.mustChangePassword === true;
+  document.body.classList.toggle('must-change-password', state.mustChangePassword);
+}
+
 function getPreferredRoute() {
+  if (state.mustChangePassword) return 'account';
+  if (state.homeRoute && canAccessRoute(state.homeRoute)) return state.homeRoute;
   const def = state.role?.defaultRoute || 'dashboard';
   if (canAccessRoute(def)) return def;
-  for (const r of ['dashboard', 'pos', 'tables', 'qr-orders', 'inventory', 'cash', 'catalog', 'purchases', 'customers', 'staff', 'subscription']) {
+  for (const r of ['overview', 'dashboard', 'pos', 'tables', 'qr-orders', 'inventory', 'cash', 'catalog', 'purchases', 'customers', 'staff', 'subscription', 'account']) {
     if (canAccessRoute(r)) return r;
   }
-  return 'dashboard';
+  return 'account';
 }
 
 async function withFormSubmit(form, task) {
@@ -427,8 +466,60 @@ function showAuthView() {
   document.getElementById('app-view').classList.add('hidden');
 }
 
+// Étape 3 : barre mobile = 4 rubriques de l'espace (accueil en premier) + « Plus » (menu complet).
+const MOBILE_NAV_LABELS = {
+  overview: 'Vue',
+  dashboard: 'Accueil',
+  finance: 'Finances',
+  pos: 'POS',
+  tables: 'Tables',
+  'qr-orders': 'Cuisine',
+  cash: 'Caisse',
+  catalog: 'Catalogue',
+  inventory: 'Stocks',
+  purchases: 'Achats',
+  customers: 'Clients',
+  staff: 'Équipe',
+  audit: 'Historique',
+  subscription: 'Abonnement',
+  account: 'Compte',
+};
+const MOBILE_NAV_PRIORITY = ['overview', 'dashboard', 'pos', 'tables', 'qr-orders', 'cash', 'inventory', 'finance', 'staff', 'catalog', 'purchases', 'customers', 'audit', 'subscription'];
+const MORE_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>';
+
+function renderMobileNav() {
+  const bar = document.querySelector('.mobile-bottom-nav');
+  if (!bar) return;
+  const allowed = MOBILE_NAV_PRIORITY.filter((r) => canAccessRoute(r));
+  const home = getPreferredRoute();
+  const picks = [home, ...allowed.filter((r) => r !== home)].filter((r) => r !== 'account').slice(0, 4);
+  const signature = `${picks.join(',')}|${state.route}`;
+  if (bar.dataset.signature === signature) return;
+  bar.dataset.signature = signature;
+  bar.innerHTML =
+    picks
+      .map((r) => {
+        const icon = document.querySelector(`.nav-list .nav-item[data-route="${r}"] svg`)?.outerHTML || MORE_ICON;
+        return `<button class="mobile-nav-item ${r === state.route ? 'active' : ''}" data-mobile-route="${esc(r)}" type="button">${icon}<span>${esc(MOBILE_NAV_LABELS[r] || r)}</span></button>`;
+      })
+      .join('') +
+    `<button class="mobile-nav-item" data-mobile-more="1" type="button" aria-label="Plus de rubriques">${MORE_ICON}<span>Plus</span></button>`;
+  bar.style.setProperty('--mobile-nav-cols', String(picks.length + 1));
+  if (!bar.dataset.bound) {
+    bar.dataset.bound = '1';
+    bar.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      if (btn.dataset.mobileMore) toggleSidebar(true);
+      else if (btn.dataset.mobileRoute) setRoute(btn.dataset.mobileRoute);
+    });
+  }
+}
+
 function applyRoleNavigation() {
-  document.querySelectorAll('.nav-item, .mobile-nav-item').forEach((el) => {
+  renderMobileNav();
+  document.querySelectorAll('.nav-item').forEach((el) => {
     const r = el.dataset.route;
     if (!r) return;
     const allowed = canAccessRoute(r);
@@ -562,7 +653,8 @@ function renderChrome() {
     document.getElementById('user-email').textContent = state.user.email;
     const roleBadgeEl = document.getElementById('user-role-badge');
     if (roleBadgeEl) {
-      roleBadgeEl.textContent = state.role?.name || 'Propriétaire';
+      const roleName = state.role?.name || 'Propriétaire';
+      roleBadgeEl.textContent = state.spaceLabel && state.spaceLabel !== roleName ? `Espace ${state.spaceLabel} · ${roleName}` : roleName;
     }
     const initials = (state.user.full_name || 'RG')
       .split(/\s+/)
@@ -903,7 +995,17 @@ async function refreshAllData(opts = {}) {
       state.termsStatus = me.termsStatus || null;
       state.subscriptionStatus = me.subscriptionStatus || null;
       state.establishments = Array.isArray(me.establishments) ? me.establishments : [];
+      applyMeProfile(me);
     }
+
+    // Mot de passe provisoire : rien d'autre ne se charge tant qu'il n'est pas changé.
+    if (state.mustChangePassword) {
+      state.route = 'account';
+      renderChrome();
+      renderRoute();
+      return;
+    }
+    if (manual || force) invalidateControlCenter(state);
 
     // 2. N'interroger QUE les modules autorisés, par lots maîtrisés (évite toute saturation réseau / cold-start)
     const taskFactories = {};
@@ -1094,6 +1196,21 @@ function renderRoute() {
     applyRoleNavigation();
   }
 
+  if (state.mustChangePassword) {
+    root.innerHTML = renderForcedPasswordChange(state);
+    bindAccount(state, { setRoute, withFormSubmit, renderRoute }, {
+      onPasswordChanged: async () => {
+        state.mustChangePassword = false;
+        document.body.classList.remove('must-change-password');
+        await refreshAllData({ force: true });
+        state.route = getPreferredRoute();
+        showAppView();
+      },
+      onLogout: () => document.getElementById('btn-logout')?.click(),
+    });
+    return;
+  }
+
   const uiHelpers = {
     cur: CURRENCY(),
     statusBadge,
@@ -1147,8 +1264,25 @@ function renderRoute() {
       bindCustomersModule(state, uiHelpers);
       break;
     case 'staff':
-      root.innerHTML = renderStaffModule(state);
-      bindStaffModule(state, uiHelpers);
+      // Étape 3 : centre de contrôle (Équipe, Établissements, Historique, Sécurité).
+      root.innerHTML = renderControlCenter(state, () => renderStaffModule(state));
+      bindControlCenter(state, uiHelpers, () => bindStaffModule(state, uiHelpers));
+      break;
+    case 'overview':
+      root.innerHTML = renderOverview(state);
+      bindOverview(state, uiHelpers);
+      break;
+    case 'finance':
+      root.innerHTML = renderFinance(state);
+      bindFinance(state, uiHelpers);
+      break;
+    case 'audit':
+      root.innerHTML = renderAudit(state);
+      bindAudit(state, uiHelpers);
+      break;
+    case 'account':
+      root.innerHTML = renderAccount(state);
+      bindAccount(state, uiHelpers, { onPasswordChanged: () => refreshAllData({ force: true }) });
       break;
     case 'subscription':
       root.innerHTML = renderSubscriptionModuleV12(state, uiHelpers);
@@ -5521,6 +5655,10 @@ async function init() {
           state.lastPosReceipt = null;
           if (sw.data.role) {
             state.role = sw.data.role;
+            // Étape 3 : menu et accueil du nouveau compte (recalculés par /me juste après).
+            state.nav = null;
+            state.homeRoute = sw.data.role.defaultRoute || null;
+            state.mustChangePassword = sw.data.mustChangePassword === true;
             state.route = getPreferredRoute();
           }
           closeModal();
@@ -5635,6 +5773,8 @@ async function init() {
     state.role = { code: 'owner', name: 'Propriétaire', isOwner: true, defaultRoute: 'dashboard', permissions: { all: true } };
     state.route = 'dashboard';
     state.isDemo = false;
+    applyMeProfile({});
+    state.cc = null;
     state.activeSale = null;
     state.draftCart = createEmptyDraftCart();
     state.posProducts = [];
@@ -5672,6 +5812,9 @@ async function init() {
         state.role = res.data.role;
       }
       state.isDemo = Boolean(res.data.isDemo);
+      state.mustChangePassword = res.data.mustChangePassword === true;
+      state.homeRoute = res.data.role?.defaultRoute || null;
+      state.nav = null;
       state.route = getPreferredRoute();
       await refreshAllData({ force: true });
       showToast(`Connexion réussie (${state.role?.name || 'Espace'}) !`, 'success');
@@ -5832,6 +5975,7 @@ async function init() {
       setToken('cookie-session');
       if (meRes.data.role) state.role = meRes.data.role;
       state.isDemo = Boolean(meRes.data.isDemo);
+      applyMeProfile(meRes.data);
       state.route = getPreferredRoute();
       await refreshAllData({ force: true });
       showAppView();

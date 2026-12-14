@@ -567,7 +567,15 @@ html, body {
   gap: 4px;
   margin-top: 16px;
   flex: 1;
+  /* Étape 3 : menu plus long (vue d'ensemble, finances, historique, compte) : il défile dans la barre
+     latérale, l'en-tête et le pied (utilisateur, déconnexion) restent visibles. */
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
+.nav-list .nav-item { flex-shrink: 0; }
 
 .nav-item {
   display: flex;
@@ -1505,7 +1513,7 @@ tbody tr:hover {
 
   .mobile-bottom-nav {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(var(--mobile-nav-cols, 5), minmax(0, 1fr));
     position: fixed;
     bottom: 0;
     left: 0;
@@ -1972,4 +1980,65 @@ input[type='radio'].is-invalid {
   filter: grayscale(0.35);
   box-shadow: none !important;
   transform: none !important;
+}
+
+
+/* ------------------------------------------------------------------
+   Étape 3 — espaces, centre de contrôle, mot de passe obligatoire
+   ------------------------------------------------------------------ */
+.cc-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  border-left: 4px solid var(--warning, #d97706);
+  line-height: 1.5;
+}
+.cc-kpis { margin-bottom: 16px; }
+.cc-shortcuts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.cc-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+.cc-filters .field { margin: 0; min-width: 150px; flex: 1 1 150px; }
+.cc-filters .cc-filter-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; flex: 0 1 auto; }
+.cc-filters .cc-filter-actions .btn { width: auto; flex: 0 0 auto; }
+.cc-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.cc-detail { display: inline-block; margin: 0 8px 2px 0; font-size: 12px; }
+.cc-detail em { font-style: normal; color: var(--text-muted, #64748b); margin-right: 2px; }
+.cc-before { opacity: 0.75; }
+.cc-dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; margin: 0; }
+.cc-dl dt { color: var(--text-muted, #64748b); font-size: 13px; }
+.cc-dl dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.cc-list { margin: 0; padding-left: 18px; line-height: 1.8; }
+.cc-assign-card { padding: 12px 14px; }
+.cc-preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 12px; }
+.cc-tabs { overflow-x: auto; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; }
+.cc-tabs .subtab { white-space: nowrap; }
+
+/* Mot de passe provisoire : seule la page de changement est affichée, sans menu. */
+.cc-forced { display: flex; justify-content: center; padding: 24px 12px; }
+.cc-forced-card { width: 100%; max-width: 440px; padding: 24px; }
+body.must-change-password .sidebar,
+body.must-change-password .sidebar-backdrop,
+body.must-change-password .mobile-bottom-nav,
+body.must-change-password #btn-mobile-menu,
+body.must-change-password .topbar-actions { display: none !important; }
+body.must-change-password .main-area,
+body.must-change-password .app-main { margin-left: 0 !important; }
+
+@media (max-width: 480px) {
+  .cc-filters .field { flex-basis: 100%; }
+  .cc-filters .cc-filter-actions { width: 100%; }
+  .cc-filters .cc-filter-actions .btn { flex: 1 1 auto; }
+  .cc-forced-card { padding: 18px; }
+  .cc-dl { grid-template-columns: 1fr; gap: 2px; }
+  .cc-dl dd { margin-bottom: 8px; }
 }
