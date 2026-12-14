@@ -1,9 +1,9 @@
+import { guard } from '../../auth/guard.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth, requirePermission } from '../../middlewares/auth-middleware.js';
+import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import type { IDbClient } from '../../db/pool.js';
-import { requireActiveSubscriptionWriteAccessExcept } from '../subscriptions/subscription-guard.service.js';
 
 export const cashRouter = Router();
 
@@ -36,24 +36,7 @@ function parsePagination(rawLimit: unknown, rawOffset: unknown, defaultLimit = 5
 }
 
 cashRouter.use(requireAuth);
-cashRouter.use(requireActiveSubscriptionWriteAccessExcept(isCashCloseRequest));
-cashRouter.use((req, res, next) => {
-  const method = req.method.toUpperCase();
-  const pathStr = req.path || '';
-  if (pathStr.startsWith('/expenses')) {
-    if (method === 'GET') {
-      requirePermission('expenses:read', 'cash:read', 'reports:read')(req, res, next);
-    } else {
-      requirePermission('expenses:write')(req, res, next);
-    }
-    return;
-  }
-  if (method === 'GET') {
-    requirePermission('cash:read', 'expenses:read', 'reports:read')(req, res, next);
-  } else {
-    requirePermission('cash:write')(req, res, next);
-  }
-});
+// Étape 3 (D1) : chaque route déclare sa règle avec guard() (permissions et lecture seule).
 
 async function buildZReportForSession(client: IDbClient, sessionRow: any) {
   const paymentsRes = await client.query(
@@ -212,7 +195,7 @@ async function buildZReportForSession(client: IDbClient, sessionRow: any) {
 // -------------------------------------------------------------
 // 1. SESSION ACTIVE AVEC CALCULS EN TEMPS RÉEL
 // -------------------------------------------------------------
-cashRouter.get('/sessions/current', async (req, res, next) => {
+cashRouter.get('/sessions/current', guard.perm(['cash:read', 'expenses:read', 'reports:read']), async (req, res, next) => {
   try {
     const session = await withTenantContext(req.auth!, async (client) => {
       const sRes = await client.query(
@@ -246,7 +229,7 @@ cashRouter.get('/sessions/current', async (req, res, next) => {
 // -------------------------------------------------------------
 // 2. HISTORIQUE DES SESSIONS DE CAISSE
 // -------------------------------------------------------------
-cashRouter.get('/sessions', async (req, res, next) => {
+cashRouter.get('/sessions', guard.perm(['cash:read', 'expenses:read', 'reports:read']), async (req, res, next) => {
   try {
     const { status, startDate, endDate, limit = '50', offset = '0' } = req.query;
 
@@ -307,7 +290,7 @@ cashRouter.get('/sessions', async (req, res, next) => {
 // -------------------------------------------------------------
 // 3. DÉTAIL D'UNE SESSION DE CAISSE
 // -------------------------------------------------------------
-cashRouter.get('/sessions/:id', async (req, res, next) => {
+cashRouter.get('/sessions/:id', guard.perm(['cash:read', 'expenses:read', 'reports:read']), async (req, res, next) => {
   try {
     const sessionId = req.params.id;
 
@@ -367,7 +350,7 @@ cashRouter.get('/sessions/:id', async (req, res, next) => {
 // -------------------------------------------------------------
 // 4. OUVERTURE D'UNE NOUVELLE SESSION DE CAISSE
 // -------------------------------------------------------------
-cashRouter.post('/sessions/open', async (req, res, next) => {
+cashRouter.post('/sessions/open', guard.perm('cash:write'), async (req, res, next) => {
   try {
     const schema = z.object({
       openingAmount: z.number().min(0, { message: 'Le montant du fond de caisse initial doit être positif ou nul' }).default(0),
@@ -410,7 +393,7 @@ cashRouter.post('/sessions/open', async (req, res, next) => {
 // -------------------------------------------------------------
 // 5. CLÔTURE D'UNE SESSION DE CAISSE (Procédure SECURITY DEFINER close_cash_session)
 // -------------------------------------------------------------
-cashRouter.post('/sessions/:id/close', async (req, res, next) => {
+cashRouter.post('/sessions/:id/close', guard.perm('cash:write', { readOnly: 'allow' }), async (req, res, next) => {
   try {
     const sessionId = req.params.id;
     const schema = z.object({
@@ -465,7 +448,7 @@ cashRouter.post('/sessions/:id/close', async (req, res, next) => {
 // -------------------------------------------------------------
 // 6. LISTE DES DÉPENSES DE CAISSE
 // -------------------------------------------------------------
-cashRouter.get('/expenses', async (req, res, next) => {
+cashRouter.get('/expenses', guard.perm(['expenses:read', 'cash:read', 'reports:read']), async (req, res, next) => {
   try {
     const { cashSessionId, category, startDate, endDate, limit = '50', offset = '0' } = req.query;
 
@@ -521,7 +504,7 @@ cashRouter.get('/expenses', async (req, res, next) => {
 // -------------------------------------------------------------
 // 7. ENREGISTREMENT D'UNE DÉPENSE SORTIE DE CAISSE
 // -------------------------------------------------------------
-cashRouter.post('/expenses', async (req, res, next) => {
+cashRouter.post('/expenses', guard.perm('expenses:write'), async (req, res, next) => {
   try {
     const schema = z.object({
       cashSessionId: z.string().uuid().optional(),

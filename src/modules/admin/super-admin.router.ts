@@ -1,3 +1,4 @@
+import { guard } from '../../auth/guard.js';
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -13,7 +14,6 @@ import {
 import {
   persistAdminTokenRevocation,
   requireAuth,
-  requireSuperAdmin,
 } from '../../middlewares/auth-middleware.js';
 import {
   checkLoginRateLimit,
@@ -91,7 +91,7 @@ function timingSafeTextEqual(a: string, b: string): boolean {
 }
 
 // Authentification exclusive du Propriétaire / Super-Admin (limitée à 5 échecs / 15 min)
-superAdminRouter.post('/auth/login', checkLoginRateLimit('admin_login'), async (req, res, next) => {
+superAdminRouter.post('/auth/login', guard.public('connexion Super-Admin (limitation de débit)'), checkLoginRateLimit('admin_login'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const parsed = loginSchema.parse(req.body);
@@ -147,7 +147,7 @@ superAdminRouter.post('/auth/login', checkLoginRateLimit('admin_login'), async (
   }
 });
 
-superAdminRouter.get('/auth/me', requireAuth, requireSuperAdmin, (req, res) => {
+superAdminRouter.get('/auth/me', requireAuth, guard.superAdmin(), (req, res) => {
   res.json({
     success: true,
     data: {
@@ -161,7 +161,7 @@ superAdminRouter.get('/auth/me', requireAuth, requireSuperAdmin, (req, res) => {
   });
 });
 
-superAdminRouter.post('/auth/logout', requireAuth, requireSuperAdmin, async (req, res) => {
+superAdminRouter.post('/auth/logout', requireAuth, guard.superAdmin(), async (req, res) => {
   if (req.auth?.tokenHash) {
     await persistAdminTokenRevocation(req.auth.tokenHash);
   }
@@ -171,7 +171,7 @@ superAdminRouter.post('/auth/logout', requireAuth, requireSuperAdmin, async (req
 });
 
 // Liste complète des établissements inscrits (Sénégal & Guinée) avec leur statut d'abonnement
-superAdminRouter.get('/establishments', requireAuth, requireSuperAdmin, async (req, res, next) => {
+superAdminRouter.get('/establishments', requireAuth, guard.superAdmin(), async (req, res, next) => {
   try {
 
     const countryFilter = req.query.countryCode ? String(req.query.countryCode).toUpperCase() : null;
@@ -261,7 +261,7 @@ const createDemoEstablishmentSchema = z.object({
 });
 
 // Création directe d'un compte / établissement de démonstration par le Super-Admin
-superAdminRouter.post('/establishments/demo', requireAuth, requireSuperAdmin, async (req, res, next) => {
+superAdminRouter.post('/establishments/demo', requireAuth, guard.superAdmin(), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const parsed = createDemoEstablishmentSchema.parse(req.body);
@@ -412,7 +412,7 @@ const toggleStatusSchema = z.object({
 superAdminRouter.post(
   '/establishments/:companyId/status',
   requireAuth,
-  requireSuperAdmin,
+  guard.superAdmin(),
   async (req, res, next) => {
     try {
       await ensureDatabaseReady();
@@ -501,7 +501,7 @@ superAdminRouter.post(
 );
 
 // Liste globale des utilisateurs et leurs rôles / permissions (lecture Propriétaire exclusivement)
-superAdminRouter.get('/users', requireAuth, requireSuperAdmin, async (req, res, next) => {
+superAdminRouter.get('/users', requireAuth, guard.superAdmin(), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const countryFilter = req.query.countryCode ? String(req.query.countryCode).toUpperCase() : null;
@@ -545,7 +545,7 @@ superAdminRouter.get('/users', requireAuth, requireSuperAdmin, async (req, res, 
 superAdminRouter.post(
   '/users/:userId/status',
   requireAuth,
-  requireSuperAdmin,
+  guard.superAdmin(),
   async (req, res, next) => {
     try {
       await ensureDatabaseReady();
@@ -659,7 +659,7 @@ function sanitizeAuditValue(value: any): any {
 }
 
 // Journaux d'activité et événements de sécurité (lecture Propriétaire exclusivement)
-superAdminRouter.get('/audit-logs', requireAuth, requireSuperAdmin, async (req, res, next) => {
+superAdminRouter.get('/audit-logs', requireAuth, guard.superAdmin(), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const limitRaw = Number(req.query.limit || 80);
@@ -730,7 +730,7 @@ superAdminRouter.get('/audit-logs', requireAuth, requireSuperAdmin, async (req, 
 superAdminRouter.get(
   '/establishments/:companyId',
   requireAuth,
-  requireSuperAdmin,
+  guard.superAdmin(),
   async (req, res, next) => {
     try {
       await ensureDatabaseReady();
@@ -827,7 +827,7 @@ superAdminRouter.get(
 );
 
 // Notifications & alertes opérationnelles de la plateforme pour le Propriétaire
-superAdminRouter.get('/alerts', requireAuth, requireSuperAdmin, async (_req, res, next) => {
+superAdminRouter.get('/alerts', requireAuth, guard.superAdmin(), async (_req, res, next) => {
   try {
     await ensureDatabaseReady();
     const client = await adminPool.connect();

@@ -1,8 +1,8 @@
+import { guard } from '../../auth/guard.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth, requirePermission } from '../../middlewares/auth-middleware.js';
+import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
-import { requireActiveSubscriptionWriteAccess } from '../subscriptions/subscription-guard.service.js';
 import { canSeeCostData, maskCostFields } from '../../auth/permissions.js';
 
 export const purchasesRouter = Router();
@@ -31,19 +31,12 @@ function parsePagination(rawLimit: unknown, rawOffset: unknown, defaultLimit = 5
 }
 
 purchasesRouter.use(requireAuth);
-purchasesRouter.use(requireActiveSubscriptionWriteAccess);
-purchasesRouter.use((req, res, next) => {
-  if (req.method.toUpperCase() === 'GET') {
-    requirePermission('purchases:read', 'reports:read')(req, res, next);
-  } else {
-    requirePermission('purchases:write')(req, res, next);
-  }
-});
+// Étape 3 (D1) : chaque route déclare sa règle avec guard() (permissions et lecture seule).
 
 // -------------------------------------------------------------
 // FOURNISSEURS (SUPPLIERS)
 // -------------------------------------------------------------
-purchasesRouter.get('/suppliers', async (req, res, next) => {
+purchasesRouter.get('/suppliers', guard.perm(['purchases:read', 'reports:read']), async (req, res, next) => {
   try {
     const { search, includeInactive, limit = '50', offset = '0' } = req.query;
 
@@ -86,7 +79,7 @@ purchasesRouter.get('/suppliers', async (req, res, next) => {
   }
 });
 
-purchasesRouter.get('/suppliers/:id', async (req, res, next) => {
+purchasesRouter.get('/suppliers/:id', guard.perm(['purchases:read', 'reports:read']), async (req, res, next) => {
   try {
     const supplierId = req.params.id;
 
@@ -123,7 +116,7 @@ purchasesRouter.get('/suppliers/:id', async (req, res, next) => {
   }
 });
 
-purchasesRouter.post('/suppliers', async (req, res, next) => {
+purchasesRouter.post('/suppliers', guard.perm('purchases:write'), async (req, res, next) => {
   try {
     const schema = z.object({
       name: z.string().min(1).max(255),
@@ -155,7 +148,7 @@ purchasesRouter.post('/suppliers', async (req, res, next) => {
   }
 });
 
-purchasesRouter.put('/suppliers/:id', async (req, res, next) => {
+purchasesRouter.put('/suppliers/:id', guard.perm('purchases:write'), async (req, res, next) => {
   try {
     const supplierId = z.string().uuid().parse(req.params.id);
     const schema = z.object({
@@ -200,7 +193,7 @@ purchasesRouter.put('/suppliers/:id', async (req, res, next) => {
   }
 });
 
-purchasesRouter.delete('/suppliers/:id', async (req, res, next) => {
+purchasesRouter.delete('/suppliers/:id', guard.perm('purchases:write'), async (req, res, next) => {
   try {
     const supplierId = z.string().uuid().parse(req.params.id);
 
@@ -246,7 +239,7 @@ purchasesRouter.delete('/suppliers/:id', async (req, res, next) => {
 // -------------------------------------------------------------
 // COMMANDES ET ACHATS FOURNISSEURS
 // -------------------------------------------------------------
-purchasesRouter.get('/', async (req, res, next) => {
+purchasesRouter.get('/', guard.perm(['purchases:read', 'reports:read']), async (req, res, next) => {
   try {
     const { supplierId, status, startDate, endDate, limit = '50', offset = '0' } = req.query;
 
@@ -301,7 +294,7 @@ purchasesRouter.get('/', async (req, res, next) => {
   }
 });
 
-purchasesRouter.get('/:id', async (req, res, next) => {
+purchasesRouter.get('/:id', guard.perm(['purchases:read', 'reports:read']), async (req, res, next) => {
   try {
     const purchaseId = req.params.id;
 
@@ -343,7 +336,7 @@ purchasesRouter.get('/:id', async (req, res, next) => {
   }
 });
 
-purchasesRouter.post('/', async (req, res, next) => {
+purchasesRouter.post('/', guard.perm('purchases:write'), async (req, res, next) => {
   try {
     const schema = z.object({
       supplierId: z.string().uuid().optional(),
@@ -368,7 +361,7 @@ purchasesRouter.post('/', async (req, res, next) => {
   }
 });
 
-purchasesRouter.put('/:id', async (req, res, next) => {
+purchasesRouter.put('/:id', guard.perm('purchases:write'), async (req, res, next) => {
   try {
     const purchaseId = req.params.id;
     const schema = z.object({
@@ -410,7 +403,7 @@ purchasesRouter.put('/:id', async (req, res, next) => {
 });
 
 // Ajout d'une ligne d'achat
-purchasesRouter.post('/:id/items', async (req, res, next) => {
+purchasesRouter.post('/:id/items', guard.perm('purchases:write'), async (req, res, next) => {
   try {
     const purchaseId = req.params.id;
     const schema = z.object({
@@ -448,7 +441,7 @@ purchasesRouter.post('/:id/items', async (req, res, next) => {
 });
 
 // Modification d'une ligne d'achat
-purchasesRouter.put('/:id/items/:itemId', async (req, res, next) => {
+purchasesRouter.put('/:id/items/:itemId', guard.perm('purchases:write'), async (req, res, next) => {
   try {
     const { id: purchaseId, itemId } = req.params;
     const schema = z.object({
@@ -493,7 +486,7 @@ purchasesRouter.put('/:id/items/:itemId', async (req, res, next) => {
 });
 
 // Suppression d'une ligne d'achat
-purchasesRouter.delete('/:id/items/:itemId', async (req, res, next) => {
+purchasesRouter.delete('/:id/items/:itemId', guard.perm('purchases:write'), async (req, res, next) => {
   try {
     const { id: purchaseId, itemId } = req.params;
 
@@ -530,7 +523,7 @@ purchasesRouter.delete('/:id/items/:itemId', async (req, res, next) => {
 });
 
 // Réception officielle d'un achat (calcul PMP & stocks via procédure stockée)
-purchasesRouter.post('/:id/receive', async (req, res, next) => {
+purchasesRouter.post('/:id/receive', guard.perm('purchases:write'), async (req, res, next) => {
   try {
     const purchaseId = req.params.id;
 
@@ -558,7 +551,7 @@ purchasesRouter.post('/:id/receive', async (req, res, next) => {
 });
 
 // Annulation d'une commande d'achat (Procédure SECURITY DEFINER)
-purchasesRouter.post('/:id/cancel', async (req, res, next) => {
+purchasesRouter.post('/:id/cancel', guard.perm('purchases:write'), async (req, res, next) => {
   try {
     const purchaseId = req.params.id;
     const schema = z.object({

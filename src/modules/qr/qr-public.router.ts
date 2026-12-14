@@ -1,3 +1,4 @@
+import { guard } from '../../auth/guard.js';
 import crypto from 'node:crypto';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
@@ -97,7 +98,7 @@ function parseProductPresentationMeta(product: any): {
 // -------------------------------------------------------------
 // 1. MENU DIGITAL PUBLIC PAR QR TOKEN
 // -------------------------------------------------------------
-qrPublicRouter.get('/menu/:qrToken', async (req, res, next) => {
+qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléatoire'), async (req, res, next) => {
   try {
     const qrToken = String(req.params.qrToken || '').trim();
     if (qrToken.length < 8) {
@@ -342,7 +343,7 @@ const submitQrOrderSchema = z.object({
     .max(50),
 });
 
-qrPublicRouter.post('/menu/:qrToken/orders', publicOrderSubmitLimiter, async (req, res, next) => {
+qrPublicRouter.post('/menu/:qrToken/orders', guard.public('commande QR publique, jeton aléatoire (lecture seule vérifiée dans le gestionnaire)'), publicOrderSubmitLimiter, async (req, res, next) => {
   try {
     const qrToken = String(req.params.qrToken || '').trim();
     const parsed = submitQrOrderSchema.parse(req.body);
@@ -756,7 +757,7 @@ qrPublicRouter.post('/menu/:qrToken/orders', publicOrderSubmitLimiter, async (re
 // -------------------------------------------------------------
 // 3. SUIVI DE COMMANDE SÉCURISÉ PAR TRACKING TOKEN (MODULE 6)
 // -------------------------------------------------------------
-qrPublicRouter.get('/orders/:trackingToken', async (req, res, next) => {
+qrPublicRouter.get('/orders/:trackingToken', guard.public('suivi de commande QR, jeton aléatoire'), async (req, res, next) => {
   try {
     const trackingToken = String(req.params.trackingToken || '').trim();
     if (trackingToken.length < 12) {
@@ -899,7 +900,7 @@ const serviceRequestSchema = z.object({
   qrOrderId: z.string().uuid().optional().nullable(),
 });
 
-qrPublicRouter.post('/menu/:qrToken/service-request', publicOrderSubmitLimiter, async (req, res, next) => {
+qrPublicRouter.post('/menu/:qrToken/service-request', guard.public('appel serveur QR public, jeton aléatoire'), publicOrderSubmitLimiter, async (req, res, next) => {
   try {
     const qrToken = String(req.params.qrToken || '').trim();
     const parsed = serviceRequestSchema.parse(req.body);

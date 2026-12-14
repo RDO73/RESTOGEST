@@ -1,3 +1,4 @@
+import { guard } from '../../auth/guard.js';
 import crypto from 'node:crypto';
 import { Router, type Response } from 'express';
 import { z } from 'zod';
@@ -121,7 +122,7 @@ async function issueDemoSessionResponse(res: Response, statusCode: number): Prom
 }
 
 // Lancement immédiat de l'environnement de démonstration (stateless + auto-seed déterministe)
-authRouter.post('/demo', async (_req, res, next) => {
+authRouter.post('/demo', guard.public('ouverture de la démo publique'), async (_req, res, next) => {
   try {
     await ensureDatabaseReady();
     await issueDemoSessionResponse(res, 200);
@@ -132,7 +133,7 @@ authRouter.post('/demo', async (_req, res, next) => {
 
 // Réinitialisation manuelle de l'environnement de démonstration uniquement (DEMO_TENANT_ID strict + anti-rafale multi-visiteurs)
 let lastDemoResetEpochMs = 0;
-authRouter.post('/demo/reset', requireAuth, async (req, res, next) => {
+authRouter.post('/demo/reset', requireAuth, guard.auth('réinitialisation : le gestionnaire vérifie que la session est celle de la démo'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     if (req.auth!.companyId !== DEMO_TENANT_ID) {
@@ -165,7 +166,7 @@ authRouter.post('/demo/reset', requireAuth, async (req, res, next) => {
 });
 
 // Inscription Entreprise + Propriétaire
-authRouter.post('/register', async (req, res, next) => {
+authRouter.post('/register', guard.public('inscription d’un nouvel établissement'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     if (req.body?.isDemo === true) {
@@ -326,7 +327,7 @@ authRouter.post('/register', async (req, res, next) => {
 });
 
 // Connexion (protégée par limitation à 5 échecs / 15 min)
-authRouter.post('/login', checkLoginRateLimit('client_login'), async (req, res, next) => {
+authRouter.post('/login', guard.public('connexion (limitation de débit)'), checkLoginRateLimit('client_login'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const data = LoginSchema.parse(req.body);
@@ -479,7 +480,7 @@ authRouter.post('/login', checkLoginRateLimit('client_login'), async (req, res, 
 });
 
 // Informations sur la session active (avec rôle et permissions temps réel)
-authRouter.get('/me', requireAuth, async (req, res, next) => {
+authRouter.get('/me', requireAuth, guard.auth('profil de la session courante', { allowDuringPasswordChange: true }), async (req, res, next) => {
   try {
     const auth = req.auth!;
     const profile = await withTenantContext(auth, async (client) => {
@@ -583,7 +584,7 @@ async function listSwitchableEstablishments(auth: {
  * établissement actif), on émet une NOUVELLE session et on révoque l'ancienne. L'accès continue
  * d'être vérifié à chaque requête (requireAuth + set_session_context).
  */
-authRouter.post('/switch-establishment', requireAuth, async (req, res, next) => {
+authRouter.post('/switch-establishment', requireAuth, guard.auth('bascule : affectation active vérifiée dans le gestionnaire'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const auth = req.auth!;
@@ -719,7 +720,7 @@ authRouter.post('/switch-establishment', requireAuth, async (req, res, next) => 
 });
 
 // Ré-acceptation des CGU & CGV lors d'une mise à jour majeure de version (conserve l'historique précédent)
-authRouter.post('/accept-terms', requireAuth, async (req, res, next) => {
+authRouter.post('/accept-terms', requireAuth, guard.auth('acceptation des CGU par la personne connectée', { allowDuringPasswordChange: true }), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const schema = z.object({
@@ -775,7 +776,7 @@ authRouter.post('/accept-terms', requireAuth, async (req, res, next) => {
 });
 
 // Création d'un établissement / site supplémentaire par un propriétaire (soumis au quota maxLocations de la formule)
-authRouter.post('/establishments', requireAuth, async (req, res, next) => {
+authRouter.post('/establishments', requireAuth, guard.owner({ readOnly: 'not-applicable', message: "Accès refusé : seul le propriétaire actif de l'établissement principal peut créer un site supplémentaire." }), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const schema = z.object({
@@ -981,7 +982,7 @@ authRouter.post('/establishments', requireAuth, async (req, res, next) => {
 });
 
 // Déconnexion et révocation immédiate de la session en base
-authRouter.post('/logout', requireAuth, async (req, res, next) => {
+authRouter.post('/logout', requireAuth, guard.auth('déconnexion', { allowDuringPasswordChange: true }), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     markTokenRevoked(req.auth!.tokenHash);
@@ -1001,7 +1002,7 @@ authRouter.post('/logout', requireAuth, async (req, res, next) => {
 });
 
 // Liste des employés actifs avec PIN activé sur le terminal de l'établissement authentifié
-authRouter.get('/terminal-staff', requireAuth, async (req, res, next) => {
+authRouter.get('/terminal-staff', requireAuth, guard.auth('liste des membres ayant un PIN sur ce terminal (noms et postes)'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const companyId = req.auth!.companyId;
@@ -1060,7 +1061,7 @@ function pinTerminalKey(tokenHash: string): string {
 }
 
 // Basculement rapide serveur / caissier sur terminal partagé via PIN 4 chiffres sécurisé
-authRouter.post('/pin-switch', requireAuth, async (req, res, next) => {
+authRouter.post('/pin-switch', requireAuth, guard.auth('bascule par PIN : règles H2 dans le gestionnaire', { allowDuringPasswordChange: true }), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const companyId = req.auth!.companyId;
@@ -1292,7 +1293,7 @@ authRouter.post('/pin-switch', requireAuth, async (req, res, next) => {
 });
 
 // Demande de réinitialisation de mot de passe (jeton SHA-256 à usage unique 30 min, sans fuite d'existence de compte)
-authRouter.post('/forgot-password', async (req, res, next) => {
+authRouter.post('/forgot-password', guard.public('demande de réinitialisation du mot de passe'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const schema = z.object({
@@ -1369,7 +1370,7 @@ authRouter.post('/forgot-password', async (req, res, next) => {
 });
 
 // Réinitialisation effective du mot de passe à partir d'un jeton valide (usage unique)
-authRouter.post('/reset-password', async (req, res, next) => {
+authRouter.post('/reset-password', guard.public('réinitialisation par jeton à usage unique'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const schema = z.object({

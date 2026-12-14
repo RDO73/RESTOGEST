@@ -725,7 +725,7 @@ export function requireActiveSubscriptionWriteAccessExcept(
   return (req, res, next) => checkSubscriptionWriteAccess(req, res, next, allowedInReadOnly(req));
 }
 
-async function checkSubscriptionWriteAccess(
+export async function checkSubscriptionWriteAccess(
   req: Request,
   res: Response,
   next: NextFunction,

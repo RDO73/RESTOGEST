@@ -1,8 +1,8 @@
+import { guard } from '../../auth/guard.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth, requirePermission } from '../../middlewares/auth-middleware.js';
+import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
-import { requireActiveSubscriptionWriteAccess } from '../subscriptions/subscription-guard.service.js';
 import { canSeeCostData, maskCostFields } from '../../auth/permissions.js';
 
 export const inventoryRouter = Router();
@@ -17,19 +17,12 @@ function parsePagination(rawLimit: unknown, rawOffset: unknown, defaultLimit = 1
 }
 
 inventoryRouter.use(requireAuth);
-inventoryRouter.use(requireActiveSubscriptionWriteAccess);
-inventoryRouter.use((req, res, next) => {
-  if (req.method.toUpperCase() === 'GET') {
-    requirePermission('inventory:read', 'reports:read')(req, res, next);
-  } else {
-    requirePermission('inventory:write')(req, res, next);
-  }
-});
+// Étape 3 (D1) : chaque route déclare sa règle avec guard() (permissions et lecture seule).
 
 // -------------------------------------------------------------
 // 1. NIVEAUX DE STOCKS ACTUELS
 // -------------------------------------------------------------
-inventoryRouter.get('/levels', async (req, res, next) => {
+inventoryRouter.get('/levels', guard.perm(['inventory:read', 'reports:read']), async (req, res, next) => {
   try {
     const { search, categoryId, lowStockOnly, limit = '100', offset = '0' } = req.query;
 
@@ -87,7 +80,7 @@ inventoryRouter.get('/levels', async (req, res, next) => {
 // -------------------------------------------------------------
 // 2. ALERTES DE STOCK FAIBLE OU RUPTURE
 // -------------------------------------------------------------
-inventoryRouter.get('/alerts', async (req, res, next) => {
+inventoryRouter.get('/alerts', guard.perm(['inventory:read', 'reports:read']), async (req, res, next) => {
   try {
     const alerts = await withTenantContext(req.auth!, async (client) => {
       const result = await client.query(
@@ -121,7 +114,7 @@ inventoryRouter.get('/alerts', async (req, res, next) => {
 // -------------------------------------------------------------
 // 3. SYNTHÈSE GLOBALE & VALORISATION DU STOCK
 // -------------------------------------------------------------
-inventoryRouter.get('/summary', async (req, res, next) => {
+inventoryRouter.get('/summary', guard.perm(['inventory:read', 'reports:read']), async (req, res, next) => {
   try {
     const summary = await withTenantContext(req.auth!, async (client) => {
       const result = await client.query(
@@ -150,7 +143,7 @@ inventoryRouter.get('/summary', async (req, res, next) => {
 // -------------------------------------------------------------
 // 4. HISTORIQUE DES MOUVEMENTS DE STOCKS
 // -------------------------------------------------------------
-inventoryRouter.get('/movements', async (req, res, next) => {
+inventoryRouter.get('/movements', guard.perm(['inventory:read', 'reports:read']), async (req, res, next) => {
   try {
     const { productId, movementType, startDate, endDate, limit = '100', offset = '0' } = req.query;
 
@@ -210,7 +203,7 @@ inventoryRouter.get('/movements', async (req, res, next) => {
 // -------------------------------------------------------------
 // 5. AJUSTEMENT MANUEL DE STOCK (Procédure SECURITY DEFINER)
 // -------------------------------------------------------------
-inventoryRouter.post('/adjustments', async (req, res, next) => {
+inventoryRouter.post('/adjustments', guard.perm('inventory:write'), async (req, res, next) => {
   try {
     const schema = z.object({
       productId: z.string().uuid(),

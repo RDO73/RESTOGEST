@@ -1,11 +1,11 @@
+import { guard } from '../../auth/guard.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth, requirePermission } from '../../middlewares/auth-middleware.js';
+import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import { adminPool } from '../../db/pool.js';
 import {
   enforceSubscriptionQuota,
-  requireActiveSubscriptionWriteAccess,
   resolveCompanySubscriptionState,
   withCompanyQuotaLock,
 } from '../subscriptions/subscription-guard.service.js';
@@ -22,33 +22,12 @@ const PRODUCT_COST_FIELDS = ['cost_price'];
 export const catalogRouter = Router();
 
 catalogRouter.use(requireAuth);
-catalogRouter.use(requireActiveSubscriptionWriteAccess);
-catalogRouter.use((req, res, next) => {
-  const method = req.method.toUpperCase();
-  const pathStr = req.path || '';
-  if (pathStr.startsWith('/recipes')) {
-    if (method === 'GET') {
-      requirePermission('recipes:read', 'catalog:read')(req, res, next);
-    } else {
-      requirePermission('recipes:write')(req, res, next);
-    }
-    return;
-  }
-  if (method === 'GET') {
-    requirePermission('catalog:read', 'recipes:read')(req, res, next);
-    return;
-  }
-  if (method === 'DELETE') {
-    requirePermission('catalog:delete')(req, res, next);
-    return;
-  }
-  requirePermission('catalog:write')(req, res, next);
-});
+// Étape 3 (D1) : chaque route déclare sa règle avec guard() (permissions et lecture seule).
 
 // -------------------------------------------------------------
 // CATÉGORIES
 // -------------------------------------------------------------
-catalogRouter.get('/categories', async (req, res, next) => {
+catalogRouter.get('/categories', guard.perm(['catalog:read', 'recipes:read']), async (req, res, next) => {
   try {
     const categories = await withTenantContext(req.auth!, async (client) => {
       const result = await client.query(
@@ -67,7 +46,7 @@ catalogRouter.get('/categories', async (req, res, next) => {
   }
 });
 
-catalogRouter.post('/categories', async (req, res, next) => {
+catalogRouter.post('/categories', guard.perm('catalog:write'), async (req, res, next) => {
   try {
     const schema = z.object({
       name: z.string().trim().min(1).max(100),
@@ -92,7 +71,7 @@ catalogRouter.post('/categories', async (req, res, next) => {
   }
 });
 
-catalogRouter.put('/categories/:id', async (req, res, next) => {
+catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, res, next) => {
   try {
     const categoryId = z.string().uuid().parse(req.params.id);
     const schema = z.object({
@@ -135,7 +114,7 @@ catalogRouter.put('/categories/:id', async (req, res, next) => {
   }
 });
 
-catalogRouter.delete('/categories/:id', async (req, res, next) => {
+catalogRouter.delete('/categories/:id', guard.perm('catalog:delete'), async (req, res, next) => {
   try {
     const categoryId = z.string().uuid().parse(req.params.id);
 
@@ -183,7 +162,7 @@ catalogRouter.delete('/categories/:id', async (req, res, next) => {
 // -------------------------------------------------------------
 // PRODUITS
 // -------------------------------------------------------------
-catalogRouter.get('/products', async (req, res, next) => {
+catalogRouter.get('/products', guard.perm(['catalog:read', 'recipes:read']), async (req, res, next) => {
   try {
     const includeInactive = req.query.includeInactive === 'true';
     const sellableOnly = req.query.sellableOnly === 'true';
@@ -218,7 +197,7 @@ catalogRouter.get('/products', async (req, res, next) => {
   }
 });
 
-catalogRouter.post('/products', async (req, res, next) => {
+catalogRouter.post('/products', guard.perm('catalog:write'), async (req, res, next) => {
   try {
     const schema = z.object({
       categoryId: z.string().uuid().optional().nullable(),
@@ -281,7 +260,7 @@ catalogRouter.post('/products', async (req, res, next) => {
   }
 });
 
-catalogRouter.put('/products/:id', async (req, res, next) => {
+catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res, next) => {
   try {
     const productId = z.string().uuid().parse(req.params.id);
     const schema = z.object({
@@ -379,7 +358,7 @@ catalogRouter.put('/products/:id', async (req, res, next) => {
   }
 });
 
-catalogRouter.delete('/products/:id', async (req, res, next) => {
+catalogRouter.delete('/products/:id', guard.perm('catalog:delete'), async (req, res, next) => {
   try {
     const productId = z.string().uuid().parse(req.params.id);
 
@@ -455,7 +434,7 @@ catalogRouter.delete('/products/:id', async (req, res, next) => {
 // -------------------------------------------------------------
 // FICHES TECHNIQUES (RECETTES)
 // -------------------------------------------------------------
-catalogRouter.get('/recipes', async (req, res, next) => {
+catalogRouter.get('/recipes', guard.perm(['recipes:read', 'catalog:read']), async (req, res, next) => {
   try {
     const recipes = await withTenantContext(req.auth!, async (client) => {
       const result = await client.query(
@@ -495,7 +474,7 @@ catalogRouter.get('/recipes', async (req, res, next) => {
   }
 });
 
-catalogRouter.post('/recipes', async (req, res, next) => {
+catalogRouter.post('/recipes', guard.perm('recipes:write'), async (req, res, next) => {
   try {
     const schema = z.object({
       finishedProductId: z.string().uuid(),
@@ -539,7 +518,7 @@ catalogRouter.post('/recipes', async (req, res, next) => {
   }
 });
 
-catalogRouter.put('/recipes/:id', async (req, res, next) => {
+catalogRouter.put('/recipes/:id', guard.perm('recipes:write'), async (req, res, next) => {
   try {
     const recipeId = z.string().uuid().parse(req.params.id);
     const schema = z.object({
@@ -609,7 +588,7 @@ catalogRouter.put('/recipes/:id', async (req, res, next) => {
   }
 });
 
-catalogRouter.delete('/recipes/:id', async (req, res, next) => {
+catalogRouter.delete('/recipes/:id', guard.perm('recipes:write'), async (req, res, next) => {
   try {
     const recipeId = z.string().uuid().parse(req.params.id);
 
@@ -661,7 +640,7 @@ catalogRouter.delete('/recipes/:id', async (req, res, next) => {
 // -------------------------------------------------------------
 // IMPORT CATALOGUE CSV & EXCEL (.XLSX) : MODÈLES, APERÇU & IMPORT ATOMIQUE
 // -------------------------------------------------------------
-catalogRouter.get('/import-template.xlsx', async (req, res, next) => {
+catalogRouter.get('/import-template.xlsx', guard.perm(['catalog:read', 'recipes:read']), async (req, res, next) => {
   try {
     const cur = await withTenantContext(req.auth!, async (client) => {
       const r = await client.query(`SELECT currency FROM public.companies WHERE id = $1`, [req.auth!.companyId]);
@@ -676,7 +655,7 @@ catalogRouter.get('/import-template.xlsx', async (req, res, next) => {
   }
 });
 
-catalogRouter.get('/import-template.csv', async (req, res, next) => {
+catalogRouter.get('/import-template.csv', guard.perm(['catalog:read', 'recipes:read']), async (req, res, next) => {
   try {
     const cur = await withTenantContext(req.auth!, async (client) => {
       const r = await client.query(`SELECT currency FROM public.companies WHERE id = $1`, [req.auth!.companyId]);
@@ -702,7 +681,7 @@ function decodeBase64FilePayload(rawBase64: string): Buffer {
   return Buffer.from(cleaned.trim(), 'base64');
 }
 
-catalogRouter.post('/import/preview', async (req, res, next) => {
+catalogRouter.post('/import/preview', guard.perm('catalog:write'), async (req, res, next) => {
   try {
     const { fileName, contentBase64 } = spreadsheetUploadSchema.parse(req.body);
     const fileBuf = decodeBase64FilePayload(contentBase64);
@@ -772,7 +751,7 @@ catalogRouter.post('/import/preview', async (req, res, next) => {
   }
 });
 
-catalogRouter.post('/import/commit', async (req, res, next) => {
+catalogRouter.post('/import/commit', guard.perm('catalog:write'), async (req, res, next) => {
   try {
     const schema = spreadsheetUploadSchema.extend({
       allowSkipInvalidLines: z.boolean().optional(),

@@ -28,6 +28,10 @@ export interface VerifiedSession extends TokenPayload {
   maxDiscountPct?: number;
   auditIp?: string | null;
   auditUserAgent?: string | null;
+  /** Étape 3 — renseignés par requireAuth : mot de passe provisoire, espace, poste principal. */
+  mustChangePassword?: boolean;
+  space?: 'owner' | 'manager' | 'staff';
+  primaryRoleCode?: string | null;
 }
 
 export const SESSION_COOKIE_NAME = 'restogest_session';

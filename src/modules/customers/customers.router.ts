@@ -1,15 +1,15 @@
+import { guard } from '../../auth/guard.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth, requirePermission } from '../../middlewares/auth-middleware.js';
+import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
-import { requireActiveSubscriptionWriteAccess } from '../subscriptions/subscription-guard.service.js';
 
 export const customersRouter = Router();
 
 customersRouter.use(requireAuth);
-customersRouter.use(requireActiveSubscriptionWriteAccess);
+// Étape 3 (D1) : chaque route déclare sa règle avec guard() (permissions et lecture seule).
 
-customersRouter.get('/', requirePermission('customers:read'), async (req, res, next) => {
+customersRouter.get('/', guard.perm('customers:read'), async (req, res, next) => {
   try {
     const search = req.query.search ? String(req.query.search).trim() : '';
     const customers = await withTenantContext(req.auth!, async (client) => {
@@ -46,7 +46,7 @@ const customerSchema = z.object({
   loyaltyPoints: z.number().int().min(0).optional(),
 });
 
-customersRouter.post('/', requirePermission('customers:write'), async (req, res, next) => {
+customersRouter.post('/', guard.perm('customers:write'), async (req, res, next) => {
   try {
     const data = customerSchema.parse(req.body);
     const created = await withTenantContext(req.auth!, async (client) => {
@@ -70,7 +70,7 @@ customersRouter.post('/', requirePermission('customers:write'), async (req, res,
   }
 });
 
-customersRouter.put('/:id', requirePermission('customers:write'), async (req, res, next) => {
+customersRouter.put('/:id', guard.perm('customers:write'), async (req, res, next) => {
   try {
     const customerId = z.string().uuid().parse(req.params.id);
     const data = customerSchema.partial().parse(req.body);

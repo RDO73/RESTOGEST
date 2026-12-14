@@ -1,10 +1,10 @@
+import { guard } from '../../auth/guard.js';
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import {
   OWNER_SUPER_ADMIN_USER_ID,
   requireAuth,
-  requirePermission,
 } from '../../middlewares/auth-middleware.js';
 import { adminPool, ensureDatabaseReady } from '../../db/pool.js';
 import { config } from '../../config/env.js';
@@ -22,7 +22,6 @@ import {
 } from '../../auth/permissions.js';
 import {
   enforceSubscriptionQuota,
-  requireActiveSubscriptionWriteAccess,
   withCompanyQuotaLock,
 } from '../subscriptions/subscription-guard.service.js';
 import { hashStaffPin, normalizeStaffPin } from '../auth/pin-and-phone.js';
@@ -32,8 +31,12 @@ import { ACCESS_COLUMNS_SQL, computeEffectivePermissions, effectivePermissionsFr
 export const staffRouter = Router();
 
 staffRouter.use(requireAuth);
-staffRouter.use(requireActiveSubscriptionWriteAccess);
-staffRouter.use(requirePermission('staff:manage'));
+// Étape 3 (D1) : chaque route déclare sa règle avec guard() (permissions et lecture seule).
+
+/** E5 (14/12/2026) : suspendre un compte reste possible en lecture seule (action de sécurité). */
+export function isSuspensionRequest(req: { body?: any }): boolean {
+  return req.body?.isActive === false;
+}
 
 /** Le demandeur est-il propriétaire (all: true) de l'établissement courant ? */
 function isActorOwner(req: any): boolean {
@@ -86,7 +89,9 @@ function assertDelegateMayAssignPreset(req: any, res: any, presetPerms: Permissi
  * propriétaire ou de niveau gérant (seule exception : modifier son propre nom ou mot de passe).
  */
 const OWNER_PROTECTED_TARGET_ROUTES = ['/:userId', '/:userId/status', '/:userId/pin'];
-staffRouter.all(OWNER_PROTECTED_TARGET_ROUTES, async (req, res, next) => {
+// Contrôle préalable (protection du propriétaire et des gérants) : même règle que les routes qu'il précède ;
+// la lecture seule est vérifiée par la route elle-même.
+staffRouter.all(OWNER_PROTECTED_TARGET_ROUTES, guard.perm('staff:manage', { readOnly: 'not-applicable' }), async (req, res, next) => {
   try {
     if (req.method === 'GET' || isActorOwner(req)) {
       next();
@@ -130,7 +135,7 @@ function buildUniqueRoleName(baseName: string, userIdShort: string, isCustom: bo
 }
 
 // 1. Catalogue des rôles prédéfinis et permissions atomiques
-staffRouter.get('/presets', (_req, res) => {
+staffRouter.get('/presets', guard.perm('staff:manage'), (_req, res) => {
   res.json({
     success: true,
     data: {
@@ -141,7 +146,7 @@ staffRouter.get('/presets', (_req, res) => {
 });
 
 // 2. Liste des employés de l'établissement (strictement isolé par companyId)
-staffRouter.get('/', async (req, res, next) => {
+staffRouter.get('/', guard.perm('staff:manage'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const companyId = req.auth!.companyId;
@@ -210,7 +215,7 @@ const createStaffSchema = z.object({
 });
 
 // 3. Création d'un compte employé individuel rattaché à l'établissement
-staffRouter.post('/', async (req, res, next) => {
+staffRouter.post('/', guard.perm('staff:manage'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const companyId = req.auth!.companyId;
@@ -523,7 +528,7 @@ const updateStaffSchema = z.object({
 });
 
 // 4. Modification d'un employé (nom, rôle, permissions, réinitialisation mot de passe)
-staffRouter.put('/:userId', async (req, res, next) => {
+staffRouter.put('/:userId', guard.perm('staff:manage'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const companyId = req.auth!.companyId;
@@ -724,7 +729,7 @@ const accessSchema = z
   })
   .strict();
 
-staffRouter.put('/:userId/access', async (req, res, next) => {
+staffRouter.put('/:userId/access', guard.perm('staff:manage'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const companyId = req.auth!.companyId;
@@ -904,7 +909,7 @@ staffRouter.put('/:userId/access', async (req, res, next) => {
 });
 
 // 5. Suspension ou réactivation d'un employé (avec révocation immédiate des sessions)
-staffRouter.post('/:userId/status', async (req, res, next) => {
+staffRouter.post('/:userId/status', guard.perm('staff:manage', { readOnly: isSuspensionRequest }), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const companyId = req.auth!.companyId;
@@ -1021,7 +1026,7 @@ staffRouter.post('/:userId/status', async (req, res, next) => {
 });
 
 // 5b. Suppression ou retrait d'un employé de l'établissement (libère une place dans le quota d'utilisateurs)
-staffRouter.delete('/:userId', async (req, res, next) => {
+staffRouter.delete('/:userId', guard.perm('staff:manage'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const companyId = req.auth!.companyId;
@@ -1100,7 +1105,7 @@ staffRouter.delete('/:userId', async (req, res, next) => {
 });
 
 // 6. Historique des activités de l'équipe (scopé strictement à company_id)
-staffRouter.get('/activity', async (req, res, next) => {
+staffRouter.get('/activity', guard.perm('staff:manage'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const companyId = req.auth!.companyId;
@@ -1148,7 +1153,7 @@ staffRouter.get('/activity', async (req, res, next) => {
 });
 
 // 7. Définition ou réinitialisation d'un code PIN rapide à 4 chiffres pour un membre
-staffRouter.post('/:userId/pin', async (req, res, next) => {
+staffRouter.post('/:userId/pin', guard.perm('staff:manage'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const companyId = req.auth!.companyId;
@@ -1221,7 +1226,7 @@ staffRouter.post('/:userId/pin', async (req, res, next) => {
 });
 
 // 8. Suppression du code PIN d'un membre
-staffRouter.delete('/:userId/pin', async (req, res, next) => {
+staffRouter.delete('/:userId/pin', guard.perm('staff:manage'), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
     const companyId = req.auth!.companyId;

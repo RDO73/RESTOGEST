@@ -1,13 +1,13 @@
+import { guard } from '../../auth/guard.js';
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth, requirePermission } from '../../middlewares/auth-middleware.js';
+import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import { adminPool, type IDbClient } from '../../db/pool.js';
 import { generateTableQrPosterSvg, resolveCustomerQrPublicBaseUrl } from '../../utils/qrcode-svg.js';
 import {
   enforceSubscriptionQuota,
-  requireActiveSubscriptionWriteAccess,
   resolveCompanySubscriptionState,
   withCompanyQuotaLock,
 } from '../subscriptions/subscription-guard.service.js';
@@ -24,42 +24,7 @@ import {
 export const qrAdminRouter = Router();
 
 qrAdminRouter.use(requireAuth);
-qrAdminRouter.use(requireActiveSubscriptionWriteAccess);
-qrAdminRouter.use((req, res, next) => {
-  const method = req.method.toUpperCase();
-  const pathStr = req.path || '';
-
-  if (pathStr.startsWith('/analytics')) {
-    requirePermission('reports:read', 'dashboard:read', 'qr_orders:read')(req, res, next);
-    return;
-  }
-  if (pathStr.startsWith('/orders') || pathStr.startsWith('/service-requests')) {
-    if (method === 'GET') {
-      requirePermission('qr_orders:read', 'tables:read', 'pos:read')(req, res, next);
-      return;
-    }
-    if (/\/pay$/i.test(pathStr)) {
-      requirePermission('pos:pay', 'cash:write')(req, res, next);
-      return;
-    }
-    requirePermission('qr_orders:write')(req, res, next);
-    return;
-  }
-  if (method === 'GET') {
-    requirePermission('tables:read', 'qr_orders:read', 'catalog:read')(req, res, next);
-    return;
-  }
-  // Coordonnées exigées du client (nom, téléphone) : propriétaire ou compte détenant settings:manage
-  if (/^\/settings\/customer-info\/?$/i.test(pathStr)) {
-    requirePermission('settings:manage')(req, res, next);
-    return;
-  }
-  if (/\/close-session$/i.test(pathStr)) {
-    requirePermission('tables:write', 'pos:write', 'pos:pay')(req, res, next);
-    return;
-  }
-  requirePermission('tables:write')(req, res, next);
-});
+// Étape 3 (D1) : chaque route déclare sa règle avec guard() (permissions et lecture seule).
 
 function generateSecureToken(bytes = 24): string {
   return crypto.randomBytes(bytes).toString('hex');
@@ -241,7 +206,7 @@ export async function createLinkedPendingSaleForQrOrder(
 // -------------------------------------------------------------
 // 1. GESTION DES TABLES ET DES QR CODES
 // -------------------------------------------------------------
-qrAdminRouter.get('/tables', async (req, res, next) => {
+qrAdminRouter.get('/tables', guard.perm(['tables:read', 'qr_orders:read', 'catalog:read']), async (req, res, next) => {
   try {
     const tables = await withTenantContext(req.auth!, async (client) => {
       await ensureDefaultCompanyTablesAndSettings(client, req.auth!.companyId);
@@ -291,7 +256,7 @@ qrAdminRouter.get('/tables', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.post('/tables', async (req, res, next) => {
+qrAdminRouter.post('/tables', guard.perm('tables:write'), async (req, res, next) => {
   try {
     const schema = z.object({
       code: z.string().min(1).max(40),
@@ -333,7 +298,7 @@ qrAdminRouter.post('/tables', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.put('/tables/:id', async (req, res, next) => {
+qrAdminRouter.put('/tables/:id', guard.perm('tables:write'), async (req, res, next) => {
   try {
     const tableId = req.params.id;
     const schema = z.object({
@@ -402,7 +367,7 @@ qrAdminRouter.put('/tables/:id', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.post('/tables/:id/regenerate-qr', async (req, res, next) => {
+qrAdminRouter.post('/tables/:id/regenerate-qr', guard.perm('tables:write'), async (req, res, next) => {
   try {
     const tableId = req.params.id;
     const updated = await withTenantContext(req.auth!, async (client) => {
@@ -432,7 +397,7 @@ qrAdminRouter.post('/tables/:id/regenerate-qr', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.post('/tables/:id/close-session', async (req, res, next) => {
+qrAdminRouter.post('/tables/:id/close-session', guard.perm(['tables:write', 'pos:write', 'pos:pay']), async (req, res, next) => {
   try {
     const tableId = req.params.id;
     const updated = await withTenantContext(req.auth!, async (client) => {
@@ -478,7 +443,7 @@ qrAdminRouter.post('/tables/:id/close-session', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.delete('/tables/:id', async (req, res, next) => {
+qrAdminRouter.delete('/tables/:id', guard.perm('tables:write'), async (req, res, next) => {
   try {
     const tableId = req.params.id;
     const result = await withTenantContext(req.auth!, async (client) => {
@@ -519,7 +484,7 @@ qrAdminRouter.delete('/tables/:id', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.get('/tables/:id/history', async (req, res, next) => {
+qrAdminRouter.get('/tables/:id/history', guard.perm(['tables:read', 'qr_orders:read', 'catalog:read']), async (req, res, next) => {
   try {
     const tableId = req.params.id;
     const history = await withTenantContext(req.auth!, async (client) => {
@@ -556,7 +521,7 @@ qrAdminRouter.get('/tables/:id/history', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.get('/tables/:id/qrcode.svg', async (req, res, next) => {
+qrAdminRouter.get('/tables/:id/qrcode.svg', guard.perm(['tables:read', 'qr_orders:read', 'catalog:read']), async (req, res, next) => {
   try {
     const tableId = req.params.id;
     const publicBaseUrl = resolveCustomerQrPublicBaseUrl(req);
@@ -597,7 +562,7 @@ qrAdminRouter.get('/tables/:id/qrcode.svg', async (req, res, next) => {
 });
 
 // QR Code du Menu Général de l'établissement (Vitrine / Comptoir / À emporter)
-qrAdminRouter.get('/general-menu/qrcode.svg', async (req, res, next) => {
+qrAdminRouter.get('/general-menu/qrcode.svg', guard.perm(['tables:read', 'qr_orders:read', 'catalog:read']), async (req, res, next) => {
   try {
     const publicBaseUrl = resolveCustomerQrPublicBaseUrl(req);
 
@@ -646,7 +611,7 @@ qrAdminRouter.get('/general-menu/qrcode.svg', async (req, res, next) => {
 // -------------------------------------------------------------
 // 2. PARAMÈTRES DU MENU DIGITAL & OPTIONS PRODUITS (MODULES 3 & 9)
 // -------------------------------------------------------------
-qrAdminRouter.get('/settings', async (req, res, next) => {
+qrAdminRouter.get('/settings', guard.perm(['tables:read', 'qr_orders:read', 'catalog:read']), async (req, res, next) => {
   try {
     const settings = await withTenantContext(req.auth!, async (client) => {
       await ensureDefaultCompanyTablesAndSettings(client, req.auth!.companyId);
@@ -667,7 +632,7 @@ qrAdminRouter.get('/settings', async (req, res, next) => {
  * Coordonnées exigées du client pour une commande par QR Code (nom, téléphone).
  * Réservé au propriétaire ou à un compte disposant de settings:manage (contrôle dans le middleware ci-dessus).
  */
-qrAdminRouter.put('/settings/customer-info', async (req, res, next) => {
+qrAdminRouter.put('/settings/customer-info', guard.perm('settings:manage'), async (req, res, next) => {
   try {
     const schema = z
       .object({
@@ -709,7 +674,7 @@ qrAdminRouter.put('/settings/customer-info', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.put('/settings', async (req, res, next) => {
+qrAdminRouter.put('/settings', guard.perm('tables:write'), async (req, res, next) => {
   try {
     const schema = z.object({
       displayName: z.string().max(255).optional(),
@@ -824,7 +789,7 @@ qrAdminRouter.put('/settings', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.get('/options', async (req, res, next) => {
+qrAdminRouter.get('/options', guard.perm(['tables:read', 'qr_orders:read', 'catalog:read']), async (req, res, next) => {
   try {
     const groups = await withTenantContext(req.auth!, async (client) => {
       const resGroups = await client.query(
@@ -858,7 +823,7 @@ qrAdminRouter.get('/options', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.post('/options/groups', async (req, res, next) => {
+qrAdminRouter.post('/options/groups', guard.perm('tables:write'), async (req, res, next) => {
   try {
     const schema = z.object({
       productId: z.string().uuid().optional().nullable(),
@@ -927,7 +892,7 @@ qrAdminRouter.post('/options/groups', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.post('/options/groups/:id/values', async (req, res, next) => {
+qrAdminRouter.post('/options/groups/:id/values', guard.perm('tables:write'), async (req, res, next) => {
   try {
     const groupId = req.params.id;
     const schema = z.object({
@@ -954,7 +919,7 @@ qrAdminRouter.post('/options/groups/:id/values', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.delete('/options/groups/:id', async (req, res, next) => {
+qrAdminRouter.delete('/options/groups/:id', guard.perm('tables:write'), async (req, res, next) => {
   try {
     const groupId = req.params.id;
     await withTenantContext(req.auth!, async (client) => {
@@ -969,7 +934,7 @@ qrAdminRouter.delete('/options/groups/:id', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.delete('/options/values/:id', async (req, res, next) => {
+qrAdminRouter.delete('/options/values/:id', guard.perm('tables:write'), async (req, res, next) => {
   try {
     const valueId = req.params.id;
     await withTenantContext(req.auth!, async (client) => {
@@ -987,7 +952,7 @@ qrAdminRouter.delete('/options/values/:id', async (req, res, next) => {
 // -------------------------------------------------------------
 // 3. COMMANDES EN TEMPS RÉEL, ÉCRAN CUISINE (KDS) & CAISSE (MODULES 5 & 7)
 // -------------------------------------------------------------
-qrAdminRouter.get('/orders', async (req, res, next) => {
+qrAdminRouter.get('/orders', guard.perm(['qr_orders:read', 'tables:read', 'pos:read']), async (req, res, next) => {
   try {
     const { status, tableId, includeClosed = 'true', limit = '60' } = req.query;
 
@@ -1082,7 +1047,7 @@ qrAdminRouter.get('/orders', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.post('/orders/:id/status', async (req, res, next) => {
+qrAdminRouter.post('/orders/:id/status', guard.perm('qr_orders:write'), async (req, res, next) => {
   try {
     const orderId = req.params.id;
     const schema = z.object({
@@ -1194,7 +1159,7 @@ qrAdminRouter.post('/orders/:id/status', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.post('/orders/:id/pay', async (req, res, next) => {
+qrAdminRouter.post('/orders/:id/pay', guard.perm(['pos:pay', 'cash:write']), async (req, res, next) => {
   try {
     const orderId = req.params.id;
     const schema = z.object({
@@ -1343,7 +1308,7 @@ qrAdminRouter.post('/orders/:id/pay', async (req, res, next) => {
   }
 });
 
-qrAdminRouter.post('/service-requests/:id/resolve', async (req, res, next) => {
+qrAdminRouter.post('/service-requests/:id/resolve', guard.perm('qr_orders:write'), async (req, res, next) => {
   try {
     const reqId = req.params.id;
     const updated = await withTenantContext(req.auth!, async (client) => {
@@ -1371,7 +1336,7 @@ qrAdminRouter.post('/service-requests/:id/resolve', async (req, res, next) => {
 // -------------------------------------------------------------
 // 4. STATISTIQUES ET ANALYSES COMMERCIALES DIGITALES (MODULE 10)
 // -------------------------------------------------------------
-qrAdminRouter.get('/analytics', async (req, res, next) => {
+qrAdminRouter.get('/analytics', guard.perm(['reports:read', 'dashboard:read', 'qr_orders:read']), async (req, res, next) => {
   try {
     const { period = 'month', startDate, endDate } = req.query;
 
