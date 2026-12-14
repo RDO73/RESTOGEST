@@ -24,17 +24,32 @@
   let reducedTimer = null;
 
   // ---------- Images : scène 1 tout de suite, les autres après le chargement de la page ----------
+  // Calques « main » (au-dessus des cartes) : seulement quand les cartes sont posées sur l'image (dès 900 px)
+  function loadFg(scene) {
+    if (!overlayQuery.matches) return [];
+    return Array.from(scene.querySelectorAll('.vt-fg')).map((fg) => {
+      if (fg.dataset.src) {
+        fg.src = fg.dataset.src;
+        delete fg.dataset.src;
+      }
+      return fg.complete ? Promise.resolve() : (fg.decode ? fg.decode().catch(() => undefined) : Promise.resolve());
+    });
+  }
+
   function loadImage(scene) {
     const img = scene.querySelector('.vt-img');
     if (!img) return Promise.resolve();
+    const fgs = loadFg(scene);
     if (img.dataset.srcset) {
       img.srcset = img.dataset.srcset;
       img.src = img.dataset.src;
       delete img.dataset.srcset;
       delete img.dataset.src;
     }
-    if (img.complete && img.naturalWidth > 0) return Promise.resolve();
-    const decoded = typeof img.decode === 'function' ? img.decode().catch(() => undefined) : Promise.resolve();
+    const decoded = Promise.all([
+      img.complete && img.naturalWidth > 0 ? undefined : typeof img.decode === 'function' ? img.decode().catch(() => undefined) : undefined,
+      ...fgs,
+    ]);
     // Ne jamais bloquer la navigation plus de 1,2 s sur un réseau lent
     return Promise.race([decoded, new Promise((resolve) => setTimeout(resolve, 1200))]);
   }
@@ -73,6 +88,8 @@
   function placeScreens() {
     const overlay = overlayQuery.matches;
     root.classList.toggle('is-overlay', overlay);
+    // Scènes dont la photo est déjà chargée : leurs calques « main » aussi
+    if (overlay) scenes.forEach((scene) => { if (!scene.querySelector('.vt-img[data-src]')) loadFg(scene); });
     root.querySelectorAll('.vt-screen').forEach((el) => {
       if (!overlay) {
         el.style.width = el.style.height = el.style.transform = '';

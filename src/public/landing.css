@@ -1459,6 +1459,8 @@ summary:focus-visible,
   max-width: 230px;
 }
 
+.vt-fg { display: none; }
+
 .vt-card {
   height: 100%;
   overflow: hidden;
@@ -2074,13 +2076,42 @@ summary:focus-visible,
   }
 
   .vt.is-overlay .vt-card--global { font-size: 12.5px; }
-  .vt.is-overlay .vt-card--phone { font-size: 11.5px; border-radius: 9px; padding: 0.6em 0.5em; gap: 0.4em; }
+  .vt.is-overlay .vt-card--phone { font-size: 11.5px; border-radius: 6px; padding: 0.6em 0.5em; gap: 0.4em; }
   .vt.is-overlay .vt-card--kds { font-size: 11.5px; gap: 0.35em; }
   .vt.is-overlay .vt-card--pos { font-size: 13px; }
   .vt.is-overlay .vt-card--stock { font-size: 12.5px; }
   .vt.is-overlay .vt-card--dash { font-size: 13px; gap: 0.5em; }
-  .vt.is-overlay .vt-ticket-paper { font-size: 10.5px; box-shadow: none; padding: 0.45em 0.5em; gap: 0.2em; }
+  .vt.is-overlay .vt-ticket-paper { height: 100%; justify-content: space-around; font-size: 9.5px; letter-spacing: -0.02em; box-shadow: none; padding: 0.45em 0.5em; gap: 0.2em; }
   .vt.is-overlay .vt-tk-more { display: none; }
+
+  /* Main / tête au premier plan : au-dessus des cartes, mêmes coordonnées (%) que la photo */
+  .vt.is-overlay .vt-fg {
+    display: block;
+    position: absolute;
+    max-width: none;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  /* Scène 1 : la partie droite de l'écran est derrière la tête du propriétaire */
+  .vt.is-overlay .vt-card--global .vt-tiles,
+  .vt.is-overlay .vt-card--global .vt-feed { margin-right: 19%; }
+
+  /* Scène 3 : la main couvre le bas à gauche ; statut et bouton à droite */
+  .vt.is-overlay .vt-card--kds .vt-status { order: 1; padding-left: 30%; }
+  .vt.is-overlay .vt-card--kds .vt-kds-line { order: 2; }
+  .vt.is-overlay .vt-card--kds .vt-kds-actions { order: 3; padding-left: 38%; }
+  .vt.is-overlay .vt-card--kds .vt-st { justify-self: end; }
+
+  /* Scène 4 : la main couvre le bas à droite ; moyens de paiement et bouton à gauche */
+  .vt.is-overlay .vt-card--pos .vt-pays,
+  .vt.is-overlay .vt-card--pos .vt-swap { width: 56%; }
+  .vt.is-overlay .vt-card--pos .vt-pays { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.25em; }
+  .vt.is-overlay .vt-card--pos .vt-pays span { padding: 0.25em 0.2em; }
+  .vt.is-overlay .vt-card--pos .vt-bar { padding: 0.35em 0.8em; }
+  .vt.is-overlay .vt-card--pos .vt-line,
+  .vt.is-overlay .vt-card--pos .vt-total { line-height: 1.2; }
+  .vt.is-overlay .vt-card--pos .vt-btn { padding: 0.4em 0.3em; line-height: 1.15; }
   .vt.is-overlay .vt-demo-link { display: none; }
 
   /* Chaque carte occupe tout l'écran dessiné : pas de zone blanche */
@@ -2093,13 +2124,11 @@ summary:focus-visible,
   .vt.is-overlay .vt-card--kds .vt-kds-actions { padding: 0 0.45em; }
   .vt.is-overlay .vt-card--kds .vt-st { padding: 0.2em 0.45em; font-size: 0.8em; }
   .vt.is-overlay .vt-card--kds .vt-btn { padding: 0.4em 0.2em; font-size: 0.82em; }
-  .vt.is-overlay .vt-card--pos { justify-content: space-between; gap: 0.25em; padding-bottom: 0.5em; }
-  .vt.is-overlay .vt-card--pos .vt-bar { padding: 0.45em 0.8em; }
-  .vt.is-overlay .vt-card--pos .vt-btn { padding: 0.5em; }
+  .vt.is-overlay .vt-card--pos { justify-content: space-between; gap: 0.15em; padding-bottom: 0.4em; }
   .vt.is-overlay .vt-card--global .vt-tiles { gap: 0.35em; padding: 0.5em 0.6em; }
   .vt.is-overlay .vt-card--global .vt-tile { padding: 0.35em 0.5em; }
   .vt.is-overlay .vt-card--global .vt-tile span { margin-top: 0.05em; font-size: 0.8em; }
-  .vt.is-overlay .vt-card--global .vt-bar { padding: 0.45em 0.7em; }
+  .vt.is-overlay .vt-card--global .vt-bar { padding: 0.45em 27% 0.45em 0.7em; }
   .vt.is-overlay .vt-card--global .vt-feed { margin: 0 0.6em 0.5em; padding: 0.35em 0.55em; gap: 0.15em; }
   .vt.is-overlay .vt-card--stock .vt-srow { flex: 1 1 auto; padding: 0.15em 0.7em; line-height: 1.2; gap: 0 0.4em; }
   .vt.is-overlay .vt-card--stock .vt-tag { padding: 0.15em 0.55em; }

@@ -169,14 +169,29 @@ describe('Images de la vitrine', () => {
   const files = fs.readdirSync(vitrineDir);
 
   it('chaque image a un nom versionné par empreinte, est référencée par la page et reste légère', () => {
-    expect(files.length).toBe(18);
+    // 6 photos × 3 tailles + 4 calques « main » (scènes 1, 3, 4, 5) posés au-dessus des cartes
+    expect(files.length).toBe(22);
+    expect(files.filter((f) => /-main\./.test(f)).map((f) => f.slice(0, 2)).sort()).toEqual(['01', '03', '04', '05']);
     for (const file of files) {
-      expect(file).toMatch(/^0[1-6]-[a-z-]+-(800|1200|1600)\.[0-9a-f]{8}\.webp$/);
+      expect(file).toMatch(/^0[1-6]-[a-z-]+-(800|1200|1600|main)\.[0-9a-f]{8}\.webp$/);
       expect(indexHtml).toContain(`/img/vitrine/${file}`);
       expect(fs.statSync(path.join(vitrineDir, file)).size).toBeLessThan(160 * 1024);
     }
     const referenced = [...indexHtml.matchAll(/\/img\/vitrine\/([^\s"',]+)/g)].map((m) => m[1]);
     for (const ref of referenced) expect(files).toContain(ref);
+  });
+
+  it('les calques « main » sont au-dessus des cartes, dans le même cadre animé que les cartes', () => {
+    const scenes = indexHtml.split('<div class="vt-scene').slice(1);
+    for (const n of [0, 2, 3, 4]) {
+      const ov = scenes[n].slice(scenes[n].indexOf('<div class="vt-overlay">'));
+      const lastScreen = ov.lastIndexOf('<div class="vt-screen');
+      const fg = ov.indexOf('<img class="vt-fg"');
+      expect(fg).toBeGreaterThan(lastScreen);
+      expect(ov.slice(fg)).toMatch(/aria-hidden="true"/);
+    }
+    expect(scenes[1]).not.toContain('vt-fg');
+    expect(scenes[5]).not.toContain('vt-fg');
   });
 
   it('sont servies avec un cache long immuable', async () => {
