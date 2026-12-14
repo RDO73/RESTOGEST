@@ -7,6 +7,7 @@ import type { IDbPool } from '../src/db/pool.js';
 import { clearRateLimitStoreForTests } from '../src/middlewares/rate-limit.js';
 import { errorHandler } from '../src/middlewares/error-handler.js';
 import { withFirstLogin } from './helpers/first-login.js';
+import { adminTestSession, freshCode, hostRequest } from './helpers/admin-session.js';
 
 // Étape 3 (E2) : première connexion d'un compte au mot de passe provisoire (voir le module).
 const api = withFirstLogin(apiRaw);
@@ -109,21 +110,19 @@ describe('Phase 6 — Sécurité HTTP, Rate-Limiting & Contrôle Exclusif Propri
     expect(csp).toContain("frame-ancestors 'none'");
   });
 
-  it('2. Bloque les visiteurs non connectés (401) et les restaurateurs (403) sur le Centre de Contrôle Propriétaire', async () => {
-    // Niveau 1 : Visiteur anonyme -> 401 sur toutes les routes privées & admin
-    for (const url of [
-      '/api/admin/auth/me',
-      '/api/admin/establishments',
-      '/api/admin/users',
-      '/api/admin/audit-logs',
-      '/api/subscriptions/admin/overview',
-      '/api/sales',
-    ]) {
+  it('2. Bloque les visiteurs non connectés et les restaurateurs sur l’administration (Super-Admin lot 1)', async () => {
+    // Domaine principal : toute adresse d'administration répond 404 (rien n'est révélé), connecté ou non.
+    for (const url of ['/api/admin/auth/me', '/api/admin/establishments', '/api/admin/users', '/api/admin/audit-logs', '/api/subscriptions/admin/overview']) {
       const r = await api(url);
-      expect(r.status, `Anonyme sur ${url}`).toBe(401);
+      expect(r.status, `Anonyme sur ${url}`).toBe(404);
+    }
+    expect((await api('/api/sales')).status).toBe(401);
+    // Domaine d'administration : anonyme → 401
+    for (const url of ['/api/admin/auth/me', '/api/admin/establishments', '/api/admin/finance/overview']) {
+      expect((await hostRequest(baseUrl, url)).status, `Anonyme (admin) sur ${url}`).toBe(401);
     }
 
-    // Niveau 2 : Inscription d'un restaurateur (même s'il tente d'injecter role=SUPER_ADMIN dans le corps)
+    // Inscription d'un restaurateur (même s'il tente d'injecter role=SUPER_ADMIN dans le corps)
     const reg = await api('/api/auth/register', {
       method: 'POST',
       body: {
@@ -142,39 +141,34 @@ describe('Phase 6 — Sécurité HTTP, Rate-Limiting & Contrôle Exclusif Propri
     const companyId = reg.body.data.companyId as string;
     const userId = reg.body.data.userId as string;
 
-    // Un restaurateur authentifié reçoit STRICTEMENT 403 sur toutes les routes Propriétaire / Super-Admin
+    // Un restaurateur authentifié n'ouvre rien : 404 sur le domaine principal, 401 sur le domaine d'administration
     for (const reqSpec of [
       { method: 'GET', url: '/api/admin/auth/me' },
       { method: 'GET', url: '/api/admin/establishments' },
       { method: 'GET', url: '/api/admin/users' },
       { method: 'GET', url: '/api/admin/audit-logs' },
-      { method: 'GET', url: '/api/subscriptions/admin/overview' },
+      { method: 'GET', url: '/api/admin/finance/overview' },
       { method: 'POST', url: `/api/admin/establishments/${companyId}/status`, body: { isActive: false } },
       { method: 'POST', url: `/api/admin/users/${userId}/status`, body: { isActive: false } },
     ]) {
-      const r = await api(reqSpec.url, {
+      const r = await api(reqSpec.url, { method: reqSpec.method, token: restoToken, body: reqSpec.body });
+      expect(r.status, `Restaurateur sur ${reqSpec.method} ${reqSpec.url}`).toBe(404);
+      const viaAdmin = await hostRequest(baseUrl, reqSpec.url, {
         method: reqSpec.method,
-        token: restoToken,
+        headers: { Authorization: `Bearer ${restoToken}` },
         body: reqSpec.body,
       });
-      expect(r.status, `Restaurateur sur ${reqSpec.method} ${reqSpec.url}`).toBe(403);
+      expect(viaAdmin.status, `Restaurateur (admin) sur ${reqSpec.method} ${reqSpec.url}`).toBe(401);
     }
 
-    // Même un jeton portant role='SUPER_ADMIN' mais avec un userId étranger est rejeté (403)
+    // Un jeton signé portant role='SUPER_ADMIN' n'ouvre ni l'administration ni les routes des restaurants
     const { generateSessionToken } = await import('../src/auth/jwt.js');
-    const spoofed = generateSessionToken(userId, companyId, {
-      role: 'SUPER_ADMIN',
-      email: 'fake@restogest.test',
-    });
-    const spoofAdminRes = await api('/api/admin/establishments', { token: spoofed.token });
-    expect(spoofAdminRes.status).toBe(403);
-    const spoofSubRes = await api('/api/subscriptions/admin/overview', { token: spoofed.token });
-    expect(spoofSubRes.status).toBe(403);
+    const spoofed = generateSessionToken(userId, companyId, { role: 'SUPER_ADMIN', email: 'fake@restogest.test' });
+    expect((await hostRequest(baseUrl, '/api/admin/establishments', { headers: { Authorization: `Bearer ${spoofed.token}` } })).status).toBe(401);
+    expect((await api('/api/auth/me', { token: spoofed.token })).status).toBe(401);
   });
 
-  it('3. Autorise exclusivement le Propriétaire (/admin) : gestion établissements, utilisateurs, journaux & suspension immédiate', async () => {
-    const { config } = await import('../src/config/env.js');
-
+  it('3. Administration : gestion établissements, utilisateurs, journaux & suspension immédiate (session nominative + code)', async () => {
     // Créer un établissement cible pour tester suspension & réactivation
     const targetEmail = `target-suspend-${Date.now()}@restogest.test`;
     const reg = await api('/api/auth/register', {
@@ -193,54 +187,37 @@ describe('Phase 6 — Sécurité HTTP, Rate-Limiting & Contrôle Exclusif Propri
     const targetToken = reg.body.data.token as string;
     const targetCompanyId = reg.body.data.companyId as string;
 
-    // Connexion exclusive du Propriétaire avec ses identifiants actuels (cookie HttpOnly + CSRF)
-    const loginRes = await api('/api/admin/auth/login', {
-      method: 'POST',
-      body: {
-        email: config.superAdmin.email,
-        password: config.superAdmin.password,
-      },
-    });
-    expect(loginRes.status).toBe(200);
-    expect(loginRes.body.data.user.role).toBe('SUPER_ADMIN');
-
-    const adminCookie = loginRes.setCookies.find((c) => c.startsWith('restogest_admin_session='))?.split(';')[0];
-    const csrfCookie = loginRes.setCookies.find((c) => c.startsWith('restogest_csrf='))?.split(';')[0];
-    expect(adminCookie).toBeTruthy();
-    expect(csrfCookie).toBeTruthy();
-    const csrfVal = decodeURIComponent(csrfCookie!.split('=')[1]);
-    const cookieHeader = `${adminCookie}; ${csrfCookie}`;
-
-    // Accès complet via cookie HttpOnly
-    const meRes = await api('/api/admin/auth/me', { headers: { Cookie: cookieHeader } });
+    const admin = await adminTestSession(baseUrl, adminPoolRef!, { autoConfirm: false });
+    const meRes = await admin.api('/api/admin/auth/me');
     expect(meRes.status).toBe(200);
-    expect(meRes.body.data.user.role).toBe('SUPER_ADMIN');
+    expect(meRes.body.data.state).toBe('active');
 
-    const estRes = await api('/api/admin/establishments', { headers: { Cookie: cookieHeader } });
+    const estRes = await admin.api('/api/admin/establishments');
     expect(estRes.status).toBe(200);
     expect(estRes.body.data.some((c: any) => c.id === targetCompanyId)).toBe(true);
 
-    const usersRes = await api('/api/admin/users', { headers: { Cookie: cookieHeader } });
+    const usersRes = await admin.api('/api/admin/users');
     expect(usersRes.status).toBe(200);
     const listedUser = usersRes.body.data.find((u: any) => u.email === targetEmail);
     expect(listedUser).toBeTruthy();
     expect(listedUser.password_hash).toBeUndefined();
 
-    const overviewRes = await api('/api/subscriptions/admin/overview', { headers: { Cookie: cookieHeader } });
-    expect(overviewRes.status).toBe(200);
+    expect((await admin.api('/api/admin/finance/overview')).status).toBe(200);
 
-    // Suspension de l'établissement (doit exiger CSRF avec cookie, puis révoquer immédiatement la session du restaurateur)
-    const noCsrfSuspend = await api(`/api/admin/establishments/${targetCompanyId}/status`, {
+    // Suspension : CSRF de l'administration exigé, puis code de reconfirmation
+    const noCsrfSuspend = await admin.raw(`/api/admin/establishments/${targetCompanyId}/status`, {
       method: 'POST',
-      headers: { Cookie: cookieHeader },
+      headers: { 'X-CSRF-Token': '' },
       body: { isActive: false },
     });
     expect(noCsrfSuspend.status).toBe(403);
+    const noCode = await admin.raw(`/api/admin/establishments/${targetCompanyId}/status`, { method: 'POST', body: { isActive: false } });
+    expect(noCode.status).toBe(428);
 
-    const suspendRes = await api(`/api/admin/establishments/${targetCompanyId}/status`, {
+    const suspendRes = await admin.raw(`/api/admin/establishments/${targetCompanyId}/status`, {
       method: 'POST',
-      headers: { Cookie: cookieHeader, 'X-CSRF-Token': csrfVal },
       body: { isActive: false, reason: 'Test suspension' },
+      confirm: await freshCode(adminPoolRef!, admin.admin),
     });
     expect(suspendRes.status).toBe(200);
     expect(suspendRes.body.data.isActive).toBe(false);
@@ -249,26 +226,29 @@ describe('Phase 6 — Sécurité HTTP, Rate-Limiting & Contrôle Exclusif Propri
     const kickedRes = await api('/api/auth/me', { token: targetToken });
     expect(kickedRes.status).toBe(401);
 
-    // Réactivation de l'établissement
-    const reactivateRes = await api(`/api/admin/establishments/${targetCompanyId}/status`, {
+    const reactivateRes = await admin.raw(`/api/admin/establishments/${targetCompanyId}/status`, {
       method: 'POST',
-      headers: { Cookie: cookieHeader, 'X-CSRF-Token': csrfVal },
       body: { isActive: true, reason: 'Test réactivation' },
+      confirm: await freshCode(adminPoolRef!, admin.admin),
     });
     expect(reactivateRes.status).toBe(200);
     expect(reactivateRes.body.data.isActive).toBe(true);
 
-    // Vérification des journaux d'activité (aucun secret exposé)
-    const logsRes = await api('/api/admin/audit-logs?limit=50', { headers: { Cookie: cookieHeader } });
+    // Journaux d'activité (aucun secret exposé) ; côté restaurant, l'auteur est « Support MyRestoGest »
+    const logsRes = await admin.api('/api/admin/audit-logs?limit=50');
     expect(logsRes.status).toBe(200);
-    expect(Array.isArray(logsRes.body.data)).toBe(true);
-    expect(logsRes.body.data.some((l: any) => l.action === 'SUPER_ADMIN_ESTABLISHMENT_SUSPENDED')).toBe(true);
+    const suspended = logsRes.body.data.find((l: any) => l.action === 'SUPER_ADMIN_ESTABLISHMENT_SUSPENDED');
+    expect(suspended).toBeTruthy();
+    expect(suspended.new_values.actor).toBe('Support MyRestoGest');
     const serialized = JSON.stringify(logsRes.body.data);
     expect(serialized).not.toContain('password_hash');
-    expect(serialized).not.toContain(config.superAdmin.password);
+    expect(serialized).not.toContain(admin.admin.password);
+    // Journal administrateur : l'administrateur nommé
+    const j = await admin.api('/api/admin/journal?action=platform.establishment.status');
+    expect(j.body.data.filter((r: any) => r.admin_email === admin.admin.email && r.step_up === 'code')).toHaveLength(2);
   });
 
-  it('4. Applique le rate-limiting (5 échecs / 15 min -> HTTP 429) sur /api/auth/login et /api/admin/auth/login', async () => {
+  it('4. Limite les échecs : 5 / 15 min (429) sur /api/auth/login ; compteur en base (verrouillage) sur l’administration', async () => {
     // 4a. Login client : 5 tentatives échouées -> 401 générique, 6e -> 429
     const testEmail = 'brute-client@restogest.test';
     for (let i = 0; i < 5; i++) {
@@ -286,21 +266,14 @@ describe('Phase 6 — Sécurité HTTP, Rate-Limiting & Contrôle Exclusif Propri
     expect(blockedClient.status).toBe(429);
     expect(blockedClient.headers.get('retry-after')).toBeTruthy();
 
-    // 4b. Login Super-Admin : 5 tentatives échouées -> 401 générique, 6e -> 429
-    const adminEmail = 'brute-admin@restogest.test';
-    for (let i = 0; i < 5; i++) {
-      const r = await api('/api/admin/auth/login', {
-        method: 'POST',
-        body: { email: adminEmail, password: 'BadAdminPassword!' },
-      });
+    // 4b. Administration : 10 échecs en 15 min → connexion bloquée (423), compteur partagé en base
+    const adminEmail = `brute-admin-${Date.now()}@restogest.test`;
+    for (let i = 0; i < 10; i++) {
+      const r = await hostRequest(baseUrl, '/api/admin/auth/login', { method: 'POST', body: { email: adminEmail, password: 'BadAdminPassword!' } });
       expect(r.status).toBe(401);
     }
-    const blockedAdmin = await api('/api/admin/auth/login', {
-      method: 'POST',
-      body: { email: adminEmail, password: 'BadAdminPassword!' },
-    });
-    expect(blockedAdmin.status).toBe(429);
-    expect(blockedAdmin.headers.get('retry-after')).toBeTruthy();
+    const blockedAdmin = await hostRequest(baseUrl, '/api/admin/auth/login', { method: 'POST', body: { email: adminEmail, password: 'BadAdminPassword!' } });
+    expect(blockedAdmin.status).toBe(423);
   });
 
   it('5. Masque les détails SQL et stack traces dans les erreurs en production', () => {

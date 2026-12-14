@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Server } from 'node:http';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { AdminTestSession, adminTestSession } from './helpers/admin-session.js';
 import type { IDbPool } from '../src/db/pool.js';
 
 let server: Server;
@@ -474,24 +475,16 @@ describe('RESTOGEST V1.2 — Extension Menu Digital QR Code, Caisse/Stocks & Fin
     expect(Number(dupWh.body.data.transaction.webhook_confirmations_count)).toBe(2);
 
     // Un gérant d'établissement ne doit PAS pouvoir accéder à l'espace Super-Admin
+    // Super-Admin lot 1 : sur le domaine principal, l'administration n'existe pas (404).
     const forbiddenRes = await api('/api/subscriptions/admin/overview', { token: tokenA });
-    expect(forbiddenRes.status).toBe(403);
+    expect(forbiddenRes.status).toBe(404);
 
     // Authentification exclusive Super-Admin (/api/admin/auth/login)
-    const adminLoginRes = await api('/api/admin/auth/login', {
-      method: 'POST',
-      body: {
-        email: process.env.SUPER_ADMIN_EMAIL || 'admin@myrestogest.com',
-        password: process.env.SUPER_ADMIN_PASSWORD || 'RestoGestAdmin2026!',
-      },
-    });
-    expect(adminLoginRes.status).toBe(200);
-    const superAdminToken = adminLoginRes.body.data.token;
+    const superAdminToken = await adminTestSession(baseUrl, adminPoolRef!);
 
     // Espace Super-Admin « Finances RESTOGEST » : KPIs, Payouts & Prolongation auditée
-    const payoutRes = await api('/api/subscriptions/admin/payouts', {
+    const payoutRes = await superAdminToken.api('/api/subscriptions/admin/payouts', {
       method: 'POST',
-      token: superAdminToken,
       body: {
         paymentProvider: 'PayDunya',
         destinationAccount: 'UBA Dakar SN08...',
@@ -505,7 +498,7 @@ describe('RESTOGEST V1.2 — Extension Menu Digital QR Code, Caisse/Stocks & Fin
     expect(payoutRes.status).toBe(201);
     expect(Number(payoutRes.body.data.net_settled_amount)).toBe(49000);
 
-    const overviewRes = await api('/api/subscriptions/admin/overview', { token: superAdminToken });
+    const overviewRes = await superAdminToken.api('/api/subscriptions/admin/overview', {});
     expect(overviewRes.status).toBe(200);
     expect(Number(overviewRes.body.data.kpis.confirmedGrossRevenue)).toBeGreaterThan(0);
     expect(Number(overviewRes.body.data.kpis.settledPayoutsTotal)).toBeGreaterThanOrEqual(49000);

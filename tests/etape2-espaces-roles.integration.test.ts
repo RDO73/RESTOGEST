@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AdminTestSession, adminTestSession } from './helpers/admin-session.js';
 import type { IDbPool } from '../src/db/pool.js';
 import { withFirstLogin } from './helpers/first-login.js';
 
@@ -654,17 +655,10 @@ describe('DEMO et Super-Admin', () => {
   });
 
   it('les écrans Super-Admin autrefois en requêtes parallèles répondent (garde de séquence actif en test)', async () => {
-    const res = await api('/api/admin/auth/login', {
-      method: 'POST',
-      body: {
-        email: process.env.SUPER_ADMIN_EMAIL || 'admin@myrestogest.com',
-        password: process.env.SUPER_ADMIN_PASSWORD || 'RestoGestAdmin2026!',
-      },
-    });
-    expect(res.status).toBe(200);
-    const admin = res.body.data.token;
-    expect((await api('/api/admin/alerts', { token: admin })).status).toBe(200);
-    const detail = await api(`/api/admin/establishments/${companyA}`, { token: admin });
+    // Super-Admin lot 1 : session d'administration nominative (mot de passe + code), domaine d'administration.
+    const admin = await adminTestSession(baseUrl, adminPoolRef!);
+    expect((await admin.api('/api/admin/alerts', {})).status).toBe(200);
+    const detail = await admin.api(`/api/admin/establishments/${companyA}`, {});
     expect(detail.status).toBe(200);
     expect(detail.body.data.users.length).toBeGreaterThan(1);
   });

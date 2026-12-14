@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Server } from 'node:http';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { AdminTestSession, adminTestSession } from './helpers/admin-session.js';
 import type { IDbPool } from '../src/db/pool.js';
 import { withFirstLogin } from './helpers/first-login.js';
 
@@ -18,7 +19,7 @@ let baseUrl = '';
 let tempDataDir: string | null = null;
 let adminPoolRef: IDbPool | null = null;
 let appPoolRef: IDbPool | null = null;
-let superAdminToken = '';
+let superAdminToken: AdminTestSession;
 let superAdminEmail = '';
 
 async function apiRaw(
@@ -79,16 +80,9 @@ beforeAll(async () => {
     });
   });
 
-  const adminLogin = await api('/api/admin/auth/login', {
-    method: 'POST',
-    body: {
-      email: config.superAdmin.email,
-      password: config.superAdmin.password,
-    },
-  });
-  expect(adminLogin.status).toBe(200);
-  superAdminToken = adminLogin.body.data.token;
-  superAdminEmail = config.superAdmin.email;
+  // Super-Admin lot 1 : session d'administration nominative (mot de passe + code), domaine d'administration.
+  superAdminToken = await adminTestSession(baseUrl, adminPoolRef!);
+  superAdminEmail = String(config.legacySuperAdmin.email);
 }, 30000);
 
 afterAll(async () => {
@@ -443,9 +437,8 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
     expect(getSub.body.data.subscription.isReadOnly).toBe(true);
 
     // 2f. Prolongation exceptionnelle par le Super-Admin -> réactive immédiatement l'essai et est journalisée dans audit_logs
-    const extendRes = await api(`/api/subscriptions/admin/subscriptions/${registeredSubId}/status`, {
+    const extendRes = await superAdminToken.api(`/api/subscriptions/admin/subscriptions/${registeredSubId}/status`, {
       method: 'POST',
-      token: superAdminToken,
       body: {
         status: 'trial',
         extendDays: 7,
@@ -522,12 +515,11 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
       token: registeredToken,
       body: { note: 'Tentative auto-validation illégale' },
     });
-    expect(selfConfirm.status).toBe(403);
+    expect(selfConfirm.status).toBe(404); // Super-Admin lot 1 : l'administration n'existe pas sur le domaine principal
 
     // 3c. Validation par le Super-Admin -> active l'abonnement ESSENTIEL et rétablit immédiatement les droits d'écriture
-    const adminConfirm1 = await api(`/api/subscriptions/admin/transactions/${pendingTxId}/confirm`, {
+    const adminConfirm1 = await superAdminToken.api(`/api/subscriptions/admin/transactions/${pendingTxId}/confirm`, {
       method: 'POST',
-      token: superAdminToken,
       body: { note: 'Paiement Wave vérifié par Super-Admin' },
     });
     expect(adminConfirm1.status).toBe(200);
@@ -538,9 +530,8 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
     const periodEndAfterFirstConfirm = adminConfirm1.body.data.subscription.current_period_end;
 
     // 3d. Double validation sur la même transaction -> idempotente (alreadyConfirmed: true, pas de double prolongation)
-    const adminConfirm2 = await api(`/api/subscriptions/admin/transactions/${pendingTxId}/confirm`, {
+    const adminConfirm2 = await superAdminToken.api(`/api/subscriptions/admin/transactions/${pendingTxId}/confirm`, {
       method: 'POST',
-      token: superAdminToken,
       body: { note: 'Double clic Super-Admin' },
     });
     expect(adminConfirm2.status).toBe(200);
@@ -721,9 +712,8 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
     expect(prod100Replaced.status).toBe(201);
 
     // --- E. PASSAGE À LA FORMULE PRO (maxUsers = 10, maxTables = 50, maxProducts = 500, maxLocations = 1) ---
-    await api(`/api/subscriptions/admin/subscriptions/${registeredSubId}/status`, {
+    await superAdminToken.api(`/api/subscriptions/admin/subscriptions/${registeredSubId}/status`, {
       method: 'POST',
-      token: superAdminToken,
       body: {
         status: 'active',
         planCode: 'PRO',
@@ -782,9 +772,8 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
     expect(secondSitePro.body.error.resourceType).toBe('locations');
 
     // --- F. PASSAGE À LA FORMULE ENTREPRISE (maxLocations = 10, maxUsers = 999, maxTables = 999, maxProducts = 9999) ---
-    await api(`/api/subscriptions/admin/subscriptions/${registeredSubId}/status`, {
+    await superAdminToken.api(`/api/subscriptions/admin/subscriptions/${registeredSubId}/status`, {
       method: 'POST',
-      token: superAdminToken,
       body: {
         status: 'active',
         planCode: 'ENTREPRISE',
@@ -1233,7 +1222,7 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
          WHERE company_id = ANY($1::uuid[])`,
         [createdChildSiteIds]
       ),
-      api('/api/subscriptions/admin/overview', { token: superAdminToken }),
+      superAdminToken.api('/api/subscriptions/admin/overview', {}),
     ]);
     expect(childTxCount.rows[0].cnt).toBe(0);
     expect(childInvCount.rows[0].cnt).toBe(0);
@@ -1261,9 +1250,8 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
     expect(site3Sub.body.data.subscription.isReadOnly).toBe(false);
 
     // 7f. Lorsque l'abonnement principal expire ou est suspendu, les sites secondaires basculent immédiatement en Lecture Seule !
-    await api(`/api/subscriptions/admin/subscriptions/${registeredSubId}/status`, {
+    await superAdminToken.api(`/api/subscriptions/admin/subscriptions/${registeredSubId}/status`, {
       method: 'POST',
-      token: superAdminToken,
       body: {
         status: 'expired',
         reason: 'Simulation expiration abonnement principal Entreprise',
@@ -1279,9 +1267,8 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
     expect(blockedOnChildSite.body.error.code).toBe('SUBSCRIPTION_EXPIRED_READ_ONLY');
 
     // Vérifier aussi le statut 'suspended' sur l'abonnement principal
-    await api(`/api/subscriptions/admin/subscriptions/${registeredSubId}/status`, {
+    await superAdminToken.api(`/api/subscriptions/admin/subscriptions/${registeredSubId}/status`, {
       method: 'POST',
-      token: superAdminToken,
       body: {
         status: 'suspended',
         reason: 'Simulation suspension abonnement principal Entreprise',
@@ -1351,9 +1338,8 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
 
     // 7h. Changement de formule de l'abonnement principal (ENTREPRISE -> PRO) :
     // Le site secondaire reflète immédiatement la formule PRO et ses quotas (maxUsers: 10, maxTables: 50, maxProducts: 500)
-    await api(`/api/subscriptions/admin/subscriptions/${registeredSubId}/status`, {
+    await superAdminToken.api(`/api/subscriptions/admin/subscriptions/${registeredSubId}/status`, {
       method: 'POST',
-      token: superAdminToken,
       body: {
         status: 'active',
         planCode: 'PRO',

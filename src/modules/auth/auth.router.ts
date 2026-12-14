@@ -37,6 +37,7 @@ import {
   setSessionCookie,
 } from '../../auth/jwt.js';
 import { requireAuth } from '../../middlewares/auth-middleware.js';
+import { restaurantSessionDevice } from '../../admin/device.js';
 import {
   checkLoginRateLimit,
   recordLoginFailure,
@@ -301,9 +302,9 @@ authRouter.post('/register', guard.public('inscription d’un nouvel établissem
 
     // Insertion du token_hash dans user_sessions via adminPool
     await adminPool.query(
-      `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at)
-       VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours')`,
-      [user_id, company_id, session.tokenHash]
+      `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at, last_seen_at, user_agent_short, ip_hash, device_label)
+       VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours', NOW(), $4, public.app_ip_hash($5), $6)`,
+      [user_id, company_id, session.tokenHash, ...restaurantSessionDevice(req)]
     );
 
     setSessionCookie(res, session.token);
@@ -435,9 +436,9 @@ authRouter.post('/login', guard.public('connexion (limitation de débit)'), chec
     });
 
     await adminPool.query(
-      `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at)
-       VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours')`,
-      [user.id, targetCompanyId, session.tokenHash]
+      `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at, last_seen_at, user_agent_short, ip_hash, device_label)
+       VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours', NOW(), $4, public.app_ip_hash($5), $6)`,
+      [user.id, targetCompanyId, session.tokenHash, ...restaurantSessionDevice(req)]
     );
 
     try {
@@ -744,9 +745,9 @@ authRouter.post('/switch-establishment', requireAuth, guard.auth('bascule : affe
       });
 
       await client.query(
-        `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at)
-         VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours')`,
-        [auth.userId, targetCompanyId, session.tokenHash]
+        `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at, last_seen_at, user_agent_short, ip_hash, device_label)
+         VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours', NOW(), $4, public.app_ip_hash($5), $6)`,
+        [auth.userId, targetCompanyId, session.tokenHash, ...restaurantSessionDevice(req)]
       );
       await client.query(
         `UPDATE public.user_sessions SET revoked_at = NOW()
@@ -1316,9 +1317,9 @@ authRouter.post('/pin-switch', requireAuth, guard.auth('bascule par PIN : règle
     });
 
     await adminPool.query(
-      `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at)
-       VALUES ($1, $2, $3, NOW() + INTERVAL '12 hours')`,
-      [m.id, companyId, session.tokenHash]
+      `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at, last_seen_at, user_agent_short, ip_hash, device_label)
+       VALUES ($1, $2, $3, NOW() + INTERVAL '12 hours', NOW(), $4, public.app_ip_hash($5), $6)`,
+      [m.id, companyId, session.tokenHash, ...restaurantSessionDevice(req)]
     );
 
     await adminPool.query(

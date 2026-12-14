@@ -152,7 +152,7 @@
       </p>
       <ul>
         <li><code>restogest_session</code> : cookie technique <code>HttpOnly</code> et <code>SameSite=Strict</code> maintenant la session authentifiée de l’utilisateur d’un établissement (durée : 24 heures) ;</li>
-        <li><code>restogest_admin_session</code> : cookie technique <code>HttpOnly</code> et <code>SameSite=Strict</code> réservé à la session d’administration du propriétaire sur <code>/admin</code> (durée : 24 heures) ;</li>
+        <li><code>__Host-rg_admin</code> et <code>__Host-rg_admin_csrf</code> : cookies techniques <code>Secure</code> et <code>SameSite=Strict</code> (le premier <code>HttpOnly</code>) réservés à l’équipe d’administration de MyRestoGest, déposés uniquement sur le domaine d’administration dédié et jamais sur celui des établissements (durée : 30 minutes d’inactivité, 8 heures au maximum) ;</li>
         <li><code>restogest_csrf</code> : cookie technique <code>SameSite=Strict</code> servant exclusivement à la protection contre les requêtes falsifiées inter-sites (CSRF) ;</li>
         <li><strong>Stockage local fonctionnel du navigateur (<code>localStorage</code>) :</strong>
           <ul>

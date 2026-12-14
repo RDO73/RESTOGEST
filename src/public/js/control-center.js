@@ -738,7 +738,7 @@ function openSessionsModal(state, h, userId, name) {
         sessions.length === 0
           ? '<p class="muted-text" style="margin:0;">Aucune session ouverte.</p>'
           : `<ul class="cc-list">${sessions
-              .map((x) => `<li><strong>${esc(x.companyName)}</strong> — ouverte le ${esc(fmtDate(x.openedAt))}${x.current ? ' <span class="status-pill status-open">cette session</span>' : ''}</li>`)
+              .map((x) => `<li><strong>${esc(x.companyName)}</strong> — ${esc(x.device || 'Appareil inconnu')}<br><span class="muted-text" style="font-size:12px;">Ouverte le ${esc(fmtDate(x.openedAt))} · dernière activité ${esc(fmtDate(x.lastSeenAt || x.openedAt))}</span>${x.current ? ' <span class="status-pill status-open">cette session</span>' : ''}</li>`)
               .join('')}</ul>`
       }
       <div style="display:flex;gap:8px;justify-content:flex-end;">

@@ -313,7 +313,8 @@ export function hasPermission(
   required: PermissionKey | PermissionKey[],
   role?: string
 ): boolean {
-  if (String(role || '').toUpperCase() === 'SUPER_ADMIN') return true;
+  // Super-Admin lot 1 (S3) : le rôle SUPER_ADMIN n'ouvre aucune permission des restaurants.
+  if (String(role || '').toUpperCase() === 'SUPER_ADMIN') return false;
   if (!permissions || typeof permissions !== 'object') return false;
   if (permissions.all === true) return true;
   const effective = expandImpliedPermissions(permissions);

@@ -1,6 +1,14 @@
-import { attachServerFieldErrors, esc, fmtDate, fmtMoney, getCsrfToken, showToast } from './api.js';
-import './form-errors.js';
-import { setPasswordVisibility } from './password-toggle.js';
+import { esc, fmtDate, fmtMoney, showToast } from '/js/api.js';
+import '/js/form-errors.js';
+import { setPasswordVisibility } from '/js/password-toggle.js';
+import {
+  renderJournalPage,
+  renderSecurityPage,
+  saFetch,
+  setAuthLostHandler,
+  showView,
+  startEnrollment,
+} from '/admin-core.js';
 
 // Nettoyage de l'ancien jeton localStorage (migration vers cookie HttpOnly)
 try {
@@ -40,55 +48,47 @@ function closeSaModal() {
   if (bodyEl) bodyEl.innerHTML = '';
 }
 
-async function saFetch(url, opts = {}) {
-  const method = (opts.method || 'GET').toUpperCase();
-  const headers = { ...(opts.headers || {}) };
-  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-    const csrf = getCsrfToken();
-    if (csrf) headers['X-CSRF-Token'] = csrf;
-  }
-
-  let res;
-  try {
-    res = await fetch(url, {
-      method,
-      credentials: 'same-origin',
-      headers,
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-    });
-  } catch {
-    throw new Error('Impossible de joindre le serveur MyRestoGest. Vérifiez votre connexion internet.');
-  }
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 401 || res.status === 403) {
-      if (!opts.skipAuthReset) {
-        setAdminToken(null);
-        showLoginView();
-      }
-    }
-    const err = new Error((Array.isArray(data?.fields) && data.fields[0]?.message) || data?.error?.message || data?.error || 'Erreur serveur');
-    err.status = res.status;
-    if (res.status < 500) attachServerFieldErrors(err, data);
-    throw err;
-  }
-  return data;
-}
-
 function setAdminToken(active) {
   state.authenticated = Boolean(active);
 }
 
 function showLoginView() {
-  document.getElementById('admin-login-view')?.classList.remove('hidden');
-  document.getElementById('admin-app-view')?.classList.add('hidden');
+  setAdminToken(null);
+  showView('admin-login-view');
 }
 
 function showAppView() {
-  document.getElementById('admin-login-view')?.classList.add('hidden');
-  document.getElementById('admin-app-view')?.classList.remove('hidden');
+  showView('admin-app-view');
+}
+
+// Super-Admin lot 1 : session perdue (expirée, inactive, révoquée) → retour à l'écran de connexion.
+setAuthLostHandler(() => {
+  showLoginView();
+});
+
+/** Pages : tableau de bord, sécurité du compte (#securite), journal administrateur (#journal). */
+async function openPage(page) {
+  const root = document.getElementById('admin-main-content');
+  if (!root) return;
+  if (page === 'security') {
+    if (location.hash !== '#securite') history.replaceState(null, '', '#securite');
+    await renderSecurityPage(root);
+    return;
+  }
+  if (page === 'journal') {
+    if (location.hash !== '#journal') history.replaceState(null, '', '#journal');
+    await renderJournalPage(root);
+    return;
+  }
+  if (location.hash) history.replaceState(null, '', location.pathname);
+  await loadAdminData();
+}
+
+async function enterApp() {
+  setAdminToken(true);
+  showAppView();
+  const hash = location.hash;
+  await openPage(hash === '#securite' ? 'security' : hash === '#journal' ? 'journal' : 'dashboard');
 }
 
 function statusPill(status) {
@@ -122,7 +122,7 @@ async function loadAdminData() {
   }
   try {
     const settled = await Promise.allSettled([
-      saFetch(`/api/subscriptions/admin/overview?countryCode=${encodeURIComponent(state.countryFilter)}`),
+      saFetch(`/api/admin/finance/overview?countryCode=${encodeURIComponent(state.countryFilter)}`),
       saFetch(`/api/admin/establishments?countryCode=${encodeURIComponent(state.countryFilter)}&status=${encodeURIComponent(state.statusFilter)}`),
       saFetch(`/api/admin/users?countryCode=${encodeURIComponent(state.countryFilter)}`),
       saFetch('/api/admin/audit-logs?limit=100'),
@@ -278,7 +278,7 @@ async function openEstablishmentDetail(companyId) {
 
     document.getElementById('sa-det-extend')?.addEventListener('click', async () => {
       try {
-        await saFetch(`/api/subscriptions/admin/subscriptions/${est.subscription_id}/status`, {
+        await saFetch(`/api/admin/finance/subscriptions/${est.subscription_id}/status`, {
           method: 'POST',
           body: { status: 'active', extendDays: 30, reason: 'Activation +30j depuis fiche /admin' },
         });
@@ -825,7 +825,7 @@ function renderAdminDashboard() {
   root.querySelectorAll('[data-adm-confirm]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       try {
-        await saFetch(`/api/subscriptions/admin/transactions/${btn.dataset.admConfirm}/confirm`, {
+        await saFetch(`/api/admin/finance/transactions/${btn.dataset.admConfirm}/confirm`, {
           method: 'POST',
           body: { note: 'Validé depuis Super-Admin /admin' },
         });
@@ -840,7 +840,7 @@ function renderAdminDashboard() {
   root.querySelectorAll('[data-adm-reject]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       try {
-        await saFetch(`/api/subscriptions/admin/transactions/${btn.dataset.admReject}/reject`, {
+        await saFetch(`/api/admin/finance/transactions/${btn.dataset.admReject}/reject`, {
           method: 'POST',
           body: { reason: 'Paiement non reçu ou référence invalide' },
         });
@@ -855,7 +855,7 @@ function renderAdminDashboard() {
   root.querySelectorAll('[data-adm-activate-sub]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       try {
-        await saFetch(`/api/subscriptions/admin/subscriptions/${btn.dataset.admActivateSub}/status`, {
+        await saFetch(`/api/admin/finance/subscriptions/${btn.dataset.admActivateSub}/status`, {
           method: 'POST',
           body: { status: 'active', extendDays: 30, reason: 'Activation manuelle (+30j) depuis /admin' },
         });
@@ -872,7 +872,7 @@ function renderAdminDashboard() {
       const ok = window.confirm('Confirmer la mise en statut « Expiré » pour cet établissement ?');
       if (!ok) return;
       try {
-        await saFetch(`/api/subscriptions/admin/subscriptions/${btn.dataset.admExpireSub}/status`, {
+        await saFetch(`/api/admin/finance/subscriptions/${btn.dataset.admExpireSub}/status`, {
           method: 'POST',
           body: { status: 'expired', reason: 'Marqué expiré depuis /admin' },
         });
@@ -976,7 +976,7 @@ function renderAdminDashboard() {
     try {
       const rate = Number(document.getElementById('sa-fx-rate').value);
       const source = document.getElementById('sa-fx-source').value.trim();
-      await saFetch('/api/subscriptions/admin/exchange-rates', {
+      await saFetch('/api/admin/finance/exchange-rates', {
         method: 'PUT',
         body: { baseCurrency: 'XOF', targetCurrency: 'GNF', rate, source },
       });
@@ -994,7 +994,7 @@ function renderAdminDashboard() {
       const planCode = document.getElementById('sa-cp-plan').value;
       const localPrice = Number(document.getElementById('sa-cp-price').value);
       const currencyCode = countryCode === 'GN' ? 'GNF' : 'XOF';
-      await saFetch('/api/subscriptions/admin/country-prices', {
+      await saFetch('/api/admin/finance/country-prices', {
         method: 'PUT',
         body: {
           countryCode,
@@ -1050,10 +1050,16 @@ document.getElementById('admin-login-form')?.addEventListener('submit', async (e
         password: document.getElementById('sa-password').value,
       },
     });
-    setAdminToken(res.data.token);
-    showAppView();
-    await loadAdminData();
-    showToast('Bienvenue dans votre Espace Propriétaire', 'success');
+    document.getElementById('sa-password').value = '';
+    if (res.data.state === 'enroll') {
+      startEnrollment(() => {
+        showToast('Double authentification activée.', 'success');
+        enterApp();
+      });
+    } else {
+      showView('admin-mfa-view');
+      document.getElementById('sa-mfa-code')?.focus();
+    }
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -1064,7 +1070,40 @@ document.getElementById('admin-login-form')?.addEventListener('submit', async (e
   }
 });
 
-document.getElementById('btn-sa-refresh')?.addEventListener('click', () => loadAdminData());
+document.getElementById('admin-mfa-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = document.getElementById('sa-mfa-code');
+  const btn = e.target.querySelector('button[type="submit"]');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await saFetch('/api/admin/auth/mfa', { method: 'POST', skipAuthReset: true, body: { code: input.value.trim() } });
+    input.value = '';
+    if (res.data.remainingRecoveryCodes !== null && res.data.remainingRecoveryCodes !== undefined) {
+      showToast(`Code de secours utilisé : il vous en reste ${res.data.remainingRecoveryCodes}.`, 'info');
+    }
+    await enterApp();
+  } catch (err) {
+    input.value = '';
+    showToast(err.message, 'error');
+    if (err.code === 'ADMIN_CHALLENGE_EXPIRED' || err.code === 'ADMIN_AUTH_REQUIRED' || err.code === 'ADMIN_ACCOUNT_LOCKED') showLoginView();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+document.getElementById('btn-sa-mfa-cancel')?.addEventListener('click', async () => {
+  try {
+    await saFetch('/api/admin/auth/logout', { method: 'POST', skipAuthReset: true });
+  } catch {
+    // ignore
+  }
+  showLoginView();
+});
+
+document.getElementById('btn-sa-refresh')?.addEventListener('click', () => openPage('dashboard'));
+document.getElementById('btn-sa-dashboard')?.addEventListener('click', () => openPage('dashboard'));
+document.getElementById('btn-sa-security')?.addEventListener('click', () => openPage('security'));
+document.getElementById('btn-sa-journal')?.addEventListener('click', () => openPage('journal'));
 document.getElementById('btn-sa-logout')?.addEventListener('click', async () => {
   try {
     await saFetch('/api/admin/auth/logout', { method: 'POST', skipAuthReset: true });
@@ -1073,18 +1112,27 @@ document.getElementById('btn-sa-logout')?.addEventListener('click', async () => 
   }
   setAdminToken(null);
   showLoginView();
-  showToast('Déconnecté de l’espace Super-Admin', 'info');
+  showToast('Déconnecté de l’administration', 'info');
 });
 
 async function init() {
   try {
-    await saFetch('/api/admin/auth/me', { skipAuthReset: true });
-    setAdminToken(true);
-    showAppView();
-    await loadAdminData();
-    return;
+    const me = await saFetch('/api/admin/auth/me', { skipAuthReset: true });
+    const st = me.data?.state;
+    if (st === 'active') {
+      await enterApp();
+      return;
+    }
+    if (st === 'pending_mfa') {
+      showView('admin-mfa-view');
+      return;
+    }
+    if (st === 'enroll') {
+      startEnrollment(() => enterApp());
+      return;
+    }
   } catch {
-    setAdminToken(null);
+    // pas de session
   }
   showLoginView();
 }

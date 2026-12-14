@@ -4,14 +4,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Espace Propriétaire / Super-Admin — MyRestoGest</title>
+  <title>Administration — MyRestoGest</title>
+  <meta name="referrer" content="no-referrer" />
   <meta name="robots" content="noindex, nofollow" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
-    rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
   <style>
     .admin-shell {
@@ -31,6 +27,42 @@
       border: 1px solid var(--border);
       border-radius: 16px;
       margin-bottom: 20px;
+    }
+
+    .admin-code-input {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 22px;
+      letter-spacing: 6px;
+      text-align: center;
+    }
+
+    .admin-recovery-list {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px 16px;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 15px;
+      padding: 12px;
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+      margin: 12px 0;
+    }
+
+    .admin-qr {
+      display: block;
+      margin: 12px auto;
+      background: #fff;
+      padding: 8px;
+      border-radius: 8px;
+    }
+
+    .admin-secret-text {
+      font-family: ui-monospace, Consolas, monospace;
+      word-break: break-all;
+      font-size: 13px;
+      padding: 8px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.05);
     }
 
     .admin-login-box {
@@ -71,10 +103,24 @@
       <button type="submit" class="btn btn-primary btn-full">Connexion Espace Propriétaire</button>
     </form>
 
-    <div style="margin-top:16px;text-align:center;">
-      <a href="/" class="link-btn" style="text-decoration:none;">← Retour à l'accueil MyRestoGest</a>
-    </div>
   </div>
+
+  <!-- ÉTAPE 2 : CODE DE DOUBLE AUTHENTIFICATION -->
+  <div id="admin-mfa-view" class="admin-login-box hidden">
+    <h2 style="margin:0 0 6px;">Double authentification</h2>
+    <p class="muted-text" style="margin:0 0 16px;font-size:13px;">Saisissez le code à 6 chiffres de votre application d’authentification, ou un code de secours (XXXX-XXXX-XX).</p>
+    <form id="admin-mfa-form" class="form-stack">
+      <div class="field">
+        <label for="sa-mfa-code">Code</label>
+        <input id="sa-mfa-code" data-field="code" class="admin-code-input" type="text" inputmode="text" autocomplete="one-time-code" maxlength="12" required placeholder="123456" />
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Valider</button>
+      <button type="button" id="btn-sa-mfa-cancel" class="btn btn-outline btn-full">Annuler</button>
+    </form>
+  </div>
+
+  <!-- PREMIER ENRÔLEMENT OBLIGATOIRE -->
+  <div id="admin-enroll-view" class="admin-login-box hidden" style="max-width:520px;"></div>
 
   <!-- TABLEAU DE BORD SUPER-ADMIN -->
   <div id="admin-app-view" class="admin-shell hidden">
@@ -89,7 +135,9 @@
         </div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <a href="/" class="btn btn-outline btn-sm">🌐 Accueil Site</a>
+        <button id="btn-sa-dashboard" type="button" class="btn btn-outline btn-sm">📊 Tableau de bord</button>
+        <button id="btn-sa-security" type="button" class="btn btn-outline btn-sm">🔐 Sécurité</button>
+        <button id="btn-sa-journal" type="button" class="btn btn-outline btn-sm">🧾 Journal admin</button>
         <button id="btn-sa-refresh" type="button" class="btn btn-outline btn-sm">🔄 Actualiser</button>
         <button id="btn-sa-logout" type="button" class="btn btn-danger btn-sm">Déconnexion</button>
       </div>
@@ -110,7 +158,28 @@
     </div>
   </div>
 
-  <script type="module" src="/js/admin.js?v=20261222"></script>
+  <!-- CONFIRMATION PAR CODE (actions sensibles) -->
+  <div id="sa-confirm-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sa-confirm-title">
+    <div class="modal-card" style="max-width:420px;width:95%;">
+      <div class="modal-header">
+        <h3 id="sa-confirm-title">Confirmez avec votre code</h3>
+      </div>
+      <form id="sa-confirm-form" class="modal-body form-stack">
+        <p id="sa-confirm-text" class="muted-text" style="margin:0;font-size:13px;"></p>
+        <div class="field">
+          <label for="sa-confirm-code">Code à 6 chiffres</label>
+          <input id="sa-confirm-code" class="admin-code-input" type="text" autocomplete="one-time-code" maxlength="12" required />
+          <p id="sa-confirm-error" class="field-error" style="color:var(--danger);font-size:12px;margin:4px 0 0;"></p>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" id="sa-confirm-cancel" class="btn btn-outline">Annuler</button>
+          <button type="submit" class="btn btn-primary">Confirmer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="/admin.js?v=20261223"></script>
 </body>
 
 </html>

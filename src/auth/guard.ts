@@ -32,7 +32,7 @@ export const SUPER_ADMIN_USER_ID = '00000000-0000-0000-0000-000000000001';
 export type ReadOnlyPolicy = 'block' | 'allow' | 'not-applicable' | ((req: Request) => boolean);
 
 export interface GuardRule {
-  kind: 'public' | 'auth' | 'permission' | 'superAdmin';
+  kind: 'public' | 'auth' | 'permission' | 'superAdmin' | 'admin';
   reason?: string;
   anyOf?: PermissionKey[][];
   ownerOnly?: boolean;
@@ -79,12 +79,9 @@ function ownerOnlyResponse(res: Response, message?: string): void {
   });
 }
 
-export function isPlatformSuperAdmin(req: Request): boolean {
-  return String(req.auth?.role || '').toUpperCase() === 'SUPER_ADMIN' && req.auth?.userId === SUPER_ADMIN_USER_ID;
-}
-
 function isOwner(req: Request): boolean {
-  return req.auth?.permissions?.all === true || String(req.auth?.role || '').toUpperCase() === 'SUPER_ADMIN';
+  // Super-Admin lot 1 (S3) : le rôle SUPER_ADMIN n'ouvre plus rien côté restaurants.
+  return req.auth?.permissions?.all === true && String(req.auth?.role || '').toUpperCase() !== 'SUPER_ADMIN';
 }
 
 /** Contrôle d'abonnement selon la politique ; renvoie true si la requête peut continuer. */
@@ -179,16 +176,7 @@ export const guard = {
     return sessionRule({ kind: 'permission', anyOf: [], ownerOnly: true, readOnly: opts.readOnly ?? 'block', reason: opts.message });
   },
 
-  /** Super-Admin de la plateforme uniquement (identifiant fixe, cookie séparé). */
-  superAdmin(message = 'Accès réservé exclusivement au propriétaire de MyRestoGest.'): GuardMiddleware {
-    return tag({ kind: 'superAdmin', readOnly: 'not-applicable' }, (req, res, next) => {
-      if (!isPlatformSuperAdmin(req)) {
-        res.status(403).json({ success: false, error: { code: 'SUPER_ADMIN_REQUIRED', message } });
-        return;
-      }
-      next();
-    });
-  },
+  // Super-Admin lot 1 : l'administration a sa garde unique, adminGuard (src/admin/guard.ts).
 };
 
 export function getGuardRule(fn: unknown): GuardRule | undefined {

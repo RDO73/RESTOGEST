@@ -473,3 +473,13 @@ Je ne prévois **pas** de copie après le déploiement. Les vérifications passe
 - Écran de gestion des comptes administrateurs (invitations, rôles) : lot suivant, quand un deuxième administrateur sera nécessaire.
 - Clés de sécurité matérielles (WebAuthn, passkeys) : possibles plus tard, la table des appareils le prévoit (colonne `type`).
 - Partie B de l'étape 3 (vitrine mobile, animations, performance) : après ce lot.
+
+---
+
+## 11. Écarts constatés pendant l'implémentation (phase 2)
+- **14 routes, et non 15**, sous `/api/subscriptions/admin/*`. Elles sont toutes passées sous `/api/admin/finance/*`. Les anciennes adresses répondent 404.
+- **Avancé dans la livraison A** (prévu en B) : `ensurePlatformAdminAccess`, `guard.superAdmin` et `config.superAdmin` sont supprimés. Il n'y a plus aucune valeur par défaut pour `JWT_SECRET` ni pour l'administrateur, et le serveur refuse de démarrer sans `JWT_SECRET`. Seule la présence du secret est contrôlée, pas sa longueur, pour ne pas bloquer le démarrage en production. L'ancien identifiant reste lu, sous le nom `config.legacySuperAdmin`, pour la création unique du compte et pour l'alerte.
+- **Exception « facture » retirée** : `/api/subscriptions/invoices/:id` ne contient plus de branche « administrateur de la plateforme ». Un jeton administrateur n'ouvre aucune route restaurant (test dédié).
+- **Mot de passe à la création** : le compte créé une seule fois reprend le mot de passe `SUPER_ADMIN_PASSWORD` actuel, haché en Argon2id. **Recommandation** : changez-le juste après l'enrôlement, depuis « Sécurité → Mot de passe ». L'ancien identifiant est ensuite refusé avec alerte, même si quelqu'un le connaît.
+- **Code mort laissé pour la livraison B** : le module « Finances MyRestoGest » de l'application restaurant (`saas-admin` dans `app.js` et `qr-and-saas-ui.js`) est devenu inaccessible, car aucun profil restaurant ne possède `__super_admin_only__`. Il est supprimé en B.
+- **Politique de confidentialité** : le paragraphe sur le cookie `restogest_admin_session` est remplacé par celui sur `__Host-rg_admin` et `__Host-rg_admin_csrf`, déposés uniquement sur le domaine d'administration.

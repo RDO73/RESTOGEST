@@ -19,6 +19,9 @@ import { subscriptionsRouter } from './modules/subscriptions/subscriptions.route
 import { qrPublicRouter } from './modules/qr/qr-public.router.js';
 import { qrAdminRouter } from './modules/qr/qr-admin.router.js';
 import { superAdminRouter } from './modules/admin/super-admin.router.js';
+import { adminAuthRouter } from './admin/auth.router.js';
+import { createHostGate } from './admin/host-gate.js';
+import { subscriptionsAdminRouter } from './modules/subscriptions/subscriptions.router.js';
 import { staffRouter } from './modules/staff/staff.router.js';
 import { customersRouter } from './modules/customers/customers.router.js';
 import { errorHandler } from './middlewares/error-handler.js';
@@ -61,11 +64,6 @@ app.use((req, res, next) => {
   next();
 });
 
-// Import catalogue CSV/XLSX : fichier de 4 Mo max encodé en base64 (~5,4 Mo de JSON).
-// Ce parseur dédié est déclaré avant le parseur global (1 Mo) qui ignore alors le corps déjà lu.
-app.use('/api/catalog/import', express.json({ limit: '6mb' }));
-app.use(express.json({ limit: '1mb' }));
-
 const publicCandidates = [
   path.resolve(__dirname, './public'),
   path.resolve(__dirname, '../src/public'),
@@ -73,6 +71,15 @@ const publicCandidates = [
   path.resolve(process.cwd(), 'src/public'),
 ];
 const publicDir = publicCandidates.find((dir) => fs.existsSync(path.join(dir, 'index.html')));
+
+// Super-Admin lot 1 : aiguillage par nom de domaine AVANT tout le reste (administration servie
+// uniquement sur son domaine ; ses adresses répondent 404 sur le domaine principal).
+app.use(createHostGate(publicDir));
+
+// Import catalogue CSV/XLSX : fichier de 4 Mo max encodé en base64 (~5,4 Mo de JSON).
+// Ce parseur dédié est déclaré avant le parseur global (1 Mo) qui ignore alors le corps déjà lu.
+app.use('/api/catalog/import', express.json({ limit: '6mb' }));
+app.use(express.json({ limit: '1mb' }));
 
 if (publicDir) {
   // Images de la vitrine : chaque nom contient l'empreinte du fichier (ex. 01-restaurant-ensemble-1600.3f4b60bf.webp),
@@ -113,7 +120,7 @@ const apiInfoPayload = () => ({
 
 app.get('/robots.txt', guard.public('robots.txt'), (_req, res) => {
   res.type('text/plain').send(
-    'User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin\nDisallow: /menu/\n\nSitemap: https://myrestogest.com/sitemap.xml\n'
+    'User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /menu/\n\nSitemap: https://myrestogest.com/sitemap.xml\n'
   );
 });
 
@@ -197,15 +204,6 @@ app.get('/politique-confidentialite', guard.public('politique de confidentialit�
   res.status(404).send('Page introuvable.');
 });
 
-// Interface Super-Admin Propriétaire sur /admin
-app.get('/admin', guard.public('page de connexion Super-Admin (les données exigent la session Super-Admin)'), (_req, res) => {
-  if (publicDir && fs.existsSync(path.join(publicDir, 'admin.html'))) {
-    res.sendFile(path.join(publicDir, 'admin.html'));
-    return;
-  }
-  res.status(404).json({ error: { code: 'ADMIN_UI_NOT_FOUND', message: 'Interface Super-Admin introuvable' } });
-});
-
 // Menu QR de démonstration : adresse stable imprimée dans la vitrine, redirige vers une table active du compte démo
 app.get('/menu-demo', guard.public('redirection vers le menu QR de démonstration'), demoMenuRedirect);
 
@@ -264,7 +262,10 @@ app.get('/health', guard.public('état du service (sans secret)'), async (_req, 
 });
 
 // Enregistrement des modules API
+// Administration (domaine d'administration seulement ; garde unique adminGuard sur chaque route)
+app.use('/api/admin', adminAuthRouter);
 app.use('/api/admin', superAdminRouter);
+app.use('/api/admin/finance', subscriptionsAdminRouter);
 app.use('/api/public/qr', qrPublicRouter);
 app.use('/api/qr', qrAdminRouter);
 app.use('/api/auth', authRouter);

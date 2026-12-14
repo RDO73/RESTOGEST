@@ -315,10 +315,14 @@ describe('Migration 016 — journal générique', () => {
 describe('rollback_016 puis réapplication', () => {
   it('le schéma revient exactement à celui de la 015, sans perte de données, puis la 016 se réapplique', async () => {
     const before = (await q(COUNTS_SQL))[0];
+    // Retour arrière dans l'ordre inverse : la 017 (Super-Admin lot 1) d'abord, puis la 016.
+    await db.exec(fs.readFileSync(path.join(migrationsDir, 'rollback_017_admin_security.sql'), 'utf-8'));
     await db.exec(fs.readFileSync(path.join(migrationsDir, ROLLBACK_016), 'utf-8'));
     const after = await fingerprint();
     const missing = fingerprint015.filter((k) => !after.includes(k));
-    const extra = after.filter((k) => !fingerprint015.includes(k));
+    // admin_security_events et admin_revoked_tokens existaient avant la 017 en production (créées par le code) :
+    // le retour arrière de la 017 les conserve volontairement.
+    const extra = after.filter((k) => !fingerprint015.includes(k) && !/admin_security_events|admin_revoked_tokens/.test(k));
     expect({ missing, extra }).toEqual({ missing: [], extra: [] });
     const countsAfter = (await q(COUNTS_SQL))[0];
     expect(countsAfter).toEqual(before);
