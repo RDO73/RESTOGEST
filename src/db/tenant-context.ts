@@ -4,7 +4,10 @@ import { describeErrorForLog, isConnectionLossError, markClientBrokenIfConnectio
 import { config } from '../config/env.js';
 import { ensureSessionHydrated, type StatelessHydrationContext } from './demo-seed.js';
 
-export type TenantContext = StatelessHydrationContext;
+export type TenantContext = StatelessHydrationContext & {
+  auditIp?: string | null;
+  auditUserAgent?: string | null;
+};
 
 let cachedDropToAppRole: boolean | null = config.databaseType === 'embedded' ? true : null;
 
@@ -48,10 +51,18 @@ export async function withTenantContext<T>(
       await client.query('SET LOCAL ROLE restogest_app');
     }
 
-    // Initialisation cryptographique de la session applicative
+    // Initialisation cryptographique de la session applicative, plus les métadonnées du journal
+    // (étape 2 : IP et navigateur, portée transaction ; l'auteur vient du contexte signé).
     await client.query(
-      'SELECT public.set_session_context($1::VARCHAR, $2::UUID)',
-      [context.tokenHash, context.companyId]
+      `SELECT public.set_session_context($1::VARCHAR, $2::UUID),
+              set_config('app.audit_ip', $3::TEXT, true),
+              set_config('app.audit_ua', $4::TEXT, true)`,
+      [
+        context.tokenHash,
+        context.companyId,
+        String(context.auditIp || '').slice(0, 64),
+        String(context.auditUserAgent || '').slice(0, 120),
+      ]
     );
 
     // Exécution du code applicatif sous RLS

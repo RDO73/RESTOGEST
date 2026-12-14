@@ -99,10 +99,15 @@ function assertDiscountAllowed(auth: any, subtotal: number, discountAmount: numb
   if (hasPermission(auth?.permissions, 'sales:discount_override', auth?.role)) return;
   const base = Number(subtotal || 0);
   const ratio = base > 0 ? (discount / base) * 100 : 100;
-  if (ratio > DEFAULT_MAX_DISCOUNT_PCT + 1e-9) {
+  // Étape 2 : plafond individuel de l'affectation (fixé par le propriétaire), sinon 10 %.
+  const cap =
+    typeof auth?.maxDiscountPct === 'number' && Number.isFinite(auth.maxDiscountPct)
+      ? auth.maxDiscountPct
+      : DEFAULT_MAX_DISCOUNT_PCT;
+  if (ratio > cap + 1e-9) {
     throw createHttpError(
       403,
-      `Remise de ${ratio.toFixed(1)} % : au-delà de ${DEFAULT_MAX_DISCOUNT_PCT} %, la validation d'un gérant est requise.`,
+      `Remise de ${ratio.toFixed(1)} % : au-delà de ${cap} %, la validation d'un gérant est requise.`,
       'DISCOUNT_APPROVAL_REQUIRED', 'discountAmount'
     );
   }
@@ -465,17 +470,16 @@ salesRouter.get('/:id', async (req, res, next) => {
   try {
     const saleId = req.params.id;
     const sale = await withTenantContext(req.auth!, async (client) => {
-      const [saleRes, compRes] = await Promise.all([
-        client.query(
-          `SELECT s.*, c.full_name as customer_name, c.phone as customer_phone, u.full_name as server_name
-           FROM public.sales s
-           LEFT JOIN public.customers c ON c.id = s.customer_id
-           LEFT JOIN public.users u ON u.id = s.user_id
-           WHERE s.id = $1`,
-          [saleId]
-        ),
-        client.query(`SELECT default_tax_rate FROM public.companies WHERE id = $1`, [req.auth!.companyId]),
-      ]);
+      // Requêtes successives : une connexion n'exécute qu'une requête à la fois.
+      const saleRes = await client.query(
+        `SELECT s.*, c.full_name as customer_name, c.phone as customer_phone, u.full_name as server_name
+         FROM public.sales s
+         LEFT JOIN public.customers c ON c.id = s.customer_id
+         LEFT JOIN public.users u ON u.id = s.user_id
+         WHERE s.id = $1`,
+        [saleId]
+      );
+      const compRes = await client.query(`SELECT default_tax_rate FROM public.companies WHERE id = $1`, [req.auth!.companyId]);
 
       if (saleRes.rows.length === 0) {
         return null;

@@ -22,6 +22,12 @@ export interface TokenPayload {
 
 export interface VerifiedSession extends TokenPayload {
   tokenHash: string;
+  /** Étape 2 — renseignés par requireAuth à chaque requête (jamais lus depuis le jeton). */
+  sessionId?: string;
+  organizationId?: string | null;
+  maxDiscountPct?: number;
+  auditIp?: string | null;
+  auditUserAgent?: string | null;
 }
 
 export const SESSION_COOKIE_NAME = 'restogest_session';

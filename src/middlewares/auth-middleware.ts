@@ -18,7 +18,8 @@ import {
   type PermissionKey,
   type PermissionsMap,
 } from '../auth/permissions.js';
-import { adminPool } from '../db/pool.js';
+import { adminPool, ensureDatabaseReady } from '../db/pool.js';
+import { ACCESS_COLUMNS_SQL, effectivePermissionsFromRow, resolveMaxDiscountPct } from '../auth/access.js';
 import { DEMO_TENANT_ID, evictHydratedSession } from '../db/demo-seed.js';
 
 declare global {
@@ -145,13 +146,19 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       let sessionLookupFailed = false;
       let sessionRowFound = false;
       try {
+        // Le schéma (migrations) doit être à jour avant de lire les colonnes de l'étape 2.
+        await ensureDatabaseReady();
+        // Étape 2 : droits effectifs = union des postes + droits individuels ; une affectation
+        // suspendue (suspended_at renseigné ou is_active = false) est refusée à CHAQUE requête.
         const dbSession = await adminPool.query(
-          `SELECT s.revoked_at, s.expires_at,
+          `SELECT s.id AS session_id, s.revoked_at, s.expires_at,
                   u.is_active AS user_active,
                   c.is_active AS company_active,
+                  c.organization_id,
                   cu.is_active AS membership_active,
                   r.name AS role_name,
-                  r.permissions AS role_permissions
+                  r.permissions AS role_permissions,
+                  ${ACCESS_COLUMNS_SQL}
            FROM public.user_sessions s
            JOIN public.users u ON u.id = s.user_id
            JOIN public.companies c ON c.id = s.company_id
@@ -170,7 +177,8 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
             isExpired ||
             row.user_active === false ||
             row.company_active === false ||
-            row.membership_active === false
+            row.membership_active === false ||
+            row.suspended_at !== null && row.suspended_at !== undefined
           ) {
             markTokenRevoked(session.tokenHash);
             evictHydratedSession(session.tokenHash);
@@ -181,11 +189,16 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
             });
             return;
           }
-          const livePerms = sanitizePermissions(row.role_permissions);
+          const livePerms = effectivePermissionsFromRow(row);
           resolvedPermissions = livePerms;
           session.roleName = row.role_name || session.roleName || 'Utilisateur';
-          session.role = inferRoleCode(row.role_name, livePerms);
+          // Code de poste déduit du poste principal, comme avant l'étape 2 (aucun changement d'accueil).
+          session.role = inferRoleCode(row.role_name, sanitizePermissions(row.role_permissions));
+          if (livePerms.all === true) session.role = 'owner';
           session.permissions = livePerms;
+          session.sessionId = row.session_id || undefined;
+          session.organizationId = row.organization_id || null;
+          session.maxDiscountPct = resolveMaxDiscountPct(row.limits);
         }
       } catch {
         // Si la table n'est pas encore initialisée (ex. cold-start démo PGlite), repli contrôlé ci-dessous
@@ -226,6 +239,9 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       }
     }
 
+    // Métadonnées du journal (étape 2) : l'IP n'est transmise qu'à la transaction ; le trigger n'en garde qu'une empreinte.
+    session.auditIp = typeof req.ip === 'string' && req.ip ? req.ip : null;
+    session.auditUserAgent = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 120) : null;
     req.auth = session;
     next();
   } catch {

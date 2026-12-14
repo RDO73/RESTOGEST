@@ -26,6 +26,8 @@ import {
   withCompanyQuotaLock,
 } from '../subscriptions/subscription-guard.service.js';
 import { hashStaffPin, normalizeStaffPin } from '../auth/pin-and-phone.js';
+import { auditActorOf, setAuditActor } from '../../db/audit-context.js';
+import { ACCESS_COLUMNS_SQL, computeEffectivePermissions, effectivePermissionsFromRow, normalizeOverrides, resolveMaxDiscountPct, validateOverridesInput } from '../../auth/access.js';
 
 export const staffRouter = Router();
 
@@ -99,15 +101,16 @@ staffRouter.all(OWNER_PROTECTED_TARGET_ROUTES, async (req, res, next) => {
       next();
       return;
     }
+    // Étape 2 : « propriétaire ou gérant » s'apprécie sur les droits effectifs (postes + droits individuels).
     const targetRes = await adminPool.query(
-      `SELECT r.permissions AS role_permissions
+      `SELECT r.permissions AS role_permissions, ${ACCESS_COLUMNS_SQL}
        FROM public.company_users cu
        LEFT JOIN public.roles r ON r.company_id = cu.company_id AND r.id = cu.role_id
        WHERE cu.company_id = $1 AND cu.user_id = $2
        LIMIT 1`,
       [req.auth!.companyId, parsedId.data]
     );
-    if (targetRes.rows.length > 0 && isPrivilegedPermissions(sanitizePermissions(targetRes.rows[0].role_permissions))) {
+    if (targetRes.rows.length > 0 && isPrivilegedPermissions(effectivePermissionsFromRow(targetRes.rows[0]))) {
       ownerProtectedResponse(
         res,
         'Seul un propriétaire peut modifier, suspendre, supprimer ou changer le mot de passe / PIN d’un compte propriétaire ou gérant.'
@@ -147,6 +150,12 @@ staffRouter.get('/', async (req, res, next) => {
               cu.is_active AS membership_active, cu.joined_at,
               (cu.pin_hash IS NOT NULL) AS has_pin, cu.pin_updated_at,
               r.id AS role_id, r.name AS role_name, r.permissions AS role_permissions,
+              ${ACCESS_COLUMNS_SQL},
+              (
+                SELECT COALESCE(jsonb_agg(cur.role_id ORDER BY cur.is_primary DESC, cur.created_at), '[]'::jsonb)
+                FROM public.company_user_roles cur
+                WHERE cur.company_id = cu.company_id AND cur.user_id = cu.user_id
+              ) AS role_ids,
               (
                 SELECT MAX(al.created_at)
                 FROM public.audit_logs al
@@ -166,7 +175,7 @@ staffRouter.get('/', async (req, res, next) => {
         id: row.id,
         email: row.email,
         fullName: row.full_name,
-        isActive: Boolean(row.user_active && row.membership_active),
+        isActive: Boolean(row.user_active && row.membership_active && !row.suspended_at),
         hasPin: Boolean(row.has_pin),
         pinUpdatedAt: row.pin_updated_at || null,
         joinedAt: row.joined_at,
@@ -176,6 +185,12 @@ staffRouter.get('/', async (req, res, next) => {
         roleCode: inferRoleCode(row.role_name, perms),
         isOwner: perms.all === true,
         permissions: perms,
+        // Étape 2 (API, sans interface) : postes, droits individuels, plafond, droits effectifs.
+        roleIds: Array.isArray(row.role_ids) ? row.role_ids : [row.role_id].filter(Boolean),
+        permissionOverrides: normalizeOverrides(row.permission_overrides),
+        maxDiscountPct: resolveMaxDiscountPct(row.limits),
+        effectivePermissions: effectivePermissionsFromRow(row),
+        suspendedAt: row.suspended_at || null,
       };
     });
 
@@ -257,6 +272,8 @@ staffRouter.post('/', async (req, res, next) => {
       const client = await adminPool.connect();
       try {
         await client.query('BEGIN');
+
+        await setAuditActor(client, auditActorOf(req));
 
         await enforceSubscriptionQuota(client, companyId, 'users');
 
@@ -518,6 +535,8 @@ staffRouter.put('/:userId', async (req, res, next) => {
     try {
       await client.query('BEGIN');
 
+      await setAuditActor(client, auditActorOf(req));
+
       const memberRes = await client.query(
         `SELECT cu.user_id, cu.role_id, u.email, u.full_name, r.name AS role_name, r.permissions AS role_permissions
          FROM public.company_users cu
@@ -592,8 +611,13 @@ staffRouter.put('/:userId', async (req, res, next) => {
         const dedicatedRoleName = `${nextRoleName.slice(0, 80)} (${targetUserId.slice(0, 6)})`;
 
         // Vérifier si le rôle actuel est partagé avec d'autres utilisateurs de l'entreprise
+        // Étape 2 : un poste est aussi partagé s'il est poste secondaire d'un autre compte.
         const sharedCountRes = await client.query(
-          `SELECT COUNT(*)::INT AS cnt FROM public.company_users WHERE company_id = $1 AND role_id = $2`,
+          `SELECT COUNT(DISTINCT user_id)::INT AS cnt FROM (
+             SELECT user_id FROM public.company_users WHERE company_id = $1 AND role_id = $2
+             UNION ALL
+             SELECT user_id FROM public.company_user_roles WHERE company_id = $1 AND role_id = $2
+           ) holders`,
           [companyId, current.role_id]
         );
         const isShared = Number(sharedCountRes.rows[0]?.cnt || 0) > 1;
@@ -679,6 +703,206 @@ staffRouter.put('/:userId', async (req, res, next) => {
   }
 });
 
+/**
+ * 4b. Étape 2 — postes multiples, droits individuels et plafond de remise d'une affectation.
+ * API seule (décision D2), réservée au PROPRIÉTAIRE de l'établissement :
+ *  - un compte délégué (staff:manage sans all) est toujours refusé (règle M1 : il n'attribue aucun droit
+ *    et ne peut donc ni accorder plus que ce qu'il a, ni créer un accès privilégié) ;
+ *  - « all » est refusé dans les droits individuels, toute permission hors de la liste officielle aussi ;
+ *  - le poste propriétaire ne s'attribue pas par cette route et le compte propriétaire n'a pas de droits individuels ;
+ *  - on ne modifie pas ses propres droits.
+ */
+const accessSchema = z
+  .object({
+    roleIds: z.array(z.string().uuid()).min(1).max(10).optional(),
+    primaryRoleId: z.string().uuid().optional(),
+    permissionOverrides: z
+      .object({ grant: z.array(z.any()).max(64).optional(), deny: z.array(z.any()).max(64).optional() })
+      .strict()
+      .optional(),
+    maxDiscountPct: z.number().min(0).max(100).nullable().optional(),
+  })
+  .strict();
+
+staffRouter.put('/:userId/access', async (req, res, next) => {
+  try {
+    await ensureDatabaseReady();
+    const companyId = req.auth!.companyId;
+    const actorUserId = req.auth!.userId;
+    const targetUserId = z.string().uuid().parse(req.params.userId);
+
+    if (!isActorOwner(req)) {
+      staffRightsOwnerOnlyResponse(
+        res,
+        'Seul le propriétaire peut modifier les postes, les droits individuels ou le plafond de remise d’un membre de l’équipe.'
+      );
+      return;
+    }
+    if (targetUserId === actorUserId) {
+      res.status(400).json({
+        success: false,
+        error: { code: 'SELF_ACCESS_CHANGE_FORBIDDEN', message: 'Vous ne pouvez pas modifier vos propres droits.' },
+      });
+      return;
+    }
+
+    const data = accessSchema.parse(req.body);
+    let overrides: ReturnType<typeof normalizeOverrides> | undefined;
+    if (data.permissionOverrides) {
+      const checked = validateOverridesInput(data.permissionOverrides);
+      if (!checked.ok) {
+        res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_PERMISSION_OVERRIDES', message: checked.message },
+          fields: [{ field: `permissionOverrides.${checked.field}`, message: checked.message }],
+        });
+        return;
+      }
+      overrides = checked.value;
+    }
+    if (data.primaryRoleId && !data.roleIds) {
+      res.status(400).json({
+        success: false,
+        error: { code: 'ROLE_IDS_REQUIRED', message: 'Indiquez la liste complète des postes avec le poste principal.' },
+      });
+      return;
+    }
+
+    const client = await adminPool.connect();
+    try {
+      await client.query('BEGIN');
+      await setAuditActor(client, auditActorOf(req));
+
+      const memberRes = await client.query(
+        `SELECT cu.user_id, cu.role_id, r.permissions AS role_permissions
+         FROM public.company_users cu
+         LEFT JOIN public.roles r ON r.company_id = cu.company_id AND r.id = cu.role_id
+         WHERE cu.company_id = $1 AND cu.user_id = $2
+         FOR UPDATE OF cu`,
+        [companyId, targetUserId]
+      );
+      if (memberRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        res.status(404).json({ success: false, error: 'Employé introuvable dans cet établissement.' });
+        return;
+      }
+      const current = memberRes.rows[0];
+      if (sanitizePermissions(current.role_permissions).all === true) {
+        await client.query('ROLLBACK');
+        res.status(400).json({
+          success: false,
+          error: {
+            code: 'OWNER_ACCESS_IMMUTABLE',
+            message: 'Un compte propriétaire a déjà tous les droits : postes et droits individuels ne s’y appliquent pas.',
+          },
+        });
+        return;
+      }
+
+      if (data.roleIds) {
+        const roleIds = [...new Set(data.roleIds)];
+        const rolesRes = await client.query(
+          `SELECT id, permissions FROM public.roles WHERE company_id = $1 AND id = ANY($2::UUID[])`,
+          [companyId, roleIds]
+        );
+        if (rolesRes.rows.length !== roleIds.length) {
+          await client.query('ROLLBACK');
+          res.status(400).json({
+            success: false,
+            error: { code: 'UNKNOWN_ROLE', message: 'Un des postes indiqués n’existe pas dans cet établissement.' },
+          });
+          return;
+        }
+        if (rolesRes.rows.some((r: any) => sanitizePermissions(r.permissions).all === true)) {
+          await client.query('ROLLBACK');
+          staffRightsOwnerOnlyResponse(res, 'Le poste propriétaire ne s’attribue pas par cette action.');
+          return;
+        }
+        const primaryRoleId =
+          data.primaryRoleId || (roleIds.includes(current.role_id) ? current.role_id : roleIds[0]);
+        if (!roleIds.includes(primaryRoleId)) {
+          await client.query('ROLLBACK');
+          res.status(400).json({
+            success: false,
+            error: { code: 'PRIMARY_ROLE_NOT_IN_LIST', message: 'Le poste principal doit faire partie des postes attribués.' },
+          });
+          return;
+        }
+        if (primaryRoleId !== current.role_id) {
+          // Le trigger de la migration 015 recopie le nouveau poste principal dans company_user_roles.
+          await client.query(
+            `UPDATE public.company_users SET role_id = $3 WHERE company_id = $1 AND user_id = $2`,
+            [companyId, targetUserId, primaryRoleId]
+          );
+        }
+        await client.query(
+          `DELETE FROM public.company_user_roles
+           WHERE company_id = $1 AND user_id = $2 AND NOT (role_id = ANY($3::UUID[]))`,
+          [companyId, targetUserId, roleIds]
+        );
+        for (const roleId of roleIds) {
+          await client.query(
+            `INSERT INTO public.company_user_roles (company_id, user_id, role_id, is_primary, created_by)
+             VALUES ($1, $2, $3, FALSE, (SELECT u.id FROM public.users u WHERE u.id = $4::UUID))
+             ON CONFLICT (company_id, user_id, role_id) DO NOTHING`,
+            [companyId, targetUserId, roleId, actorUserId]
+          );
+        }
+      }
+
+      if (overrides) {
+        await client.query(
+          `UPDATE public.company_users SET permission_overrides = $3::jsonb WHERE company_id = $1 AND user_id = $2`,
+          [companyId, targetUserId, JSON.stringify(overrides)]
+        );
+      }
+      if (data.maxDiscountPct !== undefined) {
+        const limits = data.maxDiscountPct === null ? {} : { max_discount_pct: data.maxDiscountPct };
+        await client.query(
+          `UPDATE public.company_users SET limits = $3::jsonb WHERE company_id = $1 AND user_id = $2`,
+          [companyId, targetUserId, JSON.stringify(limits)]
+        );
+      }
+
+      const afterRes = await client.query(
+        `SELECT cu.role_id, r.permissions AS role_permissions, ${ACCESS_COLUMNS_SQL},
+                (SELECT COALESCE(jsonb_agg(cur.role_id ORDER BY cur.is_primary DESC, cur.created_at), '[]'::jsonb)
+                   FROM public.company_user_roles cur
+                  WHERE cur.company_id = cu.company_id AND cur.user_id = cu.user_id) AS role_ids
+         FROM public.company_users cu
+         LEFT JOIN public.roles r ON r.company_id = cu.company_id AND r.id = cu.role_id
+         WHERE cu.company_id = $1 AND cu.user_id = $2`,
+        [companyId, targetUserId]
+      );
+      await client.query('COMMIT');
+
+      const after = afterRes.rows[0];
+      res.json({
+        success: true,
+        message: 'Accès de l’employé mis à jour.',
+        data: {
+          userId: targetUserId,
+          primaryRoleId: after.role_id,
+          roleIds: after.role_ids,
+          permissionOverrides: normalizeOverrides(after.permission_overrides),
+          maxDiscountPct: resolveMaxDiscountPct(after.limits),
+          effectivePermissions: computeEffectivePermissions(
+            after.union_permissions || after.role_permissions,
+            after.permission_overrides
+          ),
+        },
+      });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => { });
+      throw err;
+    } finally {
+      client.release();
+    }
+  } catch (error) {
+    next(error);
+  }
+});
+
 // 5. Suspension ou réactivation d'un employé (avec révocation immédiate des sessions)
 staffRouter.post('/:userId/status', async (req, res, next) => {
   try {
@@ -703,6 +927,8 @@ staffRouter.post('/:userId/status', async (req, res, next) => {
       try {
         await client.query('BEGIN');
 
+        await setAuditActor(client, auditActorOf(req));
+
         const memberRes = await client.query(
           `SELECT cu.user_id, cu.is_active, u.email, u.full_name, u.is_active AS user_active
            FROM public.company_users cu
@@ -722,9 +948,17 @@ staffRouter.post('/:userId/status', async (req, res, next) => {
           await enforceSubscriptionQuota(client, companyId, 'users');
         }
 
+        // Étape 2 : la suspension est datée, attribuée et motivée ; la réactivation l'efface.
+        // Les sessions de ce compte pour cet établissement sont révoquées ci-dessous (et par trigger).
         await client.query(
-          `UPDATE public.company_users SET is_active = $3 WHERE company_id = $1 AND user_id = $2`,
-          [companyId, targetUserId, isActive]
+          `UPDATE public.company_users
+           SET is_active = $3,
+               suspended_at = CASE WHEN $3::BOOLEAN THEN NULL ELSE COALESCE(suspended_at, NOW()) END,
+               suspended_by = CASE WHEN $3::BOOLEAN THEN NULL
+                                   ELSE (SELECT u.id FROM public.users u WHERE u.id = $4::UUID) END,
+               suspension_reason = CASE WHEN $3::BOOLEAN THEN NULL ELSE $5::TEXT END
+           WHERE company_id = $1 AND user_id = $2`,
+          [companyId, targetUserId, isActive, actorUserId, reason ? reason.slice(0, 500) : null]
         );
 
         // Si l'utilisateur n'appartient qu'à cet établissement, synchroniser users.is_active
@@ -805,6 +1039,8 @@ staffRouter.delete('/:userId', async (req, res, next) => {
     const client = await adminPool.connect();
     try {
       await client.query('BEGIN');
+
+      await setAuditActor(client, auditActorOf(req));
 
       const memberRes = await client.query(
         `SELECT cu.user_id, u.email, u.full_name
@@ -923,6 +1159,8 @@ staffRouter.post('/:userId/pin', async (req, res, next) => {
     const client = await adminPool.connect();
     try {
       await client.query('BEGIN');
+
+      await setAuditActor(client, auditActorOf(req));
       const upd = await client.query(
         `UPDATE public.company_users cu
          SET pin_hash = $3,
@@ -979,6 +1217,8 @@ staffRouter.delete('/:userId/pin', async (req, res, next) => {
     const client = await adminPool.connect();
     try {
       await client.query('BEGIN');
+
+      await setAuditActor(client, auditActorOf(req));
       const upd = await client.query(
         `UPDATE public.company_users
          SET pin_hash = NULL,

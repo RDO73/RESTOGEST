@@ -24,7 +24,10 @@ import {
   inferRoleCode,
   isPrivilegedPermissions,
   sanitizePermissions,
+  type PermissionsMap,
 } from '../../auth/permissions.js';
+import { ACCESS_COLUMNS_SQL, effectivePermissionsFromRow } from '../../auth/access.js';
+import { setAuditActor } from '../../db/audit-context.js';
 import {
   clearSessionCookie,
   generateSessionToken,
@@ -379,13 +382,16 @@ authRouter.post('/login', checkLoginRateLimit('client_login'), async (req, res, 
     }
 
     // Sélection de l'entreprise et résolution du rôle / permissions réels
+    // Étape 2 : affectations suspendues exclues ; choix déterministe (dernier établissement choisi,
+    // puis le plus ancien rattachement) ; droits effectifs = union des postes + droits individuels.
     let companyQuery = `
       SELECT cu.company_id, c.name AS company_name, c.business_type, c.currency,
-             r.name AS role_name, r.permissions AS role_permissions
+             r.name AS role_name, r.permissions AS role_permissions,
+             ${ACCESS_COLUMNS_SQL}
       FROM public.company_users cu
       JOIN public.companies c ON c.id = cu.company_id
       LEFT JOIN public.roles r ON r.company_id = cu.company_id AND r.id = cu.role_id
-      WHERE cu.user_id = $1 AND cu.is_active = TRUE AND c.is_active = TRUE
+      WHERE cu.user_id = $1 AND cu.is_active = TRUE AND cu.suspended_at IS NULL AND c.is_active = TRUE
     `;
     const queryParams: any[] = [user.id];
 
@@ -393,6 +399,7 @@ authRouter.post('/login', checkLoginRateLimit('client_login'), async (req, res, 
       companyQuery += ` AND cu.company_id = $2`;
       queryParams.push(data.companyId);
     }
+    companyQuery += ` ORDER BY cu.last_selected_at DESC NULLS LAST, cu.joined_at ASC, cu.company_id ASC LIMIT 1`;
 
     const companyResult = await adminPool.query(companyQuery, queryParams);
     if (companyResult.rows.length === 0) {
@@ -406,7 +413,7 @@ authRouter.post('/login', checkLoginRateLimit('client_login'), async (req, res, 
     const targetCompany = companyResult.rows[0];
     const targetCompanyId = targetCompany.company_id;
     const isDemo = targetCompanyId === DEMO_TENANT_ID;
-    const livePermissions = sanitizePermissions(targetCompany.role_permissions);
+    const livePermissions = effectivePermissionsFromRow(targetCompany);
     const resolvedRoleName = targetCompany.role_name || (livePermissions.all ? 'Propriétaire' : 'Employé');
     const resolvedRoleCode = inferRoleCode(resolvedRoleName, livePermissions);
     const defaultRoute = getDefaultRouteForRole(resolvedRoleCode, livePermissions);
@@ -492,7 +499,11 @@ authRouter.get('/me', requireAuth, async (req, res, next) => {
          LIMIT 1`,
         [auth.companyId, auth.userId]
       );
-      const perms = sanitizePermissions(roleRes.rows[0]?.role_permissions || auth.permissions);
+      // Étape 2 : droits effectifs calculés par requireAuth pour cette requête (postes + droits individuels).
+      const perms: PermissionsMap =
+        auth.permissions && typeof auth.permissions === 'object'
+          ? auth.permissions
+          : sanitizePermissions(roleRes.rows[0]?.role_permissions);
       const roleName = roleRes.rows[0]?.role_name || auth.roleName || (perms.all ? 'Propriétaire' : 'Employé');
       const roleCode = inferRoleCode(roleName, perms);
       const defaultRoute = getDefaultRouteForRole(roleCode, perms);
@@ -511,15 +522,17 @@ authRouter.get('/me', requireAuth, async (req, res, next) => {
       };
     });
 
-    const [termsStatus, subState] = await Promise.all([
+    const [termsStatus, subState, establishments] = await Promise.all([
       getUserTermsAcceptanceStatus(adminPool, auth.companyId, auth.userId),
       resolveCompanySubscriptionState(adminPool, auth.companyId),
+      listSwitchableEstablishments(auth),
     ]);
 
     res.json({
       success: true,
       data: {
         ...profile,
+        establishments,
         termsStatus,
         subscriptionStatus: {
           status: subState.status,
@@ -532,6 +545,174 @@ authRouter.get('/me', requireAuth, async (req, res, next) => {
         },
       },
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * Étape 2 — établissements de la même organisation où la personne a une affectation active
+ * et non suspendue. La démo n'en a jamais (aucune bascule possible).
+ */
+async function listSwitchableEstablishments(auth: {
+  userId: string;
+  companyId: string;
+  isDemo?: boolean;
+}): Promise<Array<{ id: string; name: string; current: boolean }>> {
+  if (auth.isDemo || auth.companyId === DEMO_TENANT_ID) return [];
+  const result = await adminPool.query(
+    `SELECT c.id, c.name
+     FROM public.company_users cu
+     JOIN public.companies c ON c.id = cu.company_id
+     JOIN public.companies cur ON cur.id = $2
+     WHERE cu.user_id = $1
+       AND cu.is_active = TRUE
+       AND cu.suspended_at IS NULL
+       AND c.is_active = TRUE
+       AND c.organization_id IS NOT NULL
+       AND c.organization_id = cur.organization_id
+     ORDER BY c.name ASC, c.id ASC`,
+    [auth.userId, auth.companyId]
+  );
+  return result.rows.map((row: any) => ({ id: row.id, name: row.name, current: row.id === auth.companyId }));
+}
+
+/**
+ * Étape 2 — changement d'établissement côté serveur. Une session reste liée à un seul établissement :
+ * on vérifie l'affectation dans l'établissement cible (même organisation, active, non suspendue,
+ * établissement actif), on émet une NOUVELLE session et on révoque l'ancienne. L'accès continue
+ * d'être vérifié à chaque requête (requireAuth + set_session_context).
+ */
+authRouter.post('/switch-establishment', requireAuth, async (req, res, next) => {
+  try {
+    await ensureDatabaseReady();
+    const auth = req.auth!;
+    const { companyId: targetCompanyId } = z.object({ companyId: z.string().uuid() }).parse(req.body);
+    const denied = () =>
+      res.status(403).json({
+        success: false,
+        error: {
+          code: 'ESTABLISHMENT_ACCESS_DENIED',
+          message: "Vous n'avez pas accès à cet établissement.",
+        },
+      });
+
+    if (String(auth.role || '').toUpperCase() === 'SUPER_ADMIN' || auth.isDemo || auth.companyId === DEMO_TENANT_ID) {
+      denied();
+      return;
+    }
+    if (targetCompanyId === auth.companyId) {
+      res.status(400).json({
+        success: false,
+        error: { code: 'ESTABLISHMENT_ALREADY_CURRENT', message: 'Vous êtes déjà sur cet établissement.' },
+      });
+      return;
+    }
+
+    const client = await adminPool.connect();
+    let issued: { token: string; tokenHash: string } | null = null;
+    let payload: any = null;
+    try {
+      await client.query('BEGIN');
+      await setAuditActor(client, {
+        userId: auth.userId,
+        sessionId: auth.sessionId,
+        auditIp: auth.auditIp,
+        auditUserAgent: auth.auditUserAgent,
+      });
+      const targetRes = await client.query(
+        `SELECT c.id, c.name, c.business_type, c.currency, c.is_active AS company_active,
+                c.organization_id, cur.organization_id AS current_organization_id,
+                cu.is_active AS membership_active, u.is_active AS user_active, u.email, u.full_name,
+                r.name AS role_name, r.permissions AS role_permissions,
+                ${ACCESS_COLUMNS_SQL}
+         FROM public.companies c
+         JOIN public.companies cur ON cur.id = $3
+         JOIN public.company_users cu ON cu.company_id = c.id AND cu.user_id = $2
+         JOIN public.users u ON u.id = cu.user_id
+         LEFT JOIN public.roles r ON r.company_id = cu.company_id AND r.id = cu.role_id
+         WHERE c.id = $1
+         LIMIT 1`,
+        [targetCompanyId, auth.userId, auth.companyId]
+      );
+      const t = targetRes.rows[0];
+      if (
+        !t ||
+        t.company_active !== true ||
+        t.membership_active !== true ||
+        t.user_active !== true ||
+        t.suspended_at ||
+        !t.organization_id ||
+        t.organization_id !== t.current_organization_id
+      ) {
+        await client.query('ROLLBACK');
+        denied();
+        return;
+      }
+
+      const livePermissions = effectivePermissionsFromRow(t);
+      const roleName = t.role_name || (livePermissions.all ? 'Propriétaire' : 'Employé');
+      const roleCode = inferRoleCode(roleName, livePermissions);
+      const session = generateSessionToken(auth.userId, targetCompanyId, {
+        tenantId: targetCompanyId,
+        role: roleCode,
+        roleName,
+        permissions: livePermissions,
+        email: t.email,
+        fullName: t.full_name,
+        companyName: t.name,
+        businessType: t.business_type,
+        currency: t.currency,
+        isDemo: false,
+      });
+
+      await client.query(
+        `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at)
+         VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours')`,
+        [auth.userId, targetCompanyId, session.tokenHash]
+      );
+      await client.query(
+        `UPDATE public.user_sessions SET revoked_at = NOW()
+         WHERE token_hash = $1 AND user_id = $2 AND company_id = $3 AND revoked_at IS NULL`,
+        [auth.tokenHash, auth.userId, auth.companyId]
+      );
+      await client.query(
+        `UPDATE public.company_users SET last_selected_at = NOW() WHERE company_id = $1 AND user_id = $2`,
+        [targetCompanyId, auth.userId]
+      );
+      const details = JSON.stringify({ fromCompanyId: auth.companyId, toCompanyId: targetCompanyId });
+      await client.query(
+        `SELECT public.app_audit_write($1::UUID, 'session.switched', 'user_sessions', $2::UUID, NULL, $3::jsonb),
+                public.app_audit_write($4::UUID, 'session.switched', 'user_sessions', $2::UUID, NULL, $3::jsonb)`,
+        [auth.companyId, auth.userId, details, targetCompanyId]
+      );
+      await client.query('COMMIT');
+
+      issued = session;
+      payload = {
+        token: session.token,
+        isDemo: false,
+        user: { id: auth.userId, email: t.email, fullName: t.full_name },
+        company: { id: targetCompanyId, name: t.name },
+        role: {
+          code: roleCode,
+          name: roleName,
+          isOwner: livePermissions.all === true,
+          defaultRoute: getDefaultRouteForRole(roleCode, livePermissions),
+          permissions: livePermissions,
+        },
+      };
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    markTokenRevoked(auth.tokenHash);
+    evictHydratedSession(auth.tokenHash);
+    setSessionCookie(res, issued!.token);
+    res.json({ success: true, data: payload });
   } catch (error) {
     next(error);
   }
@@ -610,6 +791,12 @@ authRouter.post('/establishments', requireAuth, async (req, res, next) => {
       const client = await adminPool.connect();
       try {
         await client.query('BEGIN');
+        await setAuditActor(client, {
+          userId: auth.userId,
+          sessionId: auth.sessionId,
+          auditIp: auth.auditIp,
+          auditUserAgent: auth.auditUserAgent,
+        });
 
         // 1. Vérifier strictement que l'utilisateur connecté est bien le propriétaire actif de l'établissement source
         const ownerCheck = await client.query(
@@ -621,6 +808,7 @@ authRouter.post('/establishments', requireAuth, async (req, res, next) => {
            WHERE cu.company_id = $1
              AND cu.user_id = $2
              AND cu.is_active = TRUE
+             AND cu.suspended_at IS NULL
              AND c.is_active = TRUE
              AND u.is_active = TRUE
              AND COALESCE((r.permissions->>'all')::boolean, FALSE) = TRUE
@@ -671,11 +859,12 @@ authRouter.post('/establishments', requireAuth, async (req, res, next) => {
           data.currency?.trim().toUpperCase() || countryRes.rows[0]?.currency_code || 'XOF';
         const resolvedCountryCode = countryRes.rows[0]?.code || countryCode;
 
+        // Étape 2 : le nouveau site rejoint l'organisation de l'établissement courant.
         const compIns = await client.query(
-          `INSERT INTO public.companies (name, business_type, country_code, currency, is_active)
-           VALUES ($1, $2, $3, $4, TRUE)
+          `INSERT INTO public.companies (name, business_type, country_code, currency, is_active, organization_id)
+           VALUES ($1, $2, $3, $4, TRUE, (SELECT organization_id FROM public.companies WHERE id = $5))
            RETURNING *`,
-          [data.companyName.trim(), data.businessType, resolvedCountryCode, resolvedCurrency]
+          [data.companyName.trim(), data.businessType, resolvedCountryCode, resolvedCurrency, auth.companyId]
         );
         const newCompany = compIns.rows[0];
 
@@ -818,20 +1007,23 @@ authRouter.get('/terminal-staff', requireAuth, async (req, res, next) => {
     const companyId = req.auth!.companyId;
     const rowsRes = await adminPool.query(
       `SELECT u.id, u.full_name, cu.pin_locked_until,
-              r.name AS role_name, r.permissions AS role_permissions
+              r.name AS role_name, r.permissions AS role_permissions,
+              ${ACCESS_COLUMNS_SQL}
        FROM public.company_users cu
        JOIN public.users u ON u.id = cu.user_id
        LEFT JOIN public.roles r ON r.company_id = cu.company_id AND r.id = cu.role_id
        WHERE cu.company_id = $1
          AND cu.is_active = TRUE
+         AND cu.suspended_at IS NULL
          AND u.is_active = TRUE
          AND cu.pin_hash IS NOT NULL
        ORDER BY u.full_name ASC`,
       [companyId]
     );
     // Les comptes propriétaire et gérant ne sont jamais proposés : la bascule par PIN vers eux est interdite.
+    // Étape 2 : « gérant » s'apprécie sur les droits effectifs (postes + droits individuels).
     const switchableRows = rowsRes.rows.filter(
-      (row) => !isPrivilegedPermissions(sanitizePermissions(row.role_permissions))
+      (row) => !isPrivilegedPermissions(effectivePermissionsFromRow(row))
     );
     const list = switchableRows.map((row) => {
       const perms = sanitizePermissions(row.role_permissions);
@@ -918,7 +1110,8 @@ authRouter.post('/pin-switch', requireAuth, async (req, res, next) => {
       `SELECT u.id, u.email, u.full_name, u.is_active AS user_active,
               cu.is_active AS membership_active, cu.pin_hash, cu.pin_failed_attempts, cu.pin_locked_until,
               c.name AS company_name, c.business_type, c.currency, c.is_active AS company_active,
-              r.name AS role_name, r.permissions AS role_permissions
+              r.name AS role_name, r.permissions AS role_permissions,
+              ${ACCESS_COLUMNS_SQL}
        FROM public.company_users cu
        JOIN public.users u ON u.id = cu.user_id
        JOIN public.companies c ON c.id = cu.company_id
@@ -937,7 +1130,7 @@ authRouter.post('/pin-switch', requireAuth, async (req, res, next) => {
     }
 
     const m = memberRes.rows[0];
-    if (!m.user_active || !m.membership_active || !m.company_active) {
+    if (!m.user_active || !m.membership_active || !m.company_active || m.suspended_at) {
       res.status(403).json({
         success: false,
         error: { code: 'STAFF_INACTIVE', message: 'Ce compte employé est actuellement suspendu.' },
@@ -946,7 +1139,7 @@ authRouter.post('/pin-switch', requireAuth, async (req, res, next) => {
     }
 
     // Faille H2 : bascule par PIN interdite vers un compte propriétaire ou gérant (mot de passe exigé).
-    if (isPrivilegedPermissions(sanitizePermissions(m.role_permissions))) {
+    if (isPrivilegedPermissions(effectivePermissionsFromRow(m))) {
       await adminPool.query(
         `INSERT INTO public.audit_logs (company_id, user_id, action, table_name, record_id, new_values)
          VALUES ($1, $2, 'AUTH_PIN_SWITCH_REFUSED', 'company_users', $3, $4::jsonb)`,
@@ -1027,7 +1220,7 @@ authRouter.post('/pin-switch', requireAuth, async (req, res, next) => {
     );
 
     const isDemo = companyId === DEMO_TENANT_ID;
-    const livePermissions = sanitizePermissions(m.role_permissions);
+    const livePermissions = effectivePermissionsFromRow(m);
     const resolvedRoleName = m.role_name || (livePermissions.all ? 'Propriétaire' : 'Employé');
     const resolvedRoleCode = inferRoleCode(resolvedRoleName, livePermissions);
     const defaultRoute = getDefaultRouteForRole(resolvedRoleCode, livePermissions);

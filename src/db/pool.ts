@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { config } from '../config/env.js';
+import { guardSequentialQueries, isSequentialGuardEnabled } from './sequential-guard.js';
 
 const { Pool } = pg;
 
@@ -133,7 +134,7 @@ class PGlitePoolAdapter implements IDbPool {
   async connect(): Promise<IDbClient> {
     const db = await this.getInstance();
     const release = await this.acquireMutex();
-    return {
+    const client: IDbClient = {
       query: async (text: string, params?: any[]) => {
         const res = await db.query(text, params);
         return {
@@ -143,6 +144,8 @@ class PGlitePoolAdapter implements IDbPool {
       },
       release,
     };
+    // Étape 2 : en test, une requête lancée pendant une autre sur la même connexion fait échouer le test.
+    return isSequentialGuardEnabled() ? guardSequentialQueries(client) : client;
   }
 
   async end(): Promise<void> {

@@ -14,6 +14,7 @@
     "011_sn_gn_focus_and_superadmin.sql": "5f2c6791bb5560acc3a66e38df8fd3d0356fb237b848f5be979de02addb9ccc7",
     "012_terms_acceptance_and_subscription_guards.sql": "7ce491e8b8fc94c1582044a41152b85ea615974683449749f04bc64d0e71abd8",
     "013_production_backfill_and_hardening.sql": "3ba50ee066360694b1c0f12658f67cea00b321b85c0f62535ff24540148adc5e",
-    "014_pos_express_photos_pin_and_hardening.sql": "1d63d539d375559a42304ec65d4c8e4e1fea9fe65126d6ecc38acb45d10f9e4e"
+    "014_pos_express_photos_pin_and_hardening.sql": "1d63d539d375559a42304ec65d4c8e4e1fea9fe65126d6ecc38acb45d10f9e4e",
+    "015_organizations_assignments_audit.sql": "b21a915c777d1cbd75423a9eca641565141e4decd1d018a48070e3b68fd34d32"
   }
 }
