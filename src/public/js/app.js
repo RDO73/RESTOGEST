@@ -178,7 +178,7 @@ const ROUTE_META = {
   'qr-orders': { title: 'Commandes QR & Cuisine', sub: 'Réception en direct, écran cuisine (KDS), encaissement et statistiques' },
   pos: { title: 'Caisse & POS', sub: 'Prise de commande, livraison WhatsApp et encaissement' },
   catalog: { title: 'Catalogue & Recettes', sub: 'Catégories, articles et fiches recettes anti-coulage' },
-  inventory: { title: 'Stocks & Alertes', sub: 'Niveaux, valorisation PMP, alertes et ajustements' },
+  inventory: { title: 'Stocks & Alertes', sub: 'Niveaux, valorisation PMP, alertes et ajustements', subNoCost: 'Niveaux, alertes et ajustements' },
   purchases: { title: 'Achats & Fournisseurs', sub: 'Approvisionnement, réception et calcul automatique du PMP' },
   cash: { title: 'Trésorerie & Caisse', sub: 'Ouverture, dépenses et clôture Z détaillée' },
   customers: { title: 'Fichier Clients', sub: 'Répertoire clients, historique de commandes et points de fidélité' },
@@ -210,6 +210,16 @@ const ROUTE_PERMISSIONS = {
 // Lot 1 / étape 1 : sans catalog:cost, le serveur renvoie null pour les coûts / PMP / valorisations.
 function fmtCost(val, cur) {
   return val === null || val === undefined ? '—' : fmtMoney(val, cur);
+}
+
+/** Étape 3 : coûts, PMP et valorisations seulement avec le droit « prix de revient » (catalog:cost). */
+function canSeeCosts() {
+  return can('catalog:cost');
+}
+
+/** Étape 3 (comptage à l'aveugle) : montant de caisse masqué par le serveur avant la clôture. */
+function fmtBlind(val, cur) {
+  return val === null || val === undefined ? 'Masqué avant clôture' : fmtMoney(val, cur);
 }
 
 /**
@@ -644,7 +654,8 @@ function renderChrome() {
   applyRoleNavigation();
   const meta = ROUTE_META[state.route] || ROUTE_META.dashboard;
   document.getElementById('page-title').textContent = meta.title;
-  document.getElementById('page-subtitle').textContent = `${meta.sub}${state.role?.name ? ` · Profil : ${state.role.name}` : ''}`;
+  const metaSub = meta.subNoCost && !canSeeCosts() ? meta.subNoCost : meta.sub;
+  document.getElementById('page-subtitle').textContent = `${metaSub}${state.role?.name ? ` · Profil : ${state.role.name}` : ''}`;
 
   if (state.company && state.user) {
     document.getElementById('sidebar-company-name').textContent = `${state.company.name} (${CURRENCY()})`;
@@ -668,7 +679,10 @@ function renderChrome() {
   if (cashPill && !cashPill.classList.contains('hidden')) {
     if (state.cashCurrent) {
       cashPill.className = 'status-pill status-open';
-      cashPill.textContent = `Caisse : ${fmtMoney(state.cashCurrent.metrics?.theoreticalCashInDrawer, CURRENCY())}`;
+      const drawer = state.cashCurrent.metrics?.theoreticalCashInDrawer;
+      // Espace employé : comptage à l'aveugle, jamais de montant dans l'en-tête.
+      cashPill.textContent =
+        state.space === 'staff' || drawer === null || drawer === undefined ? 'Caisse ouverte' : `Caisse : ${fmtMoney(drawer, CURRENCY())}`;
     } else {
       cashPill.className = 'status-pill status-closed';
       cashPill.textContent = 'Caisse fermée';
@@ -676,7 +690,9 @@ function renderChrome() {
   }
 
   const licPill = document.getElementById('license-status-pill');
-  if (licPill) {
+  // Étape 3 : l'abonnement ne concerne que le propriétaire (gérant et employés ne voient pas la pastille).
+  if (licPill) licPill.classList.toggle('hidden', !can('subscription:manage'));
+  if (licPill && can('subscription:manage')) {
     const sub = state.subscriptionData?.subscription || state.subscriptionStatus;
     if (sub?.isReadOnly || sub?.status === 'expired') {
       licPill.className = 'status-pill status-closed hide-xs';
@@ -702,8 +718,10 @@ function renderChrome() {
     const sub = state.subscriptionData?.subscription || state.subscriptionStatus;
     if (!state.isDemo && sub?.isReadOnly) {
       readOnlyBanner.classList.remove('hidden');
-      const canManageBilling = can('settings:manage');
-      readOnlyBanner.innerHTML = `
+      const canManageBilling = can('subscription:manage');
+      readOnlyBanner.innerHTML = !canManageBilling
+        ? `<div><strong>🔒 Mode lecture seule</strong> : les nouvelles saisies sont suspendues. Contactez le propriétaire pour renouveler l’abonnement.</div>`
+        : `
         <div>
           <strong>🔒 Mode Lecture Seule — Période d’essai ou abonnement arrivé à échéance</strong> :
           vos ventes, rapports Z, stocks et produits restent intégralement consultables et exportables, mais les nouvelles saisies sont suspendues jusqu’à la régularisation de l’abonnement${canManageBilling ? '.' : ' par le propriétaire de l’établissement.'}
@@ -1443,7 +1461,7 @@ function renderDashboard() {
   const cmpSign = todayVsYesterdayPct > 0 ? '+' : '';
   const cmpColor = todayVsYesterdayPct > 0 ? '#059669' : todayVsYesterdayPct < 0 ? '#dc2626' : '#64748b';
 
-  const cashBalance = state.cashCurrent ? state.cashCurrent.metrics?.theoreticalCashInDrawer : null;
+  const cashIsOpen = Boolean(state.cashCurrent);
   const activeFloorTables = getActiveFloorTables();
   const occupiedTablesCount = activeFloorTables.filter((t) =>
     pendingSales.some((s) => parseSaleMeta(s.notes).tableCode === t.code)
@@ -1601,13 +1619,13 @@ function renderDashboard() {
 
       <div class="card kpi-card">
         <div class="kpi-top">
-          <span class="kpi-label">Caisse &amp; Valorisation PMP</span>
-          <span class="kpi-icon ${cashBalance !== null ? 'is-blue' : 'is-red'}">
+          <span class="kpi-label">${canSeeCosts() ? 'Caisse &amp; Valorisation PMP' : 'Caisse'}</span>
+          <span class="kpi-icon ${cashIsOpen ? 'is-blue' : 'is-red'}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/></svg>
           </span>
         </div>
-        <div class="kpi-value">${cashBalance !== null ? 'Caisse ouverte' : 'Caisse fermée'}</div>
-        <div class="kpi-foot">Stock PMP : ${esc(fmtCost(state.invSummary ? state.invSummary.total_inventory_valuation : 0, cur))}</div>
+        <div class="kpi-value">${cashIsOpen ? 'Caisse ouverte' : 'Caisse fermée'}</div>
+        <div class="kpi-foot">${canSeeCosts() ? `Stock PMP : ${esc(fmtCost(state.invSummary ? state.invSummary.total_inventory_valuation : 0, cur))}` : (cashIsOpen ? 'Session en cours' : 'Aucune session ouverte')}</div>
       </div>
 
       <div class="card kpi-card">
@@ -1650,7 +1668,7 @@ function renderDashboard() {
         <button class="btn btn-outline" data-jump="catalog" type="button">Catalogue &amp; Recettes</button>
         <button class="btn btn-outline" data-jump="purchases" type="button">Achats &amp; Fournisseurs</button>
         <button class="btn btn-outline" data-jump="cash" type="button">${state.cashCurrent ? 'Rapport Z &amp; Clôture' : 'Ouvrir Caisse'}</button>
-        <button class="btn btn-outline" data-jump="subscription" type="button">Licence (${esc(cur)})</button>
+        ${can('subscription:manage') ? `<button class="btn btn-outline" data-jump="subscription" type="button">Licence (${esc(cur)})</button>` : ''}
       </div>
     </div>
 
@@ -3615,10 +3633,10 @@ function renderCatalog() {
                     <label>Prix de vente (${esc(cur)})</label>
                     <input id="prod-sell" data-field="sellingPrice" type="number" step="0.01" min="0" value="0" />
                   </div>
-                  <div class="field">
+                  ${canSeeCosts() ? `<div class="field">
                     <label>Coût unitaire initial (${esc(cur)})</label>
                     <input id="prod-cost" data-field="costPrice" type="number" step="0.01" min="0" value="0" />
-                  </div>
+                  </div>` : ''}
                 </div>
                 <div class="field-row">
                   <div class="field">
@@ -3658,7 +3676,7 @@ function renderCatalog() {
               </div>
               <div class="table-wrap">
                 <table class="responsive-table">
-                  <thead><tr><th>Nom</th><th>Suivi</th><th>Prix Vente</th><th>PMP</th><th>Stock</th>${canWrite ? '<th></th>' : ''}</tr></thead>
+                  <thead><tr><th>Nom</th><th>Suivi</th><th>Prix Vente</th>${canSeeCosts() ? '<th>PMP</th>' : ''}<th>Stock</th>${canWrite ? '<th></th>' : ''}</tr></thead>
                   <tbody>
                     ${state.products.length === 0
         ? `<tr><td colspan="${(canWrite || canDelete) ? 6 : 5}">${renderIllustratedEmptyState({
@@ -3682,7 +3700,7 @@ function renderCatalog() {
                                 </td>
                                 <td data-label="Suivi"><span class="status-pill status-neutral">${esc(fmtTrackingLabel(p.inventory_tracking))}</span></td>
                                 <td data-label="Prix Vente" class="mono">${esc(fmtMoney(p.selling_price, cur))}</td>
-                                <td data-label="PMP" class="mono">${esc(fmtCost(p.cost_price, cur))}</td>
+                                ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(p.cost_price, cur))}</td>` : ''}
                                 <td data-label="Stock" class="mono">${p.inventory_tracking === 'none' ? '—' : esc(fmtQty(p.current_stock) + ' ' + p.unit)}</td>
                                 ${(canWrite || canDelete) ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
                               </tr>`
@@ -4113,10 +4131,10 @@ function openCsvImportModal() {
           ${d.quota?.exceedsQuota ? `<div class="inline-notice is-warning" style="margin-bottom:8px;">Quota dépassé pour votre formule ${esc(d.quota.planName)} : ${d.validNewCount} nouveaux produits demandés pour ${d.quota.remainingProducts} place(s) disponible(s) (${d.quota.currentProducts}/${d.quota.maxProducts}).</div>` : ''}
           ${d.errors?.length ? `<div class="inline-notice is-warning" style="margin-bottom:8px;"><strong>${d.errors.length} erreur(s) détectée(s) :</strong><br/>${d.errors.slice(0, 8).map((er) => esc(er.message)).join('<br/>')}</div>` : ''}
           <p style="margin:0 0 6px;">Format : <strong>${esc(String(d.format || '').toUpperCase())}</strong> • <strong>${d.validNewCount}</strong> nouveau(x) produit(s) valide(s) • <strong>${d.duplicateCount}</strong> doublon(s) ignoré(s).</p>
-          ${d.rows?.length > 0 ? `<div class="table-wrap" style="max-height:220px;overflow:auto;"><table><thead><tr><th>Ligne</th><th>Nom</th><th>Type</th><th>Catégorie</th><th>Prix</th><th>Coût</th><th>Statut</th></tr></thead><tbody>${d.rows
+          ${d.rows?.length > 0 ? `<div class="table-wrap" style="max-height:220px;overflow:auto;"><table><thead><tr><th>Ligne</th><th>Nom</th><th>Type</th><th>Catégorie</th><th>Prix</th>${canSeeCosts() ? '<th>Coût</th>' : ''}<th>Statut</th></tr></thead><tbody>${d.rows
             .slice(0, 40)
             .map(
-              (r) => `<tr><td class="mono">#${r.lineNumber}</td><td><strong>${esc(r.name)}</strong></td><td><span class="status-pill status-neutral">${esc(fmtImportedProductTypeLabel(r.productType))}</span></td><td>${esc(r.category || '—')}</td><td class="mono">${esc(fmtMoney(r.sellingPrice, cur))}</td><td class="mono">${esc(fmtMoney(r.costPrice, cur))}</td><td>${r.isDuplicate ? '<span class="status-pill status-neutral">Doublon</span>' : '<span class="status-pill status-open">Prêt</span>'}</td></tr>`
+              (r) => `<tr><td class="mono">#${r.lineNumber}</td><td><strong>${esc(r.name)}</strong></td><td><span class="status-pill status-neutral">${esc(fmtImportedProductTypeLabel(r.productType))}</span></td><td>${esc(r.category || '—')}</td><td class="mono">${esc(fmtMoney(r.sellingPrice, cur))}</td>${canSeeCosts() ? `<td class="mono">${esc(fmtMoney(r.costPrice, cur))}</td>` : ''}<td>${r.isDuplicate ? '<span class="status-pill status-neutral">Doublon</span>' : '<span class="status-pill status-open">Prêt</span>'}</td></tr>`
             )
             .join('')}</tbody></table></div>` : ''}
         `;
@@ -4281,7 +4299,7 @@ function bindCatalog() {
           productType: document.getElementById('prod-type').value,
           inventoryTracking: document.getElementById('prod-tracking').value,
           sellingPrice: parseFloat(document.getElementById('prod-sell').value || '0'),
-          costPrice: parseFloat(document.getElementById('prod-cost').value || '0'),
+          costPrice: parseFloat(document.getElementById('prod-cost')?.value || '0'),
           unit: document.getElementById('prod-unit').value || 'unit',
           minStockAlert: parseFloat(document.getElementById('prod-alert').value || '0'),
           description: document.getElementById('prod-desc')?.value?.trim() || null,
@@ -4325,10 +4343,10 @@ function bindCatalog() {
                 <label for="pe-sell">Prix de vente (${esc(cur)})</label>
                 <input id="pe-sell" data-field="sellingPrice" type="number" step="0.01" min="0" value="${Number(prod.selling_price || 0)}" required />
               </div>
-              <div class="field">
+              ${canSeeCosts() ? `<div class="field">
                 <label for="pe-cost">Coût / PMP (${esc(cur)})</label>
                 ${prod.cost_price === null || prod.cost_price === undefined ? `<input id="pe-cost" data-field="costPrice" type="number" value="" placeholder="Masqué (droit « prix de revient » requis)" disabled />` : `<input id="pe-cost" data-field="costPrice" type="number" step="0.01" min="0" value="${Number(prod.cost_price || 0)}" required />`}
-              </div>
+              </div>` : ''}
             </div>
             <div class="field-row">
               <div class="field">
@@ -4399,7 +4417,7 @@ function bindCatalog() {
               categoryId: catVal || null,
               name: document.getElementById('pe-name').value.trim(),
               sellingPrice: parseFloat(document.getElementById('pe-sell').value || '0'),
-              costPrice: parseFloat(document.getElementById('pe-cost').value || '0'),
+              costPrice: parseFloat(document.getElementById('pe-cost')?.value || '0'),
               unit: document.getElementById('pe-unit').value.trim() || 'unit',
               minStockAlert: parseFloat(document.getElementById('pe-alert').value || '0'),
               description: document.getElementById('pe-desc')?.value?.trim() || null,
@@ -4622,10 +4640,10 @@ function renderInventory() {
         <div class="kpi-label">Articles suivis</div>
         <div class="kpi-value">${state.invSummary?.tracked_products_count || 0}</div>
       </div>
-      <div class="card kpi-card">
+      ${canSeeCosts() ? `<div class="card kpi-card">
         <div class="kpi-label">Valorisation totale</div>
         <div class="kpi-value">${esc(fmtCost(state.invSummary ? state.invSummary.total_inventory_valuation : 0, cur))}</div>
-      </div>
+      </div>` : ''}
       <div class="card kpi-card">
         <div class="kpi-label">Stocks bas</div>
         <div class="kpi-value">${state.invSummary?.low_stock_count || 0}</div>
@@ -4719,18 +4737,18 @@ function renderInventory() {
       </div>
       <div class="table-wrap">
         <table class="responsive-table">
-          <thead><tr><th>Produit</th><th>Quantité</th><th>Seuil alerte</th><th>PMP</th><th>Valorisation</th><th>Statut</th></tr></thead>
+          <thead><tr><th>Produit</th><th>Quantité</th><th>Seuil alerte</th>${canSeeCosts() ? '<th>PMP</th><th>Valorisation</th>' : ''}<th>Statut</th></tr></thead>
           <tbody>
             ${filtered.length === 0
-      ? '<tr><td colspan="6" class="muted-text">Aucun niveau de stock enregistré.</td></tr>'
+      ? `<tr><td colspan="${canSeeCosts() ? 6 : 4}" class="muted-text">Aucun niveau de stock enregistré.</td></tr>`
       : filtered
         .map(
           (lv) => `<tr>
                         <td data-label="Produit"><strong>${esc(lv.product_name)}</strong></td>
                         <td data-label="Quantité" class="mono">${esc(fmtQty(lv.current_quantity))} ${esc(lv.unit)}</td>
                         <td data-label="Seuil" class="mono">${esc(fmtQty(lv.min_stock_alert))}</td>
-                        <td data-label="PMP" class="mono">${esc(fmtCost(lv.pmp, cur))}</td>
-                        <td data-label="Valorisation" class="mono">${esc(fmtCost(lv.stock_valuation, cur))}</td>
+                        ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(lv.pmp, cur))}</td>
+                        <td data-label="Valorisation" class="mono">${esc(fmtCost(lv.stock_valuation, cur))}</td>` : ''}
                         <td data-label="Statut">${lv.is_low_stock
               ? '<span class="status-pill status-critical">Alerte</span>'
               : '<span class="status-pill status-open">OK</span>'
@@ -5152,18 +5170,18 @@ function formatZReportText(session) {
     `Chiffre d'affaires NET : ${fmtMoney(z.netSales, cur)}`,
     '--------------------------------',
     'VENTILATION PAR MOYEN DE PAIEMENT :',
-    `- Espèces : ${fmtMoney(pb.especes, cur)}`,
+    `- Espèces : ${fmtBlind(pb.especes, cur)}`,
     `- Wave : ${fmtMoney(pb.wave, cur)}`,
     `- Orange Money : ${fmtMoney(pb.orangeMoney, cur)}`,
     ...(pb.otherMobileMoney > 0 ? [`- Autre Mobile Money : ${fmtMoney(pb.otherMobileMoney, cur)}`] : []),
     `- Carte Bancaire : ${fmtMoney(pb.carteBancaire, cur)}`,
     `- Virement / Chèque / Autres : ${fmtMoney(pb.virementChequeAutres, cur)}`,
-    `Total Encaissé : ${fmtMoney(z.totalCollected, cur)}`,
+    `Total Encaissé : ${fmtBlind(z.totalCollected, cur)}`,
     '--------------------------------',
     `Fond initial : ${fmtMoney(z.openingAmount, cur)}`,
     `Dépenses sorties caisse : -${fmtMoney(z.totalExpenses, cur)}`,
     `Remboursements espèces : -${fmtMoney(z.cashRefunds, cur)}`,
-    `Solde théorique tiroir : ${fmtMoney(z.expectedCashInDrawer, cur)}`,
+    `Solde théorique tiroir : ${fmtBlind(z.expectedCashInDrawer, cur)}`,
     ...(z.actualClosingAmount !== null ? [`Montant réel compté : ${fmtMoney(z.actualClosingAmount, cur)}`] : []),
     ...(z.differenceAmount !== null ? [`ÉCART DE CAISSE : ${fmtMoney(z.differenceAmount, cur)}`] : []),
   ];
@@ -5195,16 +5213,16 @@ function openZReportModal(session) {
         <div style="display:flex;justify-content:space-between;"><span>Remises accordées</span><span>-${esc(fmtMoney(z.totalDiscounts, cur))}</span></div>
         <hr/>
         <div><strong>Ventilation par moyen de paiement :</strong></div>
-        <div style="display:flex;justify-content:space-between;"><span>Espèces</span><span>${esc(fmtMoney(pb.especes, cur))}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Espèces</span><span>${esc(fmtBlind(pb.especes, cur))}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Wave</span><span>${esc(fmtMoney(pb.wave, cur))}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Orange Money</span><span>${esc(fmtMoney(pb.orangeMoney, cur))}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Carte Bancaire</span><span>${esc(fmtMoney(pb.carteBancaire, cur))}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Virement / Autres</span><span>${esc(fmtMoney(pb.virementChequeAutres, cur))}</span></div>
-        <div style="display:flex;justify-content:space-between;font-weight:700;margin-top:4px;"><span>TOTAL ENCAISSÉ</span><span>${esc(fmtMoney(z.totalCollected, cur))}</span></div>
+        <div style="display:flex;justify-content:space-between;font-weight:700;margin-top:4px;"><span>TOTAL ENCAISSÉ</span><span>${esc(fmtBlind(z.totalCollected, cur))}</span></div>
         <hr/>
         <div style="display:flex;justify-content:space-between;"><span>Fond initial</span><span>${esc(fmtMoney(z.openingAmount, cur))}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Dépenses / Remb. cash</span><span>-${esc(fmtMoney(z.totalExpenses + z.cashRefunds, cur))}</span></div>
-        <div style="display:flex;justify-content:space-between;"><span>Solde théorique tiroir</span><strong>${esc(fmtMoney(z.expectedCashInDrawer, cur))}</strong></div>
+        <div style="display:flex;justify-content:space-between;"><span>Solde théorique tiroir</span><strong>${esc(fmtBlind(z.expectedCashInDrawer, cur))}</strong></div>
         ${z.actualClosingAmount !== null ? `<div style="display:flex;justify-content:space-between;"><span>Montant compté</span><span>${esc(fmtMoney(z.actualClosingAmount, cur))}</span></div>` : ''}
         ${z.differenceAmount !== null ? `<div style="display:flex;justify-content:space-between;font-weight:700;"><span>ÉCART DE CAISSE</span><span>${esc(fmtMoney(z.differenceAmount, cur))}</span></div>` : ''}
       </div>
@@ -5258,8 +5276,8 @@ function renderCash() {
             </div>
             <div class="card kpi-card">
               <div class="kpi-label">Total Encaissé</div>
-              <div class="kpi-value">${esc(fmtMoney(z?.totalCollected || 0, cur))}</div>
-              <div class="kpi-foot">Espèces: ${esc(fmtMoney(pb.especes || 0, cur))}</div>
+              <div class="kpi-value">${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(z?.totalCollected || 0, cur))}</div>
+              <div class="kpi-foot">Espèces : ${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(pb.especes || 0, cur))}</div>
             </div>
             <div class="card kpi-card">
               <div class="kpi-label">Dépenses &amp; Remb. Cash</div>
@@ -5290,7 +5308,7 @@ function renderCash() {
                 </div>
               </div>
               <div class="z-breakdown-list">
-                <div class="z-breakdown-row"><span>Espèces</span><strong class="mono">${esc(fmtMoney(pb.especes || 0, cur))}</strong></div>
+                <div class="z-breakdown-row"><span>Espèces</span><strong class="mono">${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(pb.especes || 0, cur))}</strong></div>
                 <div class="z-breakdown-row"><span>Wave</span><strong class="mono">${esc(fmtMoney(pb.wave || 0, cur))}</strong></div>
                 <div class="z-breakdown-row"><span>Orange Money</span><strong class="mono">${esc(fmtMoney(pb.orangeMoney || 0, cur))}</strong></div>
                 <div class="z-breakdown-row"><span>Carte Bancaire</span><strong class="mono">${esc(fmtMoney(pb.carteBancaire || 0, cur))}</strong></div>

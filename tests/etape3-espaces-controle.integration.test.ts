@@ -17,6 +17,9 @@ import { isSensitiveAuditKey, redactAuditValue } from '../src/audit/redact.js';
  *  HIST  historique /api/audit : portée (E4), filtres, pagination, export, masquage (E1)
  *  D3    plus d'écritures STAFF_* doublées : l'auteur réel vient des déclencheurs
  *  VUE   vue d'ensemble et finances (E7)
+ *  AVG   comptage à l'aveugle : pas de montant théorique de caisse pour l'espace employé avant la clôture
+ *  ABO   abonnement réservé au propriétaire (pastille, raccourci, message de lecture seule)
+ *  COUT  ni PMP, ni coût d'achat, ni valorisation pour le gérant (API et écrans)
  *  LS    lecture seule sur les 3 espaces (E5)
  */
 
@@ -526,6 +529,154 @@ describe('VUE — vue d’ensemble et finances (E7)', () => {
     expect((await api(`/api/overview/finance?companyId=${companyB}`, { token: ownerA })).status).toBe(403);
     expect((await api('/api/overview/finance?from=2026-12-10&to=2026-12-01', { token: ownerA })).status).toBe(400);
     expect((await api('/api/overview/finance', { token: manager.token })).status).toBe(403);
+  });
+});
+
+describe('AVG — comptage à l’aveugle : aucun montant théorique de caisse pour l’espace employé avant la clôture', () => {
+  it('session ouverte : masquée pour le caissier, visible pour le gérant et le propriétaire ; Z complet après clôture', async () => {
+    const cashier = await createEmployee(ownerA, 'cashier', 'aveugle');
+    expect((await api('/api/auth/me', { token: cashier.token })).body.data.space).toBe('staff');
+
+    const own = (await api('/api/cash/sessions/current', { token: ownerA })).body.data;
+    expect(own.status).toBe('open');
+    expect(typeof own.metrics.theoreticalCashInDrawer).toBe('number');
+    expect(own.metrics.theoreticalCashInDrawer).toBeGreaterThan(0);
+    const mgr = (await api('/api/cash/sessions/current', { token: manager.token })).body.data;
+    expect(mgr.metrics.theoreticalCashInDrawer).toBe(own.metrics.theoreticalCashInDrawer);
+    expect(mgr.blindCount).toBeUndefined();
+
+    const cur = await api('/api/cash/sessions/current', { token: cashier.token });
+    expect(cur.status).toBe(200);
+    const c = cur.body.data;
+    expect(c.blindCount).toBe(true);
+    expect(c.metrics.theoreticalCashInDrawer).toBeNull();
+    expect(c.metrics.pendingCashInDrawer).toBeNull();
+    expect(c.metrics.cashIn).toBeNull();
+    expect(c.zReport.expectedCashInDrawer).toBeNull();
+    expect(c.zReport.totalCollected).toBeNull();
+    expect(c.zReport.paymentBreakdown.especes).toBeNull();
+    expect(c.expected_closing_amount).toBeNull();
+    // Les autres informations du Z en cours restent disponibles (tickets, ventilation hors espèces)
+    expect(c.zReport.ticketsCount).toBeGreaterThanOrEqual(1);
+
+    const detail = (await api(`/api/cash/sessions/${own.id}`, { token: cashier.token })).body.data;
+    expect(detail.zReport.expectedCashInDrawer).toBeNull();
+    expect(detail.metrics.theoreticalCashInDrawer).toBeNull();
+    const list = (await api('/api/cash/sessions?status=open', { token: cashier.token })).body.data;
+    const openRow = list.find((s: any) => s.id === own.id);
+    expect(openRow.total_collected).toBeNull();
+    expect((await api('/api/cash/sessions?status=open', { token: ownerA })).body.data.find((s: any) => s.id === own.id).total_collected).not.toBeNull();
+
+    // Clôture par le caissier : le rapport Z définitif révèle le solde théorique et l'écart
+    const close = await api(`/api/cash/sessions/${own.id}/close`, { method: 'POST', token: cashier.token, body: { actualAmount: 1000 } });
+    expect(close.status, JSON.stringify(close.body)).toBe(200);
+    expect(close.body.data.zReport.expectedCashInDrawer).toBe(own.metrics.theoreticalCashInDrawer);
+    const closed = (await api(`/api/cash/sessions/${own.id}`, { token: cashier.token })).body.data;
+    expect(closed.status).toBe('closed');
+    expect(closed.zReport.expectedCashInDrawer).toBe(own.metrics.theoreticalCashInDrawer);
+    expect(closed.blindCount).toBeUndefined();
+
+    // Caisse rouverte pour la suite des tests
+    expect((await api('/api/cash/sessions/open', { method: 'POST', token: ownerA, body: { openingAmount: 5000 } })).status).toBe(201);
+  });
+
+  it('interface : l’en-tête de l’espace employé n’affiche jamais de montant de caisse', () => {
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/public/js/app.js'), 'utf8');
+    expect(src).toMatch(/state\.space === 'staff' \|\| drawer === null \|\| drawer === undefined \? 'Caisse ouverte'/);
+    // Rapport Z en cours : les montants masqués par le serveur s'affichent « Masqué avant clôture »
+    expect(src).toMatch(/Solde théorique tiroir : \$\{fmtBlind\(z\.expectedCashInDrawer, cur\)\}/);
+    expect(src).not.toMatch(/fmtMoney\(z\.expectedCashInDrawer/);
+  });
+});
+
+describe('ABO — l’abonnement ne concerne que le propriétaire', () => {
+  it('gérant et employés : pas d’écran abonnement ; en lecture seule, seulement « contactez le propriétaire »', async () => {
+    const cashier = await createEmployee(ownerA, 'cashier', 'abo');
+    for (const token of [manager.token, cashier.token]) {
+      const me = (await api('/api/auth/me', { token })).body.data;
+      expect(me.nav).not.toContain('subscription');
+      expect(me.role.permissions['subscription:manage']).not.toBe(true);
+    }
+    expect((await api('/api/auth/me', { token: ownerA })).body.data.nav).toContain('subscription');
+
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/public/js/app.js'), 'utf8');
+    // Raccourci « Licence » du tableau de bord et pastille d'abonnement réservés au propriétaire
+    expect(src).toMatch(/\$\{can\('subscription:manage'\) \? `<button class="btn btn-outline" data-jump="subscription"/);
+    expect(src).toMatch(/licPill\.classList\.toggle\('hidden', !can\('subscription:manage'\)\)/);
+    expect(src).toMatch(/Contactez le propriétaire pour renouveler l’abonnement/);
+  });
+});
+
+describe('COUT — le gérant ne reçoit ni PMP, ni coût d’achat, ni valorisation', () => {
+  it('catalogue, stocks, alertes, recettes et achats : coûts à null pour le gérant, présents pour le propriétaire', async () => {
+    const me = (await api('/api/auth/me', { token: manager.token })).body.data;
+    expect(me.space).toBe('manager');
+    expect(me.role.permissions['catalog:cost']).not.toBe(true);
+
+    const raw = await api('/api/catalog/products', {
+      method: 'POST',
+      token: ownerA,
+      body: { name: 'Riz brisé Coût', productType: 'raw_material', unit: 'kg', sellingPrice: 0, costPrice: 450, inventoryTracking: 'direct', minStockAlert: 100 },
+    });
+    expect(raw.status).toBe(201);
+    const rawId = raw.body.data.id;
+    expect(
+      (await api('/api/inventory/adjustments', { method: 'POST', token: ownerA, body: { productId: rawId, movementType: 'adjustment', quantityDelta: 20, notes: 'Stock initial test' } })).status
+    ).toBe(201);
+    const sup = await api('/api/purchases/suppliers', { method: 'POST', token: ownerA, body: { name: 'Fournisseur Coût' } });
+    const pur = await api('/api/purchases', { method: 'POST', token: ownerA, body: { supplierId: sup.body.data.id, reference: 'BC-COUT-1' } });
+    expect(pur.status).toBe(201);
+    expect((await api(`/api/purchases/${pur.body.data.id}/items`, { method: 'POST', token: ownerA, body: { productId: rawId, quantity: 5, unitCost: 460 } })).status).toBe(201);
+
+    const asOwner = (await api('/api/catalog/products', { token: ownerA })).body.data.find((p: any) => p.id === rawId);
+    expect(Number(asOwner.cost_price)).toBe(450);
+
+    const prods = (await api('/api/catalog/products', { token: manager.token })).body.data;
+    expect(prods.length).toBeGreaterThan(0);
+    for (const p of prods) expect(p.cost_price).toBeNull();
+    const one = (await api(`/api/catalog/products/${rawId}`, { token: manager.token }));
+    if (one.status === 200) expect(one.body.data.cost_price).toBeNull();
+
+    const levels = (await api('/api/inventory/levels', { token: manager.token })).body.data;
+    const lv = levels.find((l: any) => l.product_id === rawId);
+    expect(lv).toBeTruthy();
+    expect(lv.pmp).toBeNull();
+    expect(lv.stock_valuation).toBeNull();
+    const ownLv = (await api('/api/inventory/levels', { token: ownerA })).body.data.find((l: any) => l.product_id === rawId);
+    expect(Number(ownLv.stock_valuation)).toBe(9000);
+
+    const alerts = (await api('/api/inventory/alerts', { token: manager.token })).body.data;
+    for (const a of alerts) expect(a.pmp).toBeNull();
+    expect(alerts.some((a: any) => a.product_id === rawId || a.id === rawId)).toBe(true);
+    const summary = (await api('/api/inventory/summary', { token: manager.token })).body.data;
+    expect(summary.total_inventory_valuation).toBeNull();
+    expect(Number((await api('/api/inventory/summary', { token: ownerA })).body.data.total_inventory_valuation)).toBeGreaterThan(0);
+
+    const recipes = (await api('/api/catalog/recipes', { token: manager.token })).body.data || [];
+    for (const r of recipes) for (const ing of r.ingredients || []) expect(ing.costPrice ?? null).toBeNull();
+
+    const purchase = (await api(`/api/purchases/${pur.body.data.id}`, { token: manager.token })).body.data;
+    for (const it of purchase.items) expect(it.current_product_pmp).toBeNull();
+
+    // Le gérant ne peut pas non plus modifier le coût : la valeur enregistrée est conservée
+    const upd = await api(`/api/catalog/products/${rawId}`, {
+      method: 'PUT',
+      token: manager.token,
+      body: { name: 'Riz brisé Coût', productType: 'raw_material', unit: 'kg', sellingPrice: 0, costPrice: 1, inventoryTracking: 'direct', minStockAlert: 100 },
+    });
+    expect(upd.status, JSON.stringify(upd.body)).toBe(200);
+    expect(upd.body.data.cost_price).toBeNull();
+    const after = (await api('/api/catalog/products', { token: ownerA })).body.data.find((p: any) => p.id === rawId);
+    expect(Number(after.cost_price)).toBe(450);
+  });
+
+  it('interface : carte « Caisse & Valorisation PMP », colonnes PMP / valorisation et coût du formulaire réservés à catalog:cost', () => {
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/public/js/app.js'), 'utf8');
+    expect(src).toMatch(/canSeeCosts\(\) \? 'Caisse &amp; Valorisation PMP' : 'Caisse'/);
+    expect(src).toMatch(/canSeeCosts\(\) \? '<th>PMP<\/th><th>Valorisation<\/th>' : ''/);
+    expect(src).toMatch(/<th>Prix Vente<\/th>\$\{canSeeCosts\(\) \? '<th>PMP<\/th>' : ''\}/);
+    expect(src).toMatch(/\$\{canSeeCosts\(\) \? `<div class="card kpi-card">\s*<div class="kpi-label">Valorisation totale/);
+    expect(src).toMatch(/\$\{canSeeCosts\(\) \? `<div class="field">\s*<label for="pe-cost">/);
   });
 });
 

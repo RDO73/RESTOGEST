@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import type { IDbClient } from '../../db/pool.js';
+import { resolveSpace } from '../../auth/spaces.js';
 
 export const cashRouter = Router();
 
@@ -37,6 +38,34 @@ function parsePagination(rawLimit: unknown, rawOffset: unknown, defaultLimit = 5
 
 cashRouter.use(requireAuth);
 // Étape 3 (D1) : chaque route déclare sa règle avec guard() (permissions et lecture seule).
+
+
+/**
+ * Étape 3 (comptage à l'aveugle) : avant la clôture, l'espace employé ne reçoit ni le solde théorique
+ * du tiroir ni les totaux d'espèces qui permettent de le recalculer (espèces encaissées, total encaissé).
+ * Le gérant et le propriétaire les gardent ; après la clôture, le rapport Z complet est rendu à tous.
+ */
+export function applyBlindCount<T extends Record<string, any> | null>(
+  auth: { space?: string; permissions?: any } | undefined,
+  session: T
+): T {
+  const space = auth?.space ?? resolveSpace(auth?.permissions);
+  if (!session || space !== 'staff' || session.status !== 'open') return session;
+  const copy: Record<string, any> = { ...session, blindCount: true, expected_closing_amount: null };
+  if (copy.metrics) {
+    copy.metrics = { ...copy.metrics, theoreticalCashInDrawer: null, pendingCashInDrawer: null, cashIn: null };
+  }
+  if (copy.zReport) {
+    copy.zReport = {
+      ...copy.zReport,
+      expectedCashInDrawer: null,
+      totalCollected: null,
+      paymentBreakdown: copy.zReport.paymentBreakdown ? { ...copy.zReport.paymentBreakdown, especes: null } : copy.zReport.paymentBreakdown,
+    };
+  }
+  if ('total_collected' in copy) copy.total_collected = null;
+  return copy as T;
+}
 
 async function buildZReportForSession(client: IDbClient, sessionRow: any) {
   const paymentsRes = await client.query(
@@ -220,7 +249,7 @@ cashRouter.get('/sessions/current', guard.perm(['cash:read', 'expenses:read', 'r
       };
     });
 
-    res.json({ success: true, data: session });
+    res.json({ success: true, data: applyBlindCount(req.auth, session) });
   } catch (error) {
     next(error);
   }
@@ -281,7 +310,7 @@ cashRouter.get('/sessions', guard.perm(['cash:read', 'expenses:read', 'reports:r
       return result.rows;
     });
 
-    res.json({ success: true, data: sessions });
+    res.json({ success: true, data: sessions.map((row: any) => applyBlindCount(req.auth, row)) });
   } catch (error) {
     next(error);
   }
@@ -341,7 +370,7 @@ cashRouter.get('/sessions/:id', guard.perm(['cash:read', 'expenses:read', 'repor
       return;
     }
 
-    res.json({ success: true, data: session });
+    res.json({ success: true, data: applyBlindCount(req.auth, session) });
   } catch (error) {
     next(error);
   }
