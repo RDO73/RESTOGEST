@@ -18,6 +18,10 @@ import {
 import { canSeeCostData, maskCostFields } from '../../auth/permissions.js';
 
 const PRODUCT_COST_FIELDS = ['cost_price'];
+const COST_NOT_ALLOWED_MESSAGE =
+  'Vous ne pouvez pas fixer le coût d’achat : il est défini par le propriétaire ou par les réceptions d’achats. Laissez le coût vide.';
+const COST_COLUMN_IGNORED_WARNING =
+  'Colonne coût ignorée : le coût d’achat est défini par le propriétaire ou par les réceptions d’achats.';
 
 export const catalogRouter = Router();
 
@@ -213,6 +217,16 @@ catalogRouter.post('/products', guard.perm('catalog:write'), async (req, res, ne
       imageUrl: z.string().optional().nullable(),
     });
     const data = schema.parse(req.body);
+    // Étape 3 (décision du 14/12/2026) : sans catalog:cost (gérant…), aucun coût ne peut être fixé ;
+    // il vient du propriétaire ou des réceptions d'achats.
+    if (!canSeeCostData(req.auth) && data.costPrice !== 0) {
+      res.status(403).json({
+        success: false,
+        error: { code: 'COST_NOT_ALLOWED', message: COST_NOT_ALLOWED_MESSAGE },
+        fields: [{ field: 'costPrice', message: COST_NOT_ALLOWED_MESSAGE }],
+      });
+      return;
+    }
     const imgCheck = validateProductImageUrl(data.imageUrl);
     if (!imgCheck.valid) {
       res.status(400).json({
@@ -707,6 +721,7 @@ catalogRouter.post('/import/preview', guard.perm('catalog:write'), async (req, r
         fileName,
         buffer: fileBuf,
         existingProductNames: existingNames,
+        ignoreCost: !canSeeCostData(req.auth),
       });
     } catch (parseErr: any) {
       res.status(400).json({
@@ -744,6 +759,8 @@ catalogRouter.post('/import/preview', guard.perm('catalog:write'), async (req, r
         },
         errors: parsed.errors,
         rows: parsed.rows,
+        costColumnIgnored: parsed.costColumnIgnored === true,
+        warnings: parsed.costColumnIgnored ? [COST_COLUMN_IGNORED_WARNING] : [],
       },
     });
   } catch (error) {
@@ -771,6 +788,7 @@ catalogRouter.post('/import/commit', guard.perm('catalog:write'), async (req, re
             fileName,
             buffer: fileBuf,
             existingProductNames: prodRes.rows.map((r: any) => String(r.name || '')),
+            ignoreCost: !canSeeCostData(req.auth),
           });
         } catch (parseErr: any) {
           const err: any = new Error(parseErr?.message || 'Fichier d’import invalide.');
@@ -859,13 +877,14 @@ catalogRouter.post('/import/commit', guard.perm('catalog:write'), async (req, re
           skippedDuplicates: parsed.rows.filter((r) => r.isDuplicate).length,
           skippedErrors: parsed.errors.length,
           createdCategories,
+          costColumnIgnored: parsed.costColumnIgnored === true,
         };
       });
     });
 
     res.status(201).json({
       success: true,
-      message: `${outcome.createdCount} produit(s) importé(s) avec succès (${outcome.skippedDuplicates} doublon(s) ignoré(s)).`,
+      message: `${outcome.createdCount} produit(s) importé(s) avec succès (${outcome.skippedDuplicates} doublon(s) ignoré(s)).${outcome.costColumnIgnored ? ' Colonne coût ignorée.' : ''}`,
       data: outcome,
     });
   } catch (error) {

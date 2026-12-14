@@ -29,6 +29,8 @@ export interface ParsedSpreadsheetResult {
   format: 'csv' | 'xlsx';
   rows: ParsedCatalogImportRow[];
   errors: CatalogImportLineError[];
+  /** Étape 3 : colonne « coût » présente mais ignorée (importateur sans droit catalog:cost). */
+  costColumnIgnored?: boolean;
 }
 
 const CRC32_TABLE = (() => {
@@ -377,6 +379,8 @@ export function parseCatalogSpreadsheet(params: {
   fileName: string;
   buffer: Buffer;
   existingProductNames?: Iterable<string>;
+  /** Étape 3 : sans catalog:cost, la colonne coût n'est pas lue (coût 0 ; fixé ensuite par le propriétaire ou les réceptions). */
+  ignoreCost?: boolean;
 }): ParsedSpreadsheetResult {
   const lowerName = String(params.fileName || '').trim().toLowerCase();
   const isXlsx = lowerName.endsWith('.xlsx');
@@ -446,6 +450,9 @@ export function parseCatalogSpreadsheet(params: {
       ],
     };
   }
+
+  const costColumnIgnored = params.ignoreCost === true && idx.cost >= 0;
+  if (params.ignoreCost === true) idx.cost = -1;
 
   const existingSet = new Set(
     Array.from(params.existingProductNames || []).map((n) => String(n || '').trim().toLowerCase())
@@ -566,6 +573,7 @@ export function parseCatalogSpreadsheet(params: {
     format: isXlsx ? 'xlsx' : 'csv',
     rows,
     errors,
+    ...(costColumnIgnored ? { costColumnIgnored: true } : {}),
   };
 }
 

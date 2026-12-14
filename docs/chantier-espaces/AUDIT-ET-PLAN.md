@@ -134,6 +134,57 @@
 - **Abonnement** : la carte de formule nomme la ou les limites dépassées.
 - **Fond de caisse** : confirmation (sans blocage) au-delà d'un seuil par devise (1 000 000 XOF/XAF, 15 000 000 GNF…).
 
+## Étape 3 partie A : réalisé
+
+> Plan détaillé, décisions E1 à E8 et écarts validés : [ETAPE-3A-PLAN.md](ETAPE-3A-PLAN.md) (§ 11). Schéma de base en version **016** (16/16). La partie B (vitrine mobile, animations, performance) n'est pas commencée.
+
+### Livré
+- **Migration 016** :
+  - `companies.organization_id` NOT NULL (D4) ;
+  - auteur du journal générique posé par le serveur (`app.actor_user_id`, mêmes règles anti-usurpation), inscription attribuée au nouveau propriétaire ;
+  - mot de passe provisoire (`must_change_password`, E2) ;
+  - masquage des clés sensibles à l'écriture du journal (E1). Les lignes anciennes restent intactes et sont masquées à la lecture.
+- **Serveur :**
+  - `guard()` sur toutes les routes, avec un test « tout est refusé par défaut » (D1) ;
+  - espaces calculés par le serveur (`/api/auth/me` : espace, menu, page d'accueil) ;
+  - historique `/api/audit` : portée E4 pour le gérant, filtres, pagination par curseur, export CSV/Excel ;
+  - vue d'ensemble et finances du propriétaire (E7) ;
+  - affectations à plusieurs établissements ;
+  - sessions et « Déconnecter partout » ;
+  - bascule entre organisations du propriétaire (E3) ;
+  - plus d'écritures `STAFF_*` doublées (D3).
+- **Interface :**
+  - trois espaces (Propriétaire, Gérant, Employé) ;
+  - barre mobile de 4 entrées + « Plus » ;
+  - centre de contrôle (Équipe, Établissements, Historique, Sécurité) ;
+  - « Mon compte » et changement de mot de passe obligatoire ;
+  - suspension motivée, permise en lecture seule (E5).
+- **Corrections du 14/12/2026 (après les captures, sans migration) :**
+  - **Comptage à l'aveugle.** Avant la clôture, l'espace employé ne reçoit ni le solde théorique, ni les espèces encaissées, ni le total encaissé, ni les ventes de la session. La pastille de caisse indique seulement « Caisse ouverte » ou « Caisse fermée ».
+  - **Abonnement réservé au propriétaire.** La pastille et le raccourci « Licence » sont masqués au gérant et aux employés. En lecture seule, ils voient seulement « Contactez le propriétaire ».
+  - **Coûts.** Le gérant ne voit ni PMP, ni coût d'achat, ni valorisation : l'API les masque et les écrans ne les affichent pas.
+  - **Coût à la création** (décision du 14/12/2026). Sans le droit `catalog:cost`, un coût envoyé à la création d'un produit est refusé (`COST_NOT_ALLOWED`), et la colonne coût d'un import est ignorée avec un avertissement. Les coûts viennent du propriétaire ou des réceptions d'achats. Le gérant garde le prix unitaire des commandes fournisseurs.
+
+### Vérifications
+- tsc, Vitest 247/247, build, `npm run test:vitrine` 243/243.
+- **Préprod :**
+  - 016 appliquée, avec données et journal inchangés ;
+  - auteurs D3 et portée E4 vérifiés ;
+  - toutes les organisations actives ont un propriétaire actif ;
+  - aucun établissement actif sans organisation.
+- **Aperçu Vercel (`restogest-27mgkfp1d`, préprod)**, vérifié avec un jeton de contournement temporaire, révoqué ensuite : 59 contrôles sans échec.
+  - connexion des 3 espaces, ordinateur et mobile 360 px ;
+  - mot de passe provisoire ;
+  - lecture seule ;
+  - comptage à l'aveugle ;
+  - coûts.
+- **Répétition** de la 016 sur une copie jetable de la sauvegarde de production avant le déploiement. La copie a été supprimée.
+- **Comptes de test** `qa.etape3.*` et `qa.etape3b.*` : neutralisés sur la préprod (rien supprimé).
+
+### Reporté
+- Appareil et dernière activité des sessions : Super-Admin lot 1.
+- Partie B (vitrine mobile, animations, performance) : après validation de la partie A en production.
+
 ---
 
 ## 0. En bref

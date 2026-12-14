@@ -674,6 +674,42 @@ describe('COUT — le gérant ne reçoit ni PMP, ni coût d’achat, ni valorisa
     expect(Number(after.cost_price)).toBe(450);
   });
 
+  it('coût à la création : refusé au gérant (message clair), colonne coût ignorée à l’import avec avertissement', async () => {
+    const base = { productType: 'raw_material', unit: 'kg', sellingPrice: 0, inventoryTracking: 'direct', minStockAlert: 1 };
+    const refused = await api('/api/catalog/products', { method: 'POST', token: manager.token, body: { ...base, name: 'Sucre Gérant', costPrice: 300 } });
+    expect(refused.status).toBe(403);
+    expect(refused.body.error.code).toBe('COST_NOT_ALLOWED');
+    expect(refused.body.error.message).toMatch(/propriétaire ou par les réceptions d’achats/);
+    const ok = await api('/api/catalog/products', { method: 'POST', token: manager.token, body: { ...base, name: 'Sucre Gérant' } });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    const ownerView = (await api('/api/catalog/products', { token: ownerA })).body.data.find((p: any) => p.id === ok.body.data.id);
+    expect(Number(ownerView.cost_price)).toBe(0);
+    // Le propriétaire fixe toujours le coût
+    const own = await api('/api/catalog/products', { method: 'POST', token: ownerA, body: { ...base, name: 'Sel Propriétaire', costPrice: 250 } });
+    expect(own.status).toBe(201);
+    expect(Number(own.body.data.cost_price)).toBe(250);
+
+    const csv = 'nom;categorie;type;prix;cout;unite;suivi\nFarine Import Gérant;Épicerie;matiere premiere;0;900;kg;direct\nLait Import Gérant;Épicerie;matiere premiere;0;pas-un-nombre;L;direct\n';
+    const payload = { fileName: 'import-gerant.csv', contentBase64: Buffer.from(csv, 'utf8').toString('base64') };
+    const prev = await api('/api/catalog/import/preview', { method: 'POST', token: manager.token, body: payload });
+    expect(prev.status, JSON.stringify(prev.body)).toBe(200);
+    expect(prev.body.data.costColumnIgnored).toBe(true);
+    expect(prev.body.data.warnings.join(' ')).toMatch(/Colonne coût ignorée/);
+    expect(prev.body.data.errorCount).toBe(0);
+    for (const r of prev.body.data.rows) expect(r.costPrice).toBe(0);
+    const ownerPrev = await api('/api/catalog/import/preview', { method: 'POST', token: ownerA, body: payload });
+    expect(ownerPrev.body.data.costColumnIgnored).toBe(false);
+    expect(ownerPrev.body.data.rows[0].costPrice).toBe(900);
+
+    const commit = await api('/api/catalog/import/commit', { method: 'POST', token: manager.token, body: payload });
+    expect(commit.status, JSON.stringify(commit.body)).toBe(201);
+    expect(commit.body.data.costColumnIgnored).toBe(true);
+    expect(commit.body.message).toMatch(/Colonne coût ignorée/);
+    const imported = (await api('/api/catalog/products', { token: ownerA })).body.data.filter((p: any) => /Import Gérant/.test(p.name));
+    expect(imported).toHaveLength(2);
+    for (const p of imported) expect(Number(p.cost_price)).toBe(0);
+  });
+
   it('interface : carte « Caisse & Valorisation PMP », colonnes PMP / valorisation et coût du formulaire réservés à catalog:cost', () => {
     const src = fs.readFileSync(path.join(process.cwd(), 'src/public/js/app.js'), 'utf8');
     expect(src).toMatch(/canSeeCosts\(\) \? 'Caisse &amp; Valorisation PMP' : 'Caisse'/);

@@ -4009,7 +4009,8 @@ async function importCatalogBatch(itemsToCreate) {
           productType: 'finished_good',
           inventoryTracking: item.inventoryTracking || 'none',
           sellingPrice: item.sellingPrice,
-          costPrice: item.costPrice || 0,
+          // Sans droit « prix de revient », le coût n'est pas envoyé (refusé par le serveur).
+          costPrice: canSeeCosts() ? item.costPrice || 0 : 0,
           unit: item.unit || 'unit',
           minStockAlert: 5,
         },
@@ -4129,6 +4130,7 @@ function openCsvImportModal() {
       if (previewEl) {
         previewEl.innerHTML = `
           ${d.quota?.exceedsQuota ? `<div class="inline-notice is-warning" style="margin-bottom:8px;">Quota dépassé pour votre formule ${esc(d.quota.planName)} : ${d.validNewCount} nouveaux produits demandés pour ${d.quota.remainingProducts} place(s) disponible(s) (${d.quota.currentProducts}/${d.quota.maxProducts}).</div>` : ''}
+          ${(d.warnings || []).map((w) => `<div class="inline-notice is-warning" style="margin-bottom:8px;">${esc(w)}</div>`).join('')}
           ${d.errors?.length ? `<div class="inline-notice is-warning" style="margin-bottom:8px;"><strong>${d.errors.length} erreur(s) détectée(s) :</strong><br/>${d.errors.slice(0, 8).map((er) => esc(er.message)).join('<br/>')}</div>` : ''}
           <p style="margin:0 0 6px;">Format : <strong>${esc(String(d.format || '').toUpperCase())}</strong> • <strong>${d.validNewCount}</strong> nouveau(x) produit(s) valide(s) • <strong>${d.duplicateCount}</strong> doublon(s) ignoré(s).</p>
           ${d.rows?.length > 0 ? `<div class="table-wrap" style="max-height:220px;overflow:auto;"><table><thead><tr><th>Ligne</th><th>Nom</th><th>Type</th><th>Catégorie</th><th>Prix</th>${canSeeCosts() ? '<th>Coût</th>' : ''}<th>Statut</th></tr></thead><tbody>${d.rows
@@ -4299,7 +4301,7 @@ function bindCatalog() {
           productType: document.getElementById('prod-type').value,
           inventoryTracking: document.getElementById('prod-tracking').value,
           sellingPrice: parseFloat(document.getElementById('prod-sell').value || '0'),
-          costPrice: parseFloat(document.getElementById('prod-cost')?.value || '0'),
+          costPrice: canSeeCosts() ? parseFloat(document.getElementById('prod-cost')?.value || '0') : 0,
           unit: document.getElementById('prod-unit').value || 'unit',
           minStockAlert: parseFloat(document.getElementById('prod-alert').value || '0'),
           description: document.getElementById('prod-desc')?.value?.trim() || null,

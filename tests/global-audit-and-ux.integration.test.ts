@@ -404,7 +404,7 @@ describe('Mission Globale — XLSX/CSV, Dashboard complet, Essai 14j, QR ISO/jsQ
         inventoryTracking: 'none',
         unit: 'verre',
         sellingPrice: 1200,
-        costPrice: 350,
+        // Étape 3 (décision du 14/12/2026) : sans catalog:cost, aucun coût n'est envoyé (il serait refusé).
       },
     });
     expect(createProd.status).toBe(201);
