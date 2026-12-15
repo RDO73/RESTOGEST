@@ -195,8 +195,78 @@
   - base : `backup-avant-016-20261214`, après accord préalable.
 
 ### Reporté
-- Appareil et dernière activité des sessions : Super-Admin lot 1.
+- Appareil et dernière activité des sessions : Super-Admin lot 1 (livré, voir ci-dessous).
 - Partie B (vitrine mobile, animations, performance) : après validation de la partie A en production.
+
+## Super-Admin lot 1, livraison A : réalisé
+
+> Plan, décisions Q1 à Q8, écarts et compléments : [SUPER-ADMIN-LOT1-PLAN.md](SUPER-ADMIN-LOT1-PLAN.md) (§ 11 et § 12). Procédure d'urgence : [ADMIN-URGENCE.md](ADMIN-URGENCE.md). Schéma de base en version **017** (17/17). Mise en production le 14/12/2026 au soir (heure de Dakar).
+
+### Livré
+- **Comptes administrateurs nominatifs** en base, mot de passe en Argon2id uniquement. Rôles `owner`, `support`, `accounting`, `read_only` (seul `owner` est utilisé dans ce lot).
+- **Double authentification obligatoire :**
+  - TOTP à 6 chiffres, pas de 30 s, marge ±1, anti-rejeu ;
+  - secret chiffré en AES-256-GCM avec `ADMIN_TOTP_ENCRYPTION_KEY` ; sans cette clé, toute connexion est refusée ;
+  - 10 codes de secours à usage unique, 3 appareils au plus ;
+  - procédure d'urgence en ligne de commande (`scripts/admin-urgence-mfa.mts`).
+- **Domaine dédié `admin.myrestogest.com` :**
+  - l'administration répond 404 sur `myrestogest.com` ;
+  - `noindex`, politique de sécurité stricte, `Disallow: /admin` retiré de `robots.txt` ;
+  - cookies `__Host-rg_admin` et `__Host-rg_admin_csrf` ;
+  - sessions de 30 min d'inactivité et de 8 h au plus ;
+  - routes de finances de la plateforme regroupées sous `/api/admin/finance/*` (14 routes).
+- **Reconfirmation par code** : un code par action pour les paiements, remboursements, versements, suspensions et la sécurité du compte ; un code valable 5 min pour les réglages.
+- **Échecs comptés en base :** alerte à 3 échecs, verrouillage de 15 min à 10, e-mail au verrouillage.
+- **Alertes e-mail** (Resend), avec le lien « Ce n'était pas moi ». Les adresses IP n'y figurent que par leurs 2 premiers octets, avec pays et ville.
+- **Mot de passe oublié :**
+  - lien à usage unique valable 30 min ;
+  - un code TOTP ou un code de secours est en plus obligatoire ;
+  - la double authentification n'est jamais réinitialisée par ce moyen ;
+  - toutes les sessions sont fermées après le changement ;
+  - même réponse que l'adresse existe ou non.
+- **Changer mon mot de passe** : ancien mot de passe + code.
+- **Page Sécurité** : appareils, codes de secours, sessions, « Déconnecter partout », mot de passe.
+- **Journal administrateur `admin_audit_log`**, immuable : toute action de la plateforme y est inscrite avec son auteur.
+- **Garde unique `adminGuard`**, refus par défaut. Un jeton administrateur n'ouvre aucune route des restaurants. L'exception « facture » est supprimée.
+- **Sessions des restaurants** : appareil et dernière activité, affichés dans la fenêtre Sécurité du centre de contrôle.
+- **`JWT_SECRET` obligatoire** : plus aucune valeur par défaut dans le code.
+- **Comptes séparés** : un compte administrateur et un compte restaurant de même adresse restent totalement indépendants (connexion, mot de passe oublié, sessions, verrouillage, alertes).
+
+### Vérifications
+- tsc, Vitest 314/314, build, `npm run test:vitrine` 243/243, en local et sur la production.
+- **Préprod** (`restogest-admin-preprod.vercel.app`, jeton de contournement temporaire, révoqué ensuite) :
+  - captures de la connexion, de l'enrôlement, des codes de secours, de la reconfirmation, des sessions, du mot de passe oublié et des e-mails ;
+  - procédure d'urgence exécutée ;
+  - un seul envoi réel d'alerte, reçu par le propriétaire.
+- **Défauts trouvés pendant les captures et corrigés :**
+  - fenêtre de reconfirmation bloquée après un code faux ;
+  - lien de réinitialisation sans effet dans un onglet déjà ouvert ;
+  - déconnexion inscrite deux fois au journal.
+- **Comptes de test** `qa.admin.20261214@…` et « Test préprod (envoi réel demandé) » : neutralisés sur la préprod (rien supprimé).
+
+### Sauvegarde et déploiement
+- **Sauvegarde Neon :** `backup-avant-017-20261214` (`br-hidden-paper-beznraj7`), prise sur la production avant la mise en ligne. **À conserver**, comme les sauvegardes 015 et 016.
+- **Répétition** sur une copie jetable de cette sauvegarde :
+  - la 017 finale s'applique en 1 s, s'annule et se réapplique ;
+  - 8 entreprises, 103 sessions, journal de 93 lignes à l'empreinte identique ;
+  - les deux journaux restent protégés.
+
+  La copie a été supprimée.
+- **Production :** déploiement `restogest-rmux6cq4r` (main `f79cc78`, via `chantier-espaces-roles` → `qualite-site` → `main`). `/health` répond 17/17.
+- **Vérifications après la mise en ligne**, par HTTP public uniquement :
+  - administration en 404 sur `myrestogest.com` ;
+  - page de connexion sur `admin.myrestogest.com` et routes admin en 401 sans session ;
+  - vitrine 243/243.
+- **Compte propriétaire** créé et enrôlé par le propriétaire lui-même (codes de secours conservés sur papier, mot de passe changé), alertes reçues.
+- **Retour arrière possible :**
+  - code : `restogest-ldvl1f2md`, compatible avec la base en 017 ;
+  - base : `backup-avant-017-20261214`, après accord préalable.
+
+### Livraison B : prévue le 22/12/2026, sur accord du propriétaire
+- Retirer du code l'ancien accès : `config.legacySuperAdmin`, la création de compte à partir de l'identifiant `SUPER_ADMIN_*` et l'alerte qui l'accompagne.
+- Supprimer le module mort « Finances MyRestoGest » de l'application restaurant (`saas-admin`).
+- Arrêter la lecture d'`admin_security_events` et d'`admin_revoked_tokens` côté code. Les tables sont conservées.
+- Le propriétaire retire ensuite `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD` et `SUPER_ADMIN_NAME` dans Vercel (Production et Preview). Les commandes lui seront fournies.
 
 ---
 
