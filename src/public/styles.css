@@ -123,7 +123,7 @@ html, body {
   border-left: 4px solid var(--info);
   font-size: 13px;
   font-weight: 500;
-  animation: toastSlide 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: toastSlide var(--m-base) var(--m-ease);
 }
 
 .toast-success { border-left-color: #10b981; }
@@ -1748,20 +1748,20 @@ textarea:focus-visible,
 }
 
 .product-tile-badge {
-  animation: rgPopIn 0.2s ease-out;
+  animation: rgPopIn var(--m-base) ease-out;
 }
 
-.pos-express-receipt-banner,
+/* Fenêtre : ouverture en douceur (rejouée à chaque ouverture, la fenêtre passant de masquée à affichée) */
 .modal-card {
-  animation: rgFadeUp 0.2s ease-out;
+  animation: mModalIn var(--m-base) var(--m-ease);
 }
 
 .toast.toast-error {
-  animation: rgGentleShake 0.24s ease-in-out;
+  animation: rgGentleShake var(--m-slow) ease-in-out;
 }
 
 .toast.toast-success {
-  animation: rgFadeUp 0.18s ease-out;
+  animation: rgFadeUp var(--m-fast) ease-out;
 }
 
 .rg-empty-state {
@@ -1774,7 +1774,7 @@ textarea:focus-visible,
   border-radius: var(--radius-md);
   background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
   margin: 6px 0;
-  animation: rgFadeUp 0.18s ease-out;
+  animation: rgFadeUp var(--m-fast) ease-out;
 }
 
 .rg-empty-state.is-compact {
@@ -2069,3 +2069,149 @@ body.must-change-password .app-main { margin-left: 0 !important; }
   .cc-dl { grid-template-columns: 1fr; gap: 2px; }
   .cc-dl dd { margin-bottom: 8px; }
 }
+
+/* =====================================================================
+   ÉTAPE 3B : SYSTÈME D’ANIMATIONS (un seul pour toute l’application)
+   - Variables communes ; seules transform et opacity sont animées
+     (exception : stroke-dashoffset de la courbe du tableau de bord).
+   - Classes posées par js/motion.js : uniquement sur l’élément concerné,
+     après l’action (jamais avant : aucune action n’attend une animation).
+   - Mouvement réduit (réglage de l’appareil ou option « Réduire les
+     animations » de Mon compte) : durées à 0, état final immédiat.
+   ===================================================================== */
+:root {
+  --m-fast: 150ms;
+  --m-base: 220ms;
+  --m-slow: 300ms;
+  --m-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --m-dist: 8px;
+}
+
+html.rg-reduce-motion {
+  --m-fast: 0ms;
+  --m-base: 0ms;
+  --m-slow: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --m-fast: 0ms;
+    --m-base: 0ms;
+    --m-slow: 0ms;
+  }
+}
+
+html.rg-reduce-motion *,
+html.rg-reduce-motion *::before,
+html.rg-reduce-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+@keyframes mEnter { from { opacity: 0; transform: translateY(var(--m-dist)); } to { opacity: 1; transform: none; } }
+@keyframes mSlideIn { from { opacity: 0; transform: translateX(calc(var(--m-dist) * 2)); } to { opacity: 1; transform: none; } }
+@keyframes mFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mPop { 0% { opacity: 0; transform: scale(0.6); } 70% { opacity: 1; transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes mHalo { from { opacity: 0.7; } to { opacity: 0; } }
+@keyframes mPulse { 50% { transform: scale(1.1); } }
+@keyframes mPrint { from { transform: translateY(-104%); } to { transform: none; } }
+@keyframes mFill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes mDraw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes mModalIn { from { opacity: 0; transform: translateY(var(--m-dist)) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes mToastOut { to { opacity: 0; transform: translateY(-6px); } }
+
+.m-enter { animation: mEnter var(--m-base) var(--m-ease) both; }
+.m-slide-in { animation: mSlideIn var(--m-base) var(--m-ease) both; }
+.m-fade { animation: mFade var(--m-base) ease both; }
+.m-pop { display: inline-block; animation: mPop var(--m-slow) var(--m-ease) both; }
+/* 3 pulsations douces puis arrêt (le badge garde sa couleur tant que l’alerte dure) */
+.m-pulse { display: inline-block; animation: mPulse calc(var(--m-slow) * 2) ease-in-out 3; }
+.m-fill { transform-origin: left center; animation: mFill var(--m-slow) var(--m-ease) both; }
+.m-draw { stroke-dasharray: 1; animation: mDraw calc(var(--m-slow) * 2) ease-out both; }
+
+/* Halo léger autour d’un élément nouveau (commande QR arrivée) */
+.m-halo { position: relative; }
+.m-halo::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.45), 0 0 18px rgba(234, 88, 12, 0.35);
+  pointer-events: none;
+  animation: mHalo calc(var(--m-slow) * 2) ease-out 1 both;
+}
+html.rg-reduce-motion .m-halo::after { display: none; }
+@media (prefers-reduced-motion: reduce) { .m-halo::after { display: none; } }
+
+/* Changement d’écran : le contenu apparaît en fondu (aucune attente : l’écran est déjà utilisable) */
+.m-route { animation: mFade var(--m-base) ease both; }
+
+/* Notification : sortie en fondu */
+.toast.is-leaving { animation: mToastOut var(--m-fast) ease both; }
+
+/* Caisse : ticket « imprimé » après l’encaissement (même geste que la vitrine) */
+.pos-receipt-paper {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 26px;
+  padding: 5px 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
+  vertical-align: middle;
+}
+.pos-receipt-paper i { display: block; height: 2px; border-radius: 1px; background: #cbd5e1; }
+.pos-receipt-paper i:last-child { width: 60%; margin-left: auto; background: #64748b; }
+.pos-receipt-slot { display: inline-block; overflow: hidden; padding-bottom: 2px; margin-left: auto; }
+.pos-receipt-check { display: inline-block; }
+/* Seulement pour la vente qui vient d’être encaissée (classe is-new posée une fois) */
+.pos-express-receipt-banner.is-new .pos-receipt-check { animation: mPop var(--m-slow) var(--m-ease) both; }
+.pos-express-receipt-banner.is-new .pos-receipt-paper { animation: mPrint var(--m-slow) var(--m-ease) 120ms both; }
+
+/* Stocks : jauge (quantité / 2 × seuil) */
+.stock-gauge {
+  display: block;
+  width: 100%;
+  max-width: 120px;
+  height: 5px;
+  margin-top: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e2e8f0;
+}
+.stock-gauge i { display: block; height: 100%; border-radius: inherit; transform-origin: left center; }
+.stock-gauge .is-ok { background: #10b981; }
+.stock-gauge .is-low { background: #f59e0b; }
+.stock-gauge .is-out { background: #ef4444; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Squelettes de chargement : formes de l’écran, sans animation (rien ne bouge en attendant) */
+.m-skeleton { display: grid; gap: 14px; }
+.m-skel-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; }
+.m-skel {
+  display: block;
+  border-radius: var(--radius-md, 10px);
+  background: linear-gradient(90deg, #eef2f7, #f6f8fb);
+}
+.m-skel--kpi { height: 92px; }
+.m-skel--line { height: 44px; }
+.m-skel--title { height: 22px; width: 38%; }
+
+/* Mon compte : option « Réduire les animations » */
+.motion-toggle { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.motion-toggle input { width: 18px; height: 18px; margin-top: 2px; flex-shrink: 0; }
+.motion-toggle input:disabled + span { opacity: 0.8; }

@@ -2,6 +2,7 @@
 // et centre de contrôle de l'équipe. Toutes les décisions d'accès restent celles du serveur : ce module
 // n'affiche que ce que l'API renvoie (portée, groupes, établissements).
 import { apiFetch, esc, fmtDate, fmtMoney, showToast } from './api.js';
+import { skeletonHtml, reducedByDevice, reducedByUser, setReduceMotion } from './motion.js';
 
 // -------------------------------------------------------------
 // État local du module
@@ -34,8 +35,9 @@ function isOwner(state) {
   return state.role?.isOwner === true || state.role?.permissions?.all === true;
 }
 
+// Étape 3B : squelette (forme de l’écran) au lieu d’une carte vide pendant le chargement
 function loader(label) {
-  return `<div class="card" style="padding:24px;text-align:center;"><span class="muted-text">${esc(label)}</span></div>`;
+  return skeletonHtml(label);
 }
 
 function errorCard(message, retryId) {
@@ -582,6 +584,26 @@ export function renderAccount(state) {
                <p class="muted-text" style="font-size:12px;margin-top:8px;">Vos autres sessions (autres appareils) seront fermées ; celle-ci reste ouverte.</p>`
         }
       </div>
+    </div>
+    ${displaySettingsHtml()}`;
+}
+
+/** Étape 3B : « Réduire les animations », enregistré sur CET appareil (aucune donnée envoyée au serveur). */
+function displaySettingsHtml() {
+  const byDevice = reducedByDevice();
+  const checked = byDevice || reducedByUser();
+  return `<div class="card" style="margin-top:16px;">
+      <div class="section-head"><h3>Affichage</h3></div>
+      <label class="motion-toggle" for="pref-reduce-motion">
+        <input type="checkbox" id="pref-reduce-motion" ${checked ? 'checked' : ''} ${byDevice ? 'disabled' : ''} />
+        <span><strong>Réduire les animations</strong>
+          <span class="muted-text" style="display:block;font-size:12.5px;">${
+            byDevice
+              ? 'Réglé par votre appareil (préférence « réduire les animations » du système).'
+              : 'Écrans et confirmations s’affichent directement, sans effet. Réglage propre à cet appareil.'
+          }</span>
+        </span>
+      </label>
     </div>`;
 }
 
@@ -615,6 +637,10 @@ export function bindAccount(state, h, { onPasswordChanged, onLogout } = {}) {
     });
   });
   document.getElementById('btn-forced-logout')?.addEventListener('click', () => onLogout?.());
+  document.getElementById('pref-reduce-motion')?.addEventListener('change', (e) => {
+    setReduceMotion(e.target.checked);
+    showToast(e.target.checked ? 'Animations réduites sur cet appareil.' : 'Animations réactivées sur cet appareil.', 'success');
+  });
 }
 
 // -------------------------------------------------------------

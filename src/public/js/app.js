@@ -28,6 +28,7 @@ import {
   bindCustomersModule,
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
+import { applyMotionPreference, mark, take, onEnter, setEntering, countUpAll, fadeIn, noteOrderChanges } from './motion.js';
 import {
   renderOverview,
   bindOverview,
@@ -1136,6 +1137,7 @@ async function refreshAllData(opts = {}) {
           showToast('🔔 Nouvelle commande QR reçue depuis une table !', 'info');
         }
       }
+      if (state.knownQrOrderIds !== null) noteOrderChanges(state.qrOrders, incomingOrders);
       state.knownQrOrderIds = new Set(receivedIds);
       state.qrOrders = incomingOrders;
       state.qrServiceRequests = incomingReqs;
@@ -1244,6 +1246,24 @@ function renderRoute() {
     can,
   };
 
+  // Étape 3B : arrivée sur un nouvel écran = fondu + effets d’entrée (chiffres, courbe, alerte), une seule fois.
+  const entering = state.route !== lastRenderedRoute;
+  lastRenderedRoute = state.route;
+  setEntering(entering);
+  try {
+    renderRouteContent(root, uiHelpers);
+  } finally {
+    setEntering(false);
+  }
+  if (entering) {
+    fadeIn(root);
+    countUpAll(root);
+  }
+}
+
+let lastRenderedRoute = null;
+
+function renderRouteContent(root, uiHelpers) {
   switch (state.route) {
     case 'dashboard':
       root.innerHTML = renderDashboard();
@@ -1410,7 +1430,7 @@ function renderSvgTrendChart(series, cur, opts = {}) {
       <line x1="${padX}" y1="${padTop + plotH}" x2="${width - padX}" y2="${padTop + plotH}" stroke="#e2e8f0" stroke-width="1" />
       <line x1="${padX}" y1="${padTop}" x2="${width - padX}" y2="${padTop}" stroke="#f1f5f9" stroke-width="1" stroke-dasharray="3,3" />
       <polygon points="${areaPoints}" fill="${fillColor}" />
-      <polyline points="${linePoints}" fill="none" stroke="${accent}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+      <path class="${onEnter('m-draw')}" pathLength="1" d="M${coords.map((c) => `${c.x},${c.y}`).join(' L')}" fill="none" stroke="${accent}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
       ${coords
         .map((c, idx) => {
           const showDot = pts.length <= 10 || Number(c.revenue || 0) > 0;
@@ -1602,7 +1622,7 @@ function renderDashboard() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
           </span>
         </div>
-        <div class="kpi-value">${esc(fmtMoney(todayRevenue, cur))}</div>
+        <div class="kpi-value" ${onEnter('data-count')}>${esc(fmtMoney(todayRevenue, cur))}</div>
         <div class="kpi-foot"><span style="font-weight:700;color:${cmpColor};">${cmpSign}${todayVsYesterdayPct}%</span> vs veille (${esc(fmtMoney(yesterdayRevenue, cur))})</div>
       </div>
 
@@ -1613,7 +1633,7 @@ function renderDashboard() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/></svg>
           </span>
         </div>
-        <div class="kpi-value">${esc(fmtMoney(periodRevenue, cur))}</div>
+        <div class="kpi-value" ${onEnter('data-count')}>${esc(fmtMoney(periodRevenue, cur))}</div>
         <div class="kpi-foot">Panier moyen : <strong>${esc(fmtMoney(avgBasket, cur))}</strong> • ${pendingSales.length} en cours</div>
       </div>
 
@@ -1635,7 +1655,7 @@ function renderDashboard() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           </span>
         </div>
-        <div class="kpi-value">${state.alerts.length}</div>
+        <div class="kpi-value" ${onEnter('data-count')}>${state.alerts.length}</div>
         <div class="kpi-foot">${state.invSummary?.out_of_stock_count || 0} rupture(s) critique(s)</div>
       </div>
     </div>
@@ -1800,9 +1820,6 @@ function bindDashboard() {
     state.dashboardStartDate = s;
     state.dashboardEndDate = e;
     await reloadDashboardMetricsOnly();
-  });
-  document.querySelectorAll('[data-jump]').forEach((btn) => {
-    btn.addEventListener('click', () => setRoute(btn.dataset.jump));
   });
   document.getElementById('btn-dismiss-onboarding')?.addEventListener('click', () => {
     const companyKey = state.company?.id || 'default';
@@ -2365,7 +2382,7 @@ function renderPos() {
           </div>
 
           ${filteredProducts.length === 0
-      ? '<p class="muted-text">Aucun produit vendable trouvé. Seuls les plats, pâtisseries, boissons et services actifs avec prix > 0 s’affichent en caisse.</p>'
+      ? emptyHtml('catalog', 'Aucun produit vendable trouvé', 'Seuls les plats, pâtisseries, boissons et services actifs avec prix > 0 s’affichent en caisse.', { jump: 'catalog', label: 'Créer mon premier produit', perm: 'catalog:write' })
       : `<div class="product-grid">
                   ${filteredProducts
         .map((p) => {
@@ -2420,7 +2437,7 @@ function renderPos() {
               <thead><tr><th>Facture</th><th>Service</th><th>Total</th><th>Statut</th><th>Actions</th></tr></thead>
               <tbody>
                 ${state.sales.length === 0
-      ? '<tr><td colspan="5" class="muted-text">Aucune commande enregistrée.</td></tr>'
+      ? `<tr><td colspan="5">${emptyHtml('pos_cart', 'Aucune commande enregistrée', 'Vos ventes apparaîtront ici dès le premier encaissement.')}</td></tr>`
       : state.sales
         .slice(0, 15)
         .map((s) => {
@@ -2457,10 +2474,10 @@ function renderPos() {
 
       <div id="pos-ticket-card" class="card ticket-panel">
         ${state.lastPosReceipt
-      ? `<div class="pos-express-receipt-banner">
+      ? `<div class="pos-express-receipt-banner ${take(`pos-receipt:${state.lastPosReceipt.saleId}`, 'm-enter is-new')}">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
                 <div>
-                  <strong>✓ Encaissement validé • ${esc(state.lastPosReceipt.receiptHeader?.invoiceNumber || '')}</strong>
+                  <strong><span class="pos-receipt-check">✓</span> Encaissement validé • ${esc(state.lastPosReceipt.receiptHeader?.invoiceNumber || '')}</strong>
                   <div style="font-size:12px;margin-top:3px;">
                     Net encaissé : <strong class="mono">${esc(fmtMoney(state.lastPosReceipt.totals?.totalAmount || 0, cur))}</strong>
                     ${Number(state.lastPosReceipt.totals?.changeAmount || 0) > 0
@@ -2469,6 +2486,7 @@ function renderPos() {
         }
                   </div>
                 </div>
+                <span class="pos-receipt-slot" aria-hidden="true"><span class="pos-receipt-paper"><i></i><i></i><i></i></span></span>
                 <button id="btn-pos-clear-receipt" type="button" class="btn btn-outline btn-sm" aria-label="Fermer">✕</button>
               </div>
               <div class="toolbar" style="margin-top:8px;">
@@ -2584,7 +2602,7 @@ function renderPos() {
         })
       : items
         .map(
-          (it, idx) => `<div class="ticket-item">
+          (it, idx) => `<div class="ticket-item ${take(`pos-line:${it.product_id}`, 'm-slide-in')}">
                           <div class="ticket-item-info">
                             <div class="ticket-item-name">${esc(it.product_name)}</div>
                             <div class="muted-text mono">${esc(fmtMoney(it.unit_price, cur))} / ${esc(it.unit)}</div>
@@ -2593,7 +2611,7 @@ function renderPos() {
                             ${ctx.status === 'pending'
               ? `<div class="qty-stepper">
                                     <button type="button" class="qty-btn" data-step-item="${esc(it.id || String(idx))}" data-prod="${esc(it.product_id)}" data-qty="${esc(it.quantity)}" data-price="${esc(it.unit_price)}" data-delta="-1">−</button>
-                                    <span class="qty-val">${esc(fmtQty(it.quantity))}</span>
+                                    <span class="qty-val ${take(`pos-qty:${it.product_id}`, 'm-pop')}">${esc(fmtQty(it.quantity))}</span>
                                     <button type="button" class="qty-btn" data-step-item="${esc(it.id || String(idx))}" data-prod="${esc(it.product_id)}" data-qty="${esc(it.quantity)}" data-price="${esc(it.unit_price)}" data-delta="1">+</button>
                                   </div>`
               : `<span class="mono">x${esc(fmtQty(it.quantity))}</span>`
@@ -3147,6 +3165,8 @@ function bindPos() {
             subtotal: unitPrice,
           });
         }
+        // Étape 3B : la nouvelle ligne glisse dans le ticket (ou la quantité « saute ») au rendu qui suit
+        mark(existing ? `pos-qty:${prodId}` : `pos-line:${prodId}`);
         renderRoute();
         return;
       }
@@ -3165,6 +3185,7 @@ function bindPos() {
             body: { productId: prodId, quantity: 1 },
           });
         }
+        mark(existing ? `pos-qty:${prodId}` : `pos-line:${prodId}`);
         await refreshAllData();
       } catch (err) {
         showToast(err.message, 'error');
@@ -3412,6 +3433,7 @@ function bindPos() {
   document.getElementById('sale-payment-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (state.isPosSubmitting) return;
+    let receiptToAnimate = null; // Étape 3B : vente encaissée à animer au rendu final
 
     const ctx = getActivePosContext();
     if (ctx.items.length === 0) {
@@ -3505,6 +3527,7 @@ function bindPos() {
       const receipt = res.data;
       const changeGiven = Number(receipt?.totals?.changeAmount || 0);
       state.lastPosReceipt = receipt;
+      receiptToAnimate = receipt.saleId; // ✓ puis ticket « imprimé », APRÈS la réponse du serveur (rendu final)
       state.activeSale = null;
       state.draftCart = createEmptyDraftCart();
       state.posTenderedOverride = null;
@@ -3529,6 +3552,7 @@ function bindPos() {
       }
     } finally {
       state.isPosSubmitting = false;
+      if (receiptToAnimate) mark(`pos-receipt:${receiptToAnimate}`);
       renderRoute();
     }
   });
@@ -3738,7 +3762,7 @@ function renderCatalog() {
                   <thead><tr><th>Nom</th><th>Description</th>${canWrite ? '<th>Actions</th>' : ''}</tr></thead>
                   <tbody>
                     ${state.categories.length === 0
-        ? `<tr><td colspan="${canWrite ? 3 : 2}" class="muted-text">Aucune catégorie.</td></tr>`
+        ? `<tr><td colspan="${canWrite ? 3 : 2}">${emptyHtml('catalog', 'Aucune catégorie', 'Regroupez vos produits (plats, boissons…) pour les retrouver plus vite en caisse.')}</td></tr>`
         : state.categories
           .map(
             (c) => `<tr>
@@ -4626,6 +4650,31 @@ function bindCatalog() {
 }
 
 // ---------------- 4. STOCKS & INVENTAIRE ----------------
+/**
+ * Étape 3B : état vide illustré (style de la vitrine) ; le bouton d’action n’apparaît qu’avec le droit
+ * correspondant (sinon texte seul), et reste soumis au verrouillage « lecture seule » comme tout bouton.
+ */
+function emptyHtml(kind, title, subtitle, action) {
+  const allowed = action && (!action.perm || can(action.perm)) && canAccessRoute(action.jump);
+  return renderIllustratedEmptyState({
+    kind,
+    title,
+    subtitle,
+    compact: true,
+    ...(allowed ? { ctaJump: action.jump, ctaLabel: action.label } : {}),
+  });
+}
+
+/** Étape 3B : jauge de stock (quantité / 2 × seuil) ; elle se remplit après une réception d’achat. */
+function stockGaugeHtml(lv) {
+  const min = Number(lv.min_stock_alert);
+  if (!(min > 0)) return '';
+  const qty = Math.max(0, Number(lv.current_quantity) || 0);
+  const pct = Math.min(100, Math.round((qty / (min * 2)) * 100));
+  const tone = qty <= 0 ? 'is-out' : lv.is_low_stock ? 'is-low' : 'is-ok';
+  return `<span class="stock-gauge" aria-hidden="true"><i class="${tone} ${take(`stock-fill:${lv.product_id}`, 'm-fill')}" style="width:${pct}%"></i></span>`;
+}
+
 function renderInventory() {
   const cur = CURRENCY();
   const filtered = state.levels.filter((lv) => {
@@ -4742,18 +4791,20 @@ function renderInventory() {
           <thead><tr><th>Produit</th><th>Quantité</th><th>Seuil alerte</th>${canSeeCosts() ? '<th>PMP</th><th>Valorisation</th>' : ''}<th>Statut</th></tr></thead>
           <tbody>
             ${filtered.length === 0
-      ? `<tr><td colspan="${canSeeCosts() ? 6 : 4}" class="muted-text">Aucun niveau de stock enregistré.</td></tr>`
+      ? `<tr><td colspan="${canSeeCosts() ? 6 : 4}">${emptyHtml('inventory', 'Aucun niveau de stock enregistré', 'Les produits suivis en stock apparaîtront ici avec leur seuil d’alerte.', { jump: 'catalog', label: 'Créer mon premier produit', perm: 'catalog:write' })}</td></tr>`
       : filtered
         .map(
           (lv) => `<tr>
                         <td data-label="Produit"><strong>${esc(lv.product_name)}</strong></td>
-                        <td data-label="Quantité" class="mono">${esc(fmtQty(lv.current_quantity))} ${esc(lv.unit)}</td>
+                        <td data-label="Quantité" class="mono">${esc(fmtQty(lv.current_quantity))} ${esc(lv.unit)}${stockGaugeHtml(lv)}</td>
                         <td data-label="Seuil" class="mono">${esc(fmtQty(lv.min_stock_alert))}</td>
                         ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(lv.pmp, cur))}</td>
                         <td data-label="Valorisation" class="mono">${esc(fmtCost(lv.stock_valuation, cur))}</td>` : ''}
-                        <td data-label="Statut">${lv.is_low_stock
-              ? '<span class="status-pill status-critical">Alerte</span>'
-              : '<span class="status-pill status-open">OK</span>'
+                        <td data-label="Statut">${Number(lv.current_quantity) <= 0 && lv.is_low_stock
+              ? `<span class="status-pill status-critical ${onEnter('m-pulse')}">Rupture</span>`
+              : lv.is_low_stock
+                ? '<span class="status-pill status-critical">Alerte</span>'
+                : '<span class="status-pill status-open">OK</span>'
             }</td>
                       </tr>`
         )
@@ -4848,7 +4899,7 @@ function renderPurchases() {
                     <thead><tr><th>Réf.</th><th>Fournisseur</th><th>Total</th><th>Statut</th><th>Action</th></tr></thead>
                     <tbody>
                       ${state.purchases.length === 0
-        ? '<tr><td colspan="5" class="muted-text">Aucune commande d\'achat.</td></tr>'
+        ? `<tr><td colspan="5">${emptyHtml('purchases', 'Aucune commande d’achat', 'Créez une commande ci-dessus, puis réceptionnez-la pour mettre à jour le stock et le PMP.')}</td></tr>`
         : state.purchases
           .map(
             (p) => `<tr>
@@ -5132,7 +5183,9 @@ function bindPurchases() {
 
   document.getElementById('btn-receive-purch')?.addEventListener('click', async () => {
     try {
+      const receivedItems = state.activePurchase.items || [];
       await apiFetch(`/api/purchases/${state.activePurchase.id}/receive`, { method: 'POST' });
+      receivedItems.forEach((it) => mark(`stock-fill:${it.product_id}`)); // jauges qui se remplissent (écran Stocks)
       showToast('Achat réceptionné : stocks incrémentés et PMP recalculé !', 'success');
       await refreshAllData();
     } catch (err) {
@@ -5369,7 +5422,7 @@ function renderCash() {
             <thead><tr><th>Ouverture</th><th>Attendu</th><th>Réel</th><th>Écart</th><th>Statut</th><th></th></tr></thead>
             <tbody>
               ${state.cashSessions.length === 0
-      ? '<tr><td colspan="6" class="muted-text">Aucune session.</td></tr>'
+      ? `<tr><td colspan="6">${emptyHtml('cash', 'Aucune session de caisse', 'L’historique des ouvertures et clôtures (rapports Z) apparaîtra ici.')}</td></tr>`
       : state.cashSessions
         .map(
           (s) => `<tr>
@@ -5395,7 +5448,7 @@ function renderCash() {
             <thead><tr><th>Catégorie</th><th>Montant</th><th>Motif</th><th>Auteur / Date</th></tr></thead>
             <tbody>
               ${state.expenses.length === 0
-      ? '<tr><td colspan="4" class="muted-text">Aucune dépense enregistrée.</td></tr>'
+      ? `<tr><td colspan="4">${emptyHtml('cash', 'Aucune dépense enregistrée', 'Les sorties de caisse (achats au marché, transport…) apparaîtront ici.')}</td></tr>`
       : state.expenses
         .map(
           (ex) => `<tr>
@@ -5540,6 +5593,7 @@ async function runQuickDemo() {
 // INITIALISATION GLOBALE
 // -------------------------------------------------------------
 async function init() {
+  applyMotionPreference(); // Étape 3B : réglage de l’appareil ou option « Réduire les animations »
   setOnUnauthorized((reason) => {
     setToken(null);
     state.user = null;
@@ -5556,6 +5610,11 @@ async function init() {
     btn.addEventListener('click', () => setRoute(btn.dataset.route));
   });
 
+  // Boutons « aller à » (tableau de bord, états vides illustrés) : un seul écouteur pour tout le contenu
+  document.getElementById('main-content')?.addEventListener('click', (e) => {
+    const jump = e.target?.closest?.('[data-jump]');
+    if (jump) setRoute(jump.dataset.jump);
+  });
   document.getElementById('btn-mobile-menu')?.addEventListener('click', () => toggleSidebar());
   document.getElementById('sidebar-backdrop')?.addEventListener('click', () => toggleSidebar(false));
 
@@ -5723,6 +5782,7 @@ async function init() {
       }
       const prevSig = JSON.stringify((state.qrOrders || []).map((o) => `${o.id}:${o.status}:${o.payment_status}`)) + '|' + (state.qrServiceRequests || []).length;
       const nextSig = JSON.stringify(incomingOrders.map((o) => `${o.id}:${o.status}:${o.payment_status}`)) + '|' + incomingReqs.length;
+      if (state.knownQrOrderIds !== null) noteOrderChanges(state.qrOrders, incomingOrders);
       state.knownQrOrderIds = new Set(receivedIds);
       state.qrOrders = incomingOrders;
       state.qrServiceRequests = incomingReqs;

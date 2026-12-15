@@ -18,7 +18,9 @@
   const phoneQuery = window.matchMedia('(max-width: 599.98px)');
   const CAM_END_SCALE = 1.05; // échelle finale de l’animation vtCam (landing.css)
   const SAFE = 4; // marge (px) entre le visage / l’écran et le bord du cadre
-  const canAnimate = 'IntersectionObserver' in window && !reducedMotion.matches;
+  // Option « Réduire les animations » de Mon compte (enregistrée sur cet appareil) : même effet que le réglage système
+  const reducedByUser = (() => { try { return localStorage.getItem('rg-reduce-motion') === '1'; } catch { return false; } })();
+  const canAnimate = 'IntersectionObserver' in window && !reducedMotion.matches && !reducedByUser;
 
   // ---------- Calques « main » (au-dessus des cartes) : seulement quand les cartes sont posées sur l'image ----------
   function loadFg(fig) {

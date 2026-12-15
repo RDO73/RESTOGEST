@@ -313,7 +313,9 @@ describe('Page d’accueil — une scène par section (plus de carrousel)', () =
 
   it('le script arme les scènes seulement s’il peut les animer, et les lance une seule fois à l’écran', () => {
     const js = fs.readFileSync(path.join(publicDir, 'js', 'vitrine.js'), 'utf8');
-    expect(js).toMatch(/const canAnimate = 'IntersectionObserver' in window && !reducedMotion\.matches;/);
+    // Réglage système OU option « Réduire les animations » de Mon compte (enregistrée sur l'appareil)
+    expect(js).toMatch(/const canAnimate = 'IntersectionObserver' in window && !reducedMotion\.matches && !reducedByUser;/);
+    expect(js).toMatch(/localStorage\.getItem\('rg-reduce-motion'\) === '1'/);
     expect(js).toMatch(/if \(!canAnimate\) return;/);
     expect(js).toMatch(/io\.unobserve\(entry\.target\)/);
     expect(js).not.toMatch(/mouseenter|mouseover|pointerenter|:hover/);
