@@ -157,11 +157,17 @@
       const pad = [zy0 * h, (1 - zx1) * w, (1 - zy1) * h, zx0 * w];
       el.style.padding = pad.map((v) => `${v.toFixed(1)}px`).join(' ');
       // Taille du texte : la plus grande qui tient dans l’écran (mesure avant perspective, sans effet du zoom)
-      let size = Math.min(h / 5, 18);
-      el.style.fontSize = `${size}px`;
-      for (let n = 0; n < 40 && !fitsZone(el, pad); n++) {
-        size *= 0.93;
-        el.style.fontSize = `${size.toFixed(2)}px`;
+      // Recherche par dichotomie (7 mesures au lieu de 40) : la plus grande taille qui tient, au 1/100e de pixel près
+      const max = Math.min(h / 5, 18);
+      el.style.fontSize = `${max}px`;
+      if (!fitsZone(el, pad)) {
+        let lo = 4, hi = max;
+        for (let n = 0; n < 7; n++) {
+          const mid = (lo + hi) / 2;
+          el.style.fontSize = `${mid.toFixed(2)}px`;
+          if (fitsZone(el, pad)) lo = mid; else hi = mid;
+        }
+        el.style.fontSize = `${lo.toFixed(2)}px`;
       }
       el.style.transform = quadToMatrix3d(w, h, q.map(([x, y]) => [x * pick.camW, y * pick.camH]));
     });
@@ -169,7 +175,13 @@
     return pick;
   }
 
+  // Dernier cadrage calculé par scène : on ne recalcule que si la taille du cadre, le mode ou l’état des polices a changé
+  const placedKey = new WeakMap();
   function placeScreens(fig) {
+    const frame0 = fig.querySelector('.vt-frame');
+    const key = `${frame0.clientWidth}x${frame0.clientHeight}|${overlayQuery.matches}|${document.fonts ? document.fonts.status : ''}`;
+    if (placedKey.get(fig) === key) return;
+    placedKey.set(fig, key);
     frameMobile(fig);
     const overlay = overlayQuery.matches;
     const was = fig.classList.contains('is-overlay');
