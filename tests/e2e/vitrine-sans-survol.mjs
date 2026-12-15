@@ -216,6 +216,27 @@ try {
       }
     }
     check(`${mode.name} : aucune erreur JavaScript`, errors.length === 0, errors.join(' | '));
+
+    // Réseau lent (comme Lighthouse mobile) : la photo est déjà bien cadrée avant le script, aucun décalage de mise en page
+    if (mode.js && mode.ctx.viewport.width < 900) {
+      const slow = await ctx.newPage();
+      const cdp = await ctx.newCDPSession(slow);
+      await cdp.send('Network.enable');
+      await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
+      await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 150, downloadThroughput: 1.6e6 / 8, uploadThroughput: 750e3 / 8 });
+      // Polices retardées : elles arrivent forcément après le premier affichage (cas le plus défavorable, déterministe)
+      await slow.route('**/fonts/*.woff2', async (route) => { await new Promise((r) => setTimeout(r, 2000)); await route.continue(); });
+      await slow.addInitScript(() => {
+        window.__cls = 0; window.__shifts = [];
+        new PerformanceObserver((l) => { for (const e of l.getEntries()) { if (e.hadRecentInput) continue; window.__cls += e.value; window.__shifts.push(e.sources.map((s) => s.node && (s.node.id || s.node.className)).join(',')); } }).observe({ type: 'layout-shift', buffered: true });
+      });
+      await slow.goto(BASE + '/', { waitUntil: 'load', timeout: 60000 });
+      await slow.evaluate(() => document.fonts.ready);
+      await slow.waitForTimeout(800);
+      const cls = await slow.evaluate(() => ({ cls: window.__cls, src: window.__shifts }));
+      check(`${mode.name} : aucun décalage de mise en page sur réseau lent (polices et script en retard) (CLS ${cls.cls.toFixed(3)})`, cls.cls < 0.01, JSON.stringify(cls.src));
+      await slow.close();
+    }
     await ctx.close();
   }
 

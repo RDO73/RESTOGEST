@@ -2080,6 +2080,16 @@ summary:focus-visible,
   .vt-img { object-position: var(--ox, 50%) var(--oy, 50%); }
   .vt.has-minis .vt-camera { inset: auto; }
   .vt.has-minis .vt-img { object-position: 50% 50%; }
+  /* Cadrage pré-calculé (mêmes proportions que vitrine.js) : la photo est déjà bien placée au premier affichage,
+     le script n'ajuste ensuite que d'un ou deux pixels (pas de décalage de mise en page, CLS) */
+  .vt:is(#vt-salle, #vt-caisse, #vt-menu-qr, #vt-cuisine, #vt-stocks, #vt-bilan) .vt-camera { inset: auto; width: var(--cw); height: var(--ch); left: var(--cl); top: var(--ct); }
+  .vt:is(#vt-salle, #vt-caisse, #vt-menu-qr, #vt-cuisine, #vt-stocks, #vt-bilan) .vt-img { object-position: 50% 50%; }
+  #vt-salle { --cw: 133.33%; --ch: 100%; --cl: -33.33%; --ct: 0%; }
+  #vt-caisse { --cw: 133.33%; --ch: 100%; --cl: -11.81%; --ct: 0%; }
+  #vt-menu-qr { --cw: 150%; --ch: 112.59%; --cl: -20.56%; --ct: -12.41%; }
+  #vt-cuisine { --cw: 180%; --ch: 135%; --cl: -14.58%; --ct: -35%; }
+  #vt-stocks { --cw: 133.33%; --ch: 100%; --cl: -17.22%; --ct: 0%; }
+  #vt-bilan { --cw: 133.33%; --ch: 100%; --cl: -22.22%; --ct: 0%; }
   .vt.has-minis .vt-minis { display: block; position: absolute; inset: 0; pointer-events: none; }
 
   .vt-mini {
@@ -2150,6 +2160,12 @@ summary:focus-visible,
 
 @media (max-width: 599.98px) {
   .vt[data-square] .vt-frame { aspect-ratio: 1 / 1; }
+  #vt-salle { --cw: 150%; --ch: 112.63%; --cl: -50%; --ct: -12.63%; }
+  #vt-caisse { --cw: 165%; --ch: 123.86%; --cl: -26.32%; --ct: -11.58%; }
+  #vt-menu-qr { --cw: 270%; --ch: 151.84%; --cl: -52.11%; --ct: -22.63%; }
+  #vt-cuisine { --cw: 290%; --ch: 217.54%; --cl: -54.21%; --ct: -66.67%; }
+  #vt-stocks { --cw: 230%; --ch: 129.47%; --cl: -55.79%; --ct: -0.26%; }
+  #vt-bilan { --cw: 150%; --ch: 112.63%; --cl: -24.74%; --ct: -5.26%; }
 }
 
 @media (max-width: 640px) {
