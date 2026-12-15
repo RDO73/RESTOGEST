@@ -2098,6 +2098,7 @@ summary:focus-visible,
     left: 0;
     transform-origin: 0 0;
     box-sizing: border-box;
+    contain: layout paint size; /* taille fixée par vitrine.js : chaque mesure du texte ne recalcule que la carte */
     display: flex;
     flex-direction: column;
     gap: 0.25em;

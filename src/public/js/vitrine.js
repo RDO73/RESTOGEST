@@ -89,13 +89,44 @@
    * l’écran dessiné ET le visage (data-face) restent entiers dans le cadre, y compris en fin de zoom (×1,05).
    * Retourne la taille de la caméra, ou null hors mobile.
    */
-  // Tout le contenu d’une carte tient-il dans sa zone de texte (padding exclu) ? (offset* sont arrondis au pixel)
-  function fitsZone(el, pad) {
-    const [pt, pr, pb, pl] = pad;
-    const W = el.offsetWidth, H = el.offsetHeight, tol = 1.5;
-    return Array.from(el.children).filter((kid) => kid instanceof HTMLElement).every((kid) => kid.offsetLeft >= pl - tol && kid.offsetTop >= pt - tol
-      && kid.offsetLeft + Math.max(kid.offsetWidth, kid.scrollWidth) <= W - pr + tol
-      && kid.offsetTop + Math.max(kid.offsetHeight, kid.scrollHeight) <= H - pb + tol);
+  const MIN_TEXT_PX = 6;
+  const REF_TEXT_PX = 10;
+  // Boîte de mesure invisible, directement dans la page (hors sections), où l’on essaie les tailles de texte
+  let measureEl = null;
+  function measureBox() {
+    if (!measureEl || !measureEl.isConnected) {
+      measureEl = document.createElement('div');
+      measureEl.setAttribute('aria-hidden', 'true');
+      measureEl.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none;contain:strict';
+      document.body.appendChild(measureEl);
+    }
+    return measureEl;
+  }
+
+  // Encombrement du contenu de chaque carte à 10 px (largeur, hauteur) : fourni par la page (data-cs, mesuré avec les
+  // polices du site ; les polices de secours ont les mêmes mesures), donc AUCUNE mesure au chargement ni au défilement
+  // (une mesure forcée coûte cher sur un téléphone d'entrée de gamme). Une carte sans data-cs est mesurée sur une copie,
+  // hors des sections de la page, toutes en une fois. Si le texte d'une carte change : mettre à jour data-cs
+  // (npm run test:vitrine vérifie que chaque texte tient dans sa zone).
+  const contentSize = new WeakMap();
+  function measureContent(minis) {
+    Array.from(minis).forEach((el) => {
+      if (contentSize.has(el) || !el.dataset.cs) return;
+      const [cw, ch] = el.dataset.cs.split(',').map(Number);
+      if (cw > 0 && ch > 0) contentSize.set(el, [cw, ch]);
+    });
+    const todo = Array.from(minis).filter((el) => !contentSize.has(el));
+    if (!todo.length) return;
+    const box = measureBox();
+    const probes = todo.map((el) => {
+      const probe = el.cloneNode(true);
+      probe.removeAttribute('style');
+      probe.style.cssText = `width:max-content;height:max-content;padding:0;font-size:${REF_TEXT_PX}px;contain:none;transform:none;opacity:1;animation:none`;
+      box.appendChild(probe);
+      return probe;
+    });
+    todo.forEach((el, i) => contentSize.set(el, [probes[i].offsetWidth, probes[i].offsetHeight]));
+    box.replaceChildren();
   }
 
   function frameMobile(fig) {
@@ -145,6 +176,11 @@
 
     // Cartes simplifiées dessinées à leur taille réelle à l’écran (texte net, sans agrandissement par la perspective)
     const minis = layer.querySelectorAll('.vt-mini');
+    // Taille du texte : la plus grande qui tient dans la zone de texte (mesure avant perspective, sans effet du zoom).
+    // Le texte ne passe pas à la ligne et toutes les tailles sont en em : l'encombrement est proportionnel à la taille de
+    // police. À partir de l'encombrement mesuré à 10 px (contentSize, mesuré d'avance), la bonne taille se calcule
+    // directement, sans aucune mesure pendant le défilement.
+    measureContent(minis);
     quads.forEach((q, i) => {
       const el = minis[i];
       if (!el) return;
@@ -156,20 +192,11 @@
       const [zx0, zy0, zx1, zy1] = (el.dataset.zone || '5,5,95,95').split(',').map((n) => Number(n) / 100);
       const pad = [zy0 * h, (1 - zx1) * w, (1 - zy1) * h, zx0 * w];
       el.style.padding = pad.map((v) => `${v.toFixed(1)}px`).join(' ');
-      // Taille du texte : la plus grande qui tient dans l’écran (mesure avant perspective, sans effet du zoom)
-      // Recherche par dichotomie (7 mesures au lieu de 40) : la plus grande taille qui tient, au 1/100e de pixel près
-      const max = Math.min(h / 5, 18);
-      el.style.fontSize = `${max}px`;
-      if (!fitsZone(el, pad)) {
-        let lo = 4, hi = max;
-        for (let n = 0; n < 7; n++) {
-          const mid = (lo + hi) / 2;
-          el.style.fontSize = `${mid.toFixed(2)}px`;
-          if (fitsZone(el, pad)) lo = mid; else hi = mid;
-        }
-        el.style.fontSize = `${lo.toFixed(2)}px`;
-      }
       el.style.transform = quadToMatrix3d(w, h, q.map(([x, y]) => [x * pick.camW, y * pick.camH]));
+      const [cw, ch] = contentSize.get(el) || [0, 0];
+      const max = Math.min(h / 5, 18);
+      const fit = cw && ch ? REF_TEXT_PX * Math.min((w - pad[1] - pad[3]) / cw, (h - pad[0] - pad[2]) / ch) * 0.97 : max;
+      el.style.fontSize = `${Math.max(MIN_TEXT_PX, Math.min(max, fit)).toFixed(1)}px`;
     });
     addMobileHands(fig, layer);
     return pick;
@@ -177,7 +204,11 @@
 
   // Dernier cadrage calculé par scène : on ne recalcule que si la taille du cadre, le mode ou l’état des polices a changé
   const placedKey = new WeakMap();
+  // Scènes proches de l’écran (moins d’un écran de distance) : seules celles-ci sont cadrées. Une mesure dans une section
+  // hors écran (content-visibility: auto) force tout son calcul de mise en page : au chargement, seule la première scène l’est.
+  const near = new WeakSet();
   function placeScreens(fig) {
+    if (!near.has(fig)) return;
     const frame0 = fig.querySelector('.vt-frame');
     const key = `${frame0.clientWidth}x${frame0.clientHeight}|${overlayQuery.matches}|${document.fonts ? document.fonts.status : ''}`;
     if (placedKey.get(fig) === key) return;
@@ -214,12 +245,25 @@
     entries.forEach((entry) => placeScreens(entry.target.closest('[data-vt]')));
   }) : null;
 
-  figures.forEach((fig) => {
+  const approach = (fig) => {
+    if (near.has(fig)) return;
+    near.add(fig);
     placeScreens(fig);
+  };
+  const nearIo = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (!entry.isIntersecting) return;
+      nearIo.unobserve(entry.target);
+      approach(entry.target);
+    });
+  }, { rootMargin: '100% 0px 100% 0px' }) : null;
+
+  figures.forEach((fig) => {
+    if (nearIo) nearIo.observe(fig); else approach(fig);
     if (ro) ro.observe(fig.querySelector('.vt-frame'));
   });
   if (!ro) window.addEventListener('resize', () => figures.forEach(placeScreens));
-  // Polices chargées après coup : la largeur des textes change, on recalcule leur taille
+  // Polices chargées après coup : on recalcule le cadrage des scènes déjà placées (sans nouvelle mesure des cartes)
   document.fonts?.ready?.then(() => figures.forEach(placeScreens));
   overlayQuery.addEventListener?.('change', () => figures.forEach(placeScreens));
 
@@ -229,6 +273,7 @@
   const start = (fig) => {
     if (fig.classList.contains('is-on')) return;
     whenReady(fig).then(() => {
+      approach(fig);
       placeScreens(fig);
       fig.classList.add('is-on');
     });
