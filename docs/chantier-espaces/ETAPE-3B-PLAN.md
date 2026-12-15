@@ -230,3 +230,111 @@ Ce lot reste séparé du Super-Admin livraison B prévu le 22/12.
 - **Q2.** Recadrage en **4:3 sur téléphone** (proposé), ou garder le 16:9 avec un zoom plus fort, ce qui coupe davantage les personnes ?
 - **Q3.** Héberger **la police du titre** sur notre domaine (proposé) ? En option : héberger aussi Inter et JetBrains Mono, pour ne plus dépendre de Google Fonts sur l'accueil.
 - **Q4.** La pulsation de « Rupture » dans les Stocks : **3 fois puis arrêt** (proposé), ou continue tant que la rupture dure ?
+
+---
+
+## 6. Rapport de réalisation (phase B2), 15/12/2026
+
+Branche `chantier-partie-b` (5 commits) : `ffcd56a` vitrine mobile + polices hébergées, `9ae5f73` animations, `6986cfa` aucun décalage au chargement, `ec91f1c` et `f8772a0` performance de la vitrine sur téléphone. **Aucune migration**, aucune requête sur la base de production.
+
+### 6.1 Décisions appliquées (Q1 à Q4)
+
+- **Q1 :** option « Réduire les animations » enregistrée par appareil (`localStorage`). Elle est respectée par l'application et par la vitrine. Si le réglage de l'appareil est actif, la case est cochée, grisée, avec la mention « Réglé par votre appareil ».
+- **Q2 :** cadre 4:3 sur téléphone et tablette. Le cadre passe en carré (1:1) sur téléphone pour « Menu QR » et « Stocks », où le 4:3 coupait le visage. Jamais de 16:9 sur téléphone.
+- **Q3 :** toutes les polices sont hébergées sur myrestogest.com : titre, Inter et JetBrains Mono (Space Grotesk pour le menu QR). Fichiers woff2 latins, cache d'un an. Google Fonts est retiré de toutes les pages et de la politique de sécurité (CSP). La politique de confidentialité est mise à jour (date : 15/12/2026).
+- **Q4 :** « Rupture » pulse 3 fois puis s'arrête, et reste rouge.
+
+### 6.2 Écarts par rapport à la proposition
+
+- **Feuille d'animation :** les animations sont dans une section de `styles.css` plutôt que dans un fichier `motion.css` séparé, ce qui évite une requête bloquante de plus.
+- **Carte cuisine :** elle affiche seulement « ✓ Prête ». « Table 04 » passait sous le pouce et a été retiré.
+- **Squelettes de chargement :** pas de squelette au démarrage, car l'application s'ouvre après le chargement des données. Des squelettes sont affichés sur Vue d'ensemble, Finances et Historique.
+- **Stocks :** ajout d'une jauge par produit et du libellé « Rupture » (quantité nulle et seuil atteint).
+- **Ajouts non prévus, dus aux mesures :**
+  - cadrage des 6 scènes pré-calculé en CSS ;
+  - polices de secours aux mêmes mesures que les vraies (aucun décalage quand la police arrive) ;
+  - encombrement des cartes fourni par la page (`data-cs`), pour qu'aucune mesure de texte ne coûte au défilement.
+- **Outil :** le module ffmpeg de Playwright a été téléchargé dans son cache local, pour les vidéos.
+
+### 6.3 Tests
+
+| Contrôle | Résultat |
+|---|---|
+| `tsc` | OK |
+| Vitest complet | **334/334** (35 fichiers, dont `motion.test.ts` : 20) |
+| `test:vitrine` local | **546/546** |
+| `test:vitrine` sur la préprod | **546/546** |
+| `test:animations` (local) | **24/24** |
+
+`test:vitrine` couvre :
+- l'ordinateur, le téléphone à 360 et 390 px, la tablette à 768 px ;
+- le mode sans JavaScript, la souris posée, le mouvement réduit.
+
+Il vérifie que :
+- aucun texte ne passe sous une main ;
+- le visage du personnage principal reste dans le cadre ;
+- le texte mesure au moins 11 px à l'écran ;
+- **nouveau :** la page ne bouge pas sur réseau lent, polices et script en retard (CLS < 0,01). Ce contrôle échouait à 0,181 en tablette avant correction.
+
+`test:animations` vérifie que :
+- les boutons restent verrouillés en lecture seule ;
+- les montants masqués ne sont jamais révélés (caissier, comptage à l'aveugle) ;
+- les coûts sont absents pour le gérant ;
+- le réglage de l'appareil et l'option de Mon compte sont respectés.
+
+`test:animations` et le chronométrage n'ont **pas** été lancés sur la préprod : ils créent des comptes et des ventes dans la base. Sur la préprod, seul le mode démo a servi, pour les vidéos.
+
+### 6.4 Caisse : chronométrage avant/après
+
+Base locale PGlite, versions alternées sur la même base, 10 ventes par passage. Une vente : 3 produits, puis encaissement, jusqu'à l'affichage du reçu.
+
+| Profil | Avant (main), médianes | Après, médianes |
+|---|---|---|
+| Ordinateur | 526 ms, 755 ms | 485 ms, 686 ms, 758 ms |
+| Téléphone 360 px, CPU ×4 | 1 318 ms, 1 312 ms | 1 236 ms, 1 510 ms, 1 403 ms |
+| Ajout d'un produit au ticket | 5 à 6 ms (ordinateur), 41 à 48 ms (téléphone) | identique |
+
+Les temps montent d'un passage à l'autre parce que la base grossit. À conditions égales, il n'y a pas d'écart au-delà du bruit de mesure. L'animation du reçu démarre après la réponse du serveur, au dernier affichage : elle ne retarde rien.
+
+### 6.5 Lighthouse mobile (version 13.8.0)
+
+Production (avant) et aperçu préprod (après) mesurés en alternance, dans les mêmes conditions.
+
+| Série | Score | FCP / LCP | TBT | CLS |
+|---|---|---|---|---|
+| Production, machine calme | 88, 96, 96 | 2,2 à 2,3 s | 0 à 280 ms | 0 |
+| Préprod `6986cfa`, machine calme | 90, 97, 93 | **1,2 à 1,7 s** | 180 à 410 ms | 0 |
+| Production, machine chargée | 60 à 63 | 2,2 s | 3,8 à 4,1 s | 0,003 |
+| Préprod `f8772a0`, machine chargée | **68 à 72** | **1,2 s** | **1,5 à 2,9 s** | **0** |
+
+- **TBT plus élevé sur `6986cfa` :** il venait d'une tâche de 370 à 470 ms dans vitrine.js. Elle est supprimée dans `f8772a0` : les tâches de vitrine.js tombent sous 51 ms.
+- **Machine chargée :** l'indice CPU de la machine est passé d'environ 1 400 à environ 600 à cause d'autres applications. Les valeurs absolues de la dernière série sont donc dégradées, mais la comparaison reste valable, car les deux sites ont été mesurés en alternance.
+- **Objectifs :** LCP ≤ 1,6 s atteint (1,2 s) ; CLS 0 atteint.
+- **À refaire :** une mesure sur la production, sur une machine calme, après déploiement (3 passages).
+
+Profil du défilement sur téléphone (412 px, CPU ×4) :
+- **avant correction :** une tâche de 300 à 850 ms par scène ;
+- **après :** au plus environ 220 ms au chargement et environ 300 ms au défilement ;
+- **main :** environ 150 ms.
+
+### 6.6 Captures et vidéos (préprod)
+
+- **Planches des 6 scènes :**
+  - `captures-3b/preprod-vitrine-m360.png` (téléphone 360 px) ;
+  - `captures-3b/preprod-vitrine-t768.png` (tablette 768 px).
+- **Vidéos et captures scène par scène, dans `test-results/etape-3b/`** (non versionné) :
+  - vitrine sur téléphone 360 px et sur ordinateur ;
+  - application sur ordinateur et sur téléphone 360 px : tableau de bord, caisse (ajout, encaissement, reçu ✓ et ticket), stocks, Mon compte.
+- **Mesures brutes :** également dans `test-results/etape-3b/`.
+
+### 6.7 Mise en production (après votre accord)
+
+1. `qualite-site` en avance rapide sur `chantier-partie-b`, puis fusion `--no-ff` dans `main`, puis envoi. Vercel déploie.
+2. Vérifications sur la production, sans requête sur la base :
+   - `/health` ;
+   - `test:vitrine` ;
+   - Lighthouse mobile, 3 passages ;
+   - captures.
+3. Retour arrière prêt : déploiement de production actuel `f79cc78` (`restogest-rmux6cq4r`), à restaurer par la fonction de retour arrière de Vercel, ou par l'annulation de la fusion.
+
+Le Super-Admin livraison B (22/12) reste un lot séparé.
