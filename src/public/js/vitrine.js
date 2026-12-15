@@ -4,6 +4,9 @@
  * - Avec ce script : chaque scène est « armée » (.vt-ready), puis lancée UNE fois (.is-on) quand elle entre à l'écran :
  *   l'écran de la photo s'allume et son contenu apparaît. Aucun survol, focus ou pause n'intervient.
  * - Dès 900 px, les cartes sont posées en perspective sur les écrans dessinés et les mains / têtes repassent devant.
+ * - Sous 900 px : la photo est recadrée (4:3, ou carré sur téléphone si data-square) et zoomée sur l’écran dessiné,
+ *   sans jamais sortir du cadre le visage du personnage principal (data-face) ; une carte SIMPLIFIÉE (.vt-mini)
+ *   est posée en perspective sur chaque écran, mains devant. La carte détaillée reste sous l’image.
  * - Images : la première scène est chargée tout de suite, les autres en différé par le navigateur (loading="lazy").
  */
 (() => {
@@ -12,6 +15,9 @@
 
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const overlayQuery = window.matchMedia('(min-width: 900px)');
+  const phoneQuery = window.matchMedia('(max-width: 599.98px)');
+  const CAM_END_SCALE = 1.05; // échelle finale de l’animation vtCam (landing.css)
+  const SAFE = 4; // marge (px) entre le visage / l’écran et le bord du cadre
   const canAnimate = 'IntersectionObserver' in window && !reducedMotion.matches;
 
   // ---------- Calques « main » (au-dessus des cartes) : seulement quand les cartes sont posées sur l'image ----------
@@ -58,7 +64,111 @@
     return `matrix3d(${m.map((v) => Number(v.toFixed(8))).join(',')})`;
   }
 
+  const pct = (s) => s.split(',').map((v) => Number(v) / 100);
+  const quadsOf = (fig) => Array.from(fig.querySelectorAll('.vt-screen')).map((el) => el.dataset.quad.split(' ').map(pct));
+
+  // Mains au premier plan, copiées dans la caméra (mêmes coordonnées en % de la photo)
+  function addMobileHands(fig, layer) {
+    if (layer.querySelector('.vt-fg-m')) return;
+    fig.querySelectorAll('.vt-overlay .vt-fg').forEach((fg) => {
+      const img = document.createElement('img');
+      img.className = 'vt-fg-m';
+      img.alt = '';
+      img.decoding = 'async';
+      img.loading = 'lazy';
+      img.setAttribute('style', fg.getAttribute('style') || '');
+      img.src = fg.dataset.src || fg.currentSrc || fg.src;
+      layer.appendChild(img);
+    });
+  }
+
+  /**
+   * Cadrage téléphone / tablette : zoom demandé (data-zoom, data-zoom-tab) réduit si nécessaire pour que
+   * l’écran dessiné ET le visage (data-face) restent entiers dans le cadre, y compris en fin de zoom (×1,05).
+   * Retourne la taille de la caméra, ou null hors mobile.
+   */
+  // Tout le contenu d’une carte tient-il dans sa zone de texte (padding exclu) ? (offset* sont arrondis au pixel)
+  function fitsZone(el, pad) {
+    const [pt, pr, pb, pl] = pad;
+    const W = el.offsetWidth, H = el.offsetHeight, tol = 1.5;
+    return Array.from(el.children).filter((kid) => kid instanceof HTMLElement).every((kid) => kid.offsetLeft >= pl - tol && kid.offsetTop >= pt - tol
+      && kid.offsetLeft + Math.max(kid.offsetWidth, kid.scrollWidth) <= W - pr + tol
+      && kid.offsetTop + Math.max(kid.offsetHeight, kid.scrollHeight) <= H - pb + tol);
+  }
+
+  function frameMobile(fig) {
+    const cam = fig.querySelector('.vt-camera');
+    const layer = fig.querySelector('.vt-minis');
+    if (overlayQuery.matches || !layer) {
+      fig.classList.remove('has-minis');
+      for (const k of ['width', 'height', 'left', 'top']) cam.style.removeProperty(k);
+      return null;
+    }
+    const frame = fig.querySelector('.vt-frame');
+    const W = frame.clientWidth, H = frame.clientHeight;
+    if (!W || !H) return null;
+    const cs = getComputedStyle(fig);
+    const ox = parseFloat(cs.getPropertyValue('--ox')) / 100 || 0.5;
+    const oy = parseFloat(cs.getPropertyValue('--oy')) / 100 || 0.5;
+    const quads = quadsOf(fig);
+    const xs = quads[0].map((p) => p[0]), ys = quads[0].map((p) => p[1]);
+    const boxes = quads.map((q) => [Math.min(...q.map((p) => p[0])), Math.min(...q.map((p) => p[1])), Math.max(...q.map((p) => p[0])), Math.max(...q.map((p) => p[1]))]);
+    if (fig.dataset.face) boxes.push(pct(fig.dataset.face));
+    const cx = xs.reduce((s, v) => s + v, 0) / 4, cy = ys.reduce((s, v) => s + v, 0) / 4;
+    const wanted = Number((phoneQuery.matches ? fig.dataset.zoom : fig.dataset.zoomTab) || 1);
+    const minCamW = Math.max(W, (H * 16) / 9);
+    // Position finale (après le zoom de l’animation) d’une fraction u de la photo, sans le décalage
+    const end = (u, o) => o + (u - o) * CAM_END_SCALE;
+    let pick = null;
+    for (let z = wanted; !pick; z -= 0.05) {
+      const camW = Math.max(minCamW, W * z), camH = (camW * 9) / 16;
+      let loX = W - camW, hiX = 0, loY = H - camH, hiY = 0;
+      boxes.forEach(([x0, y0, x1, y1]) => {
+        loX = Math.max(loX, SAFE - end(x0, ox) * camW); hiX = Math.min(hiX, W - SAFE - end(x1, ox) * camW);
+        loY = Math.max(loY, SAFE - end(y0, oy) * camH); hiY = Math.min(hiY, H - SAFE - end(y1, oy) * camH);
+      });
+      const fits = loX <= hiX && loY <= hiY;
+      if (fits || camW <= minCamW + 0.5) {
+        const clamp = (v, lo, hi) => (lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, v)));
+        const left = clamp(W / 2 - end(cx, ox) * camW, Math.max(loX, W - camW), Math.min(hiX, 0));
+        const top = clamp(H / 2 - end(cy, oy) * camH, Math.max(loY, H - camH), Math.min(hiY, 0));
+        pick = { camW, camH, left, top };
+      }
+    }
+    cam.style.width = `${pick.camW}px`;
+    cam.style.height = `${pick.camH}px`;
+    cam.style.left = `${pick.left}px`;
+    cam.style.top = `${pick.top}px`;
+    fig.classList.add('has-minis');
+
+    // Cartes simplifiées dessinées à leur taille réelle à l’écran (texte net, sans agrandissement par la perspective)
+    const minis = layer.querySelectorAll('.vt-mini');
+    quads.forEach((q, i) => {
+      const el = minis[i];
+      if (!el) return;
+      const d = (a, b) => Math.hypot((b[0] - a[0]) * pick.camW, (b[1] - a[1]) * pick.camH);
+      const w = (d(q[0], q[1]) + d(q[3], q[2])) / 2, h = (d(q[0], q[3]) + d(q[1], q[2])) / 2;
+      el.style.width = `${w.toFixed(1)}px`;
+      el.style.height = `${h.toFixed(1)}px`;
+      // Zone de texte (data-zone, % de l’écran) : là où aucune main ne passe
+      const [zx0, zy0, zx1, zy1] = (el.dataset.zone || '5,5,95,95').split(',').map((n) => Number(n) / 100);
+      const pad = [zy0 * h, (1 - zx1) * w, (1 - zy1) * h, zx0 * w];
+      el.style.padding = pad.map((v) => `${v.toFixed(1)}px`).join(' ');
+      // Taille du texte : la plus grande qui tient dans l’écran (mesure avant perspective, sans effet du zoom)
+      let size = Math.min(h / 5, 18);
+      el.style.fontSize = `${size}px`;
+      for (let n = 0; n < 40 && !fitsZone(el, pad); n++) {
+        size *= 0.93;
+        el.style.fontSize = `${size.toFixed(2)}px`;
+      }
+      el.style.transform = quadToMatrix3d(w, h, q.map(([x, y]) => [x * pick.camW, y * pick.camH]));
+    });
+    addMobileHands(fig, layer);
+    return pick;
+  }
+
   function placeScreens(fig) {
+    frameMobile(fig);
     const overlay = overlayQuery.matches;
     const was = fig.classList.contains('is-overlay');
     fig.classList.toggle('is-overlay', overlay);
@@ -95,6 +205,8 @@
     if (ro) ro.observe(fig.querySelector('.vt-frame'));
   });
   if (!ro) window.addEventListener('resize', () => figures.forEach(placeScreens));
+  // Polices chargées après coup : la largeur des textes change, on recalcule leur taille
+  document.fonts?.ready?.then(() => figures.forEach(placeScreens));
   overlayQuery.addEventListener?.('change', () => figures.forEach(placeScreens));
 
   // ---------- Apparition : une fois, quand la scène entre à l'écran ----------

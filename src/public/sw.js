@@ -58,7 +58,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/health')) return;
   // Images de la vitrine : noms versionnés et cache HTTP long, inutile de les copier dans le cache de l'application
-  if (url.pathname.startsWith('/img/vitrine/')) return;
+  if (url.pathname.startsWith('/img/vitrine/') || url.pathname.startsWith('/fonts/')) return;
 
   // Network-first avec repli sur le cache local pour l'interface statique
   event.respondWith(

@@ -45,8 +45,8 @@ app.use((req, res, next) => {
     [
       "default-src 'self'",
       "script-src 'self' 'unsafe-inline'",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' https://fonts.gstatic.com data:",
+      "style-src 'self' 'unsafe-inline'",
+      "font-src 'self' data:",
       "img-src 'self' data: https:",
       "connect-src 'self' https://app.paydunya.com https://api-checkout.cinetpay.com",
       "frame-ancestors 'none'",
@@ -88,6 +88,8 @@ if (publicDir) {
     '/img/vitrine',
     express.static(path.join(publicDir, 'img', 'vitrine'), { maxAge: '365d', immutable: true, index: false })
   );
+  // Polices hébergées (étape 3B) : nom versionné par empreinte, même cache long et immuable
+  app.use('/fonts', express.static(path.join(publicDir, 'fonts'), { maxAge: '365d', immutable: true, index: false }));
   app.use(express.static(publicDir));
 }
 
