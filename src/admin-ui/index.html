@@ -23,7 +23,7 @@
       flex-wrap: wrap;
       gap: 12px;
       padding: 16px 20px;
-      background: var(--bg-card);
+      background: var(--bg-surface);
       border: 1px solid var(--border);
       border-radius: 16px;
       margin-bottom: 20px;
@@ -69,10 +69,106 @@
       max-width: 440px;
       margin: 60px auto;
       padding: 28px;
-      background: var(--bg-card);
+      background: var(--bg-surface);
       border: 1px solid var(--border);
       border-radius: 18px;
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    }
+    /* ------------------------------------------------------------------ poste de pilotage (lot 2) */
+    .pa-shell { max-width: 1280px; margin: 0 auto; padding: 16px 16px 60px; }
+    .pa-topbar {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+      padding: 12px 16px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 16px; margin-bottom: 16px;
+    }
+    .pa-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .pa-brand-text { display: flex; flex-direction: column; min-width: 0; }
+    .pa-brand-text strong { font-size: 15px; }
+    .pa-page-title { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+    .pa-tabs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .pa-tab {
+      min-height: 40px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: transparent; color: inherit; font: inherit; font-size: 14px; cursor: pointer;
+    }
+    .pa-tab.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .pa-count {
+      display: inline-flex; min-width: 22px; height: 22px; padding: 0 6px; align-items: center; justify-content: center;
+      border-radius: 999px; background: #f59e0b; color: #111; font-size: 12px; font-weight: 700;
+    }
+    .pa-count.zero { background: rgba(148, 163, 184, 0.25); color: inherit; }
+    .pa-shell textarea, .pa-modal-card textarea { font: inherit; font-size: 15px; width: 100%; }
+    .pa-bottomnav { display: none; }
+    .pa-main { display: flex; flex-direction: column; gap: 16px; }
+    .pa-section-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+    .pa-section-title h3 { margin: 0; font-size: 16px; }
+    .pa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .pa-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+    .pa-kpi-value { font-size: 22px; font-weight: 700; margin: 4px 0; overflow-wrap: anywhere; }
+    .pa-kpi-line { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; padding: 2px 0; }
+    .pa-list { display: flex; flex-direction: column; gap: 10px; }
+    .pa-card-item {
+      border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--bg-surface);
+      display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere;
+    }
+    .pa-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .pa-amount { font-family: ui-monospace, Consolas, monospace; font-weight: 700; font-size: 16px; white-space: nowrap; }
+    .pa-meta { font-size: 13px; color: var(--text-muted); }
+    .pa-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .pa-link { background: none; border: 0; padding: 0; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+    .pa-clickable { cursor: pointer; text-align: left; width: 100%; color: inherit; font: inherit; }
+    .pa-clickable:hover { border-color: var(--primary); }
+    .pa-filters { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 8px; }
+    .pa-filters input, .pa-filters select { min-height: 44px; width: 100%; }
+    .pa-pager { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; }
+    .pa-quota { display: grid; grid-template-columns: 110px 1fr auto; gap: 8px; align-items: center; font-size: 14px; padding: 3px 0; }
+    .pa-bar { height: 8px; border-radius: 999px; background: rgba(148, 163, 184, 0.25); overflow: hidden; }
+    .pa-bar > span { display: block; height: 100%; background: var(--primary); }
+    .pa-bar.full > span { background: #f59e0b; }
+    .pa-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pa-chip {
+      min-height: 40px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border);
+      background: transparent; color: inherit; font: inherit; font-size: 14px; cursor: pointer;
+    }
+    .pa-chip.active { border-color: var(--primary); background: var(--primary-soft); }
+    .pa-note { border-left: 3px solid var(--primary); padding: 6px 10px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .pa-notice { padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(245, 158, 11, 0.5); background: rgba(245, 158, 11, 0.08); font-size: 14px; }
+    .pa-modal-card { max-width: 560px; width: 95%; }
+    .pa-modal-body { max-height: 78vh; overflow: auto; }
+    .pa-more-card { max-width: 420px; width: 95%; }
+    .pa-more-list { display: flex; flex-direction: column; gap: 10px; }
+    .pa-confirm-summary { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 14px; overflow-wrap: anywhere; }
+    .pa-confirm-summary strong { display: block; margin-bottom: 4px; }
+    .pa-confirm-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+    .pa-empty { padding: 12px; text-align: center; color: var(--text-muted); font-size: 14px; }
+    .pa-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .pa-table th, .pa-table td { padding: 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+    @media (max-width: 860px) {
+      .pa-two { grid-template-columns: 1fr; }
+      .pa-filters { grid-template-columns: 1fr 1fr; }
+      .pa-filters .pa-filter-q { grid-column: 1 / -1; }
+    }
+    @media (max-width: 720px) {
+      .pa-shell { padding: 10px 10px calc(84px + env(safe-area-inset-bottom)); }
+      .pa-topbar { padding: 10px 12px; border-radius: 12px; margin-bottom: 12px; }
+      .pa-tabs { display: none; }
+      .pa-bottomnav {
+        display: grid; grid-template-columns: repeat(var(--pa-nav-cols, 4), 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+        background: var(--bg-surface); border-top: 1px solid var(--border); padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
+      }
+      .pa-bottomnav button {
+        min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+        background: none; border: 0; color: inherit; font: inherit; font-size: 12px; line-height: 1.2; text-align: center; cursor: pointer; border-radius: 10px;
+      }
+      .pa-bottomnav button span[aria-hidden] { font-size: 18px; }
+      .pa-bottomnav button.active { color: var(--primary); background: var(--primary-soft); }
+      .pa-bottomnav .pa-count { height: 18px; min-width: 18px; font-size: 11px; }
+      .pa-shell .btn, .pa-modal-card .btn, #sa-confirm-form .btn, .pa-more-card .btn { min-height: 44px; }
+      .pa-actions .btn { flex: 1 1 140px; }
+      .pa-chip { min-height: 44px; padding: 8px 14px; }
+      .pa-shell .pw-toggle-btn { min-width: 44px; min-height: 44px; }
+      .pa-confirm-actions .btn { flex: 1 1 120px; }
+      .pa-filters { grid-template-columns: 1fr; }
+      .pa-quota { grid-template-columns: 92px 1fr auto; }
+      .pa-kpi-value { font-size: 20px; }
     }
   </style>
 </head>
@@ -160,39 +256,63 @@
   <!-- PREMIER ENRÔLEMENT OBLIGATOIRE -->
   <div id="admin-enroll-view" class="admin-login-box hidden" style="max-width:520px;"></div>
 
-  <!-- TABLEAU DE BORD SUPER-ADMIN -->
-  <div id="admin-app-view" class="admin-shell hidden">
-    <header class="admin-topbar">
-      <div style="display:flex;align-items:center;gap:12px;">
+  <!-- POSTE DE PILOTAGE (Super-Admin lot 2) -->
+  <div id="admin-app-view" class="pa-shell hidden">
+    <header class="pa-topbar">
+      <div class="pa-brand">
         <div class="logo-mark">SA</div>
-        <div>
-          <h2 style="margin:0;">Super-Admin MyRestoGest — Sénégal (XOF) &amp; Guinée (GNF)</h2>
-          <p class="muted-text" style="margin:2px 0 0;font-size:12px;">
-            Pilotage des établissements inscrits, validation Wave / Orange Money / UBA et finances SaaS
-          </p>
+        <div class="pa-brand-text">
+          <strong>MyRestoGest Admin</strong>
+          <span id="pa-page-title" class="pa-page-title">Accueil</span>
         </div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <button id="btn-sa-dashboard" type="button" class="btn btn-outline btn-sm">📊 Tableau de bord</button>
-        <button id="btn-sa-security" type="button" class="btn btn-outline btn-sm">🔐 Sécurité</button>
-        <button id="btn-sa-journal" type="button" class="btn btn-outline btn-sm">🧾 Journal admin</button>
-        <button id="btn-sa-refresh" type="button" class="btn btn-outline btn-sm">🔄 Actualiser</button>
-        <button id="btn-sa-logout" type="button" class="btn btn-danger btn-sm">Déconnexion</button>
-      </div>
+      <nav class="pa-tabs" aria-label="Navigation de l’administration">
+        <button type="button" class="pa-tab" data-pa-nav="home">Accueil</button>
+        <button type="button" class="pa-tab" data-pa-nav="pending" data-pa-need="pending">À valider <span class="pa-count" data-pa-pending-count>0</span></button>
+        <button type="button" class="pa-tab" data-pa-nav="clients">Clients</button>
+        <button type="button" class="pa-tab" data-pa-nav="journal">Journal</button>
+        <button type="button" class="pa-tab" data-pa-nav="tarifs" data-pa-need="finance">Tarifs et paiements</button>
+        <button type="button" class="pa-tab" data-pa-nav="security">Sécurité</button>
+        <button id="btn-sa-logout" type="button" class="btn btn-danger btn-sm pa-logout">Déconnexion</button>
+      </nav>
     </header>
 
-    <main id="admin-main-content"></main>
+    <main id="admin-main-content" class="pa-main"></main>
+
+    <!-- Téléphone : barre du bas (Accueil, À valider, Clients, Plus) -->
+    <nav class="pa-bottomnav" aria-label="Navigation principale">
+      <button type="button" data-pa-nav="home"><span aria-hidden="true">🏠</span>Accueil</button>
+      <button type="button" data-pa-nav="pending" data-pa-need="pending"><span aria-hidden="true">⏳</span>À valider <span class="pa-count" data-pa-pending-count>0</span></button>
+      <button type="button" data-pa-nav="clients"><span aria-hidden="true">👥</span>Clients</button>
+      <button type="button" id="pa-more-btn" aria-haspopup="dialog"><span aria-hidden="true">⋯</span>Plus</button>
+    </nav>
+  </div>
+
+  <!-- Téléphone : menu « Plus » -->
+  <div id="pa-more-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pa-more-title">
+    <div class="modal-card pa-more-card">
+      <div class="modal-header">
+        <h3 id="pa-more-title">Plus</h3>
+        <button id="pa-more-close" type="button" class="icon-btn" aria-label="Fermer">&times;</button>
+      </div>
+      <div class="modal-body pa-more-list">
+        <button type="button" class="btn btn-outline btn-full" data-pa-nav="journal">🧾 Journal administrateur</button>
+        <button type="button" class="btn btn-outline btn-full" data-pa-nav="tarifs" data-pa-need="finance">💳 Tarifs et paiements</button>
+        <button type="button" class="btn btn-outline btn-full" data-pa-nav="security">🔐 Sécurité du compte</button>
+        <button type="button" class="btn btn-danger btn-full" id="pa-more-logout">Déconnexion</button>
+      </div>
+    </div>
   </div>
 
   <!-- MODALE FICHE DÉTAILLÉE SUPER-ADMIN -->
   <div id="sa-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true"
     aria-labelledby="sa-modal-title">
-    <div class="modal-card" style="max-width:780px;width:95%;">
+    <div class="modal-card pa-modal-card">
       <div class="modal-header">
-        <h3 id="sa-modal-title">Fiche Établissement</h3>
+        <h3 id="sa-modal-title">Action</h3>
         <button id="sa-modal-close" type="button" class="icon-btn" aria-label="Fermer">&times;</button>
       </div>
-      <div id="sa-modal-body" class="modal-body" style="max-height:78vh;overflow:auto;"></div>
+      <div id="sa-modal-body" class="modal-body pa-modal-body"></div>
     </div>
   </div>
 
@@ -203,21 +323,22 @@
         <h3 id="sa-confirm-title">Confirmez avec votre code</h3>
       </div>
       <form id="sa-confirm-form" class="modal-body form-stack">
+        <div id="sa-confirm-summary" class="pa-confirm-summary hidden"></div>
         <p id="sa-confirm-text" class="muted-text" style="margin:0;font-size:13px;"></p>
         <div class="field">
-          <label for="sa-confirm-code">Code à 6 chiffres</label>
-          <input id="sa-confirm-code" class="admin-code-input" type="text" autocomplete="one-time-code" maxlength="12" required />
+          <label for="sa-confirm-code">Code de votre application (6 chiffres)</label>
+          <input id="sa-confirm-code" class="admin-code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required />
           <p id="sa-confirm-error" class="sa-confirm-error" role="alert" style="color:var(--danger);font-size:12px;margin:4px 0 0;"></p>
         </div>
-        <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <div class="pa-confirm-actions">
           <button type="button" id="sa-confirm-cancel" class="btn btn-outline">Annuler</button>
-          <button type="submit" class="btn btn-primary">Confirmer</button>
+          <button type="submit" class="btn btn-primary">Confirmer ✓</button>
         </div>
       </form>
     </div>
   </div>
 
-  <script type="module" src="/admin.js?v=20261226"></script>
+  <script type="module" src="/admin.js?v=20261216-pilotage"></script>
 </body>
 
 </html>
