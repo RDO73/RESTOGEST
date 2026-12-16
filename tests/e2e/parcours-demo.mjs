@@ -12,10 +12,17 @@
  *   PARCOURS_URL                      adresse du site (défaut http://localhost:4100)
  *   VERCEL_AUTOMATION_BYPASS_SECRET   aperçu Vercel protégé (facultatif, jamais affiché)
  *   PARCOURS_CAPTURES                 dossier où enregistrer des captures (facultatif)
+ *   PARCOURS_ESPACES                  1 = contrôle aussi l'en-tête des espaces propriétaire / gérant / employé d'un
+ *                                     établissement de test créé pour l'occasion (par défaut : seulement sur un serveur
+ *                                     local ; refusé sur myrestogest.com, où seule la démo est utilisée)
+ *
+ * En-tête (toutes largeurs 320, 360, 390, 412, 768 et tous les écrans du menu, y compris « Plus ») : nom de l'écran
+ * visible, aucun texte coupé, sorti de l'écran ou recouvert, boutons d'au moins 40 px (voir entete-controle.mjs).
  */
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import path from 'node:path';
+import { auditHeader, visibleRoutes, openRoute } from './entete-controle.mjs';
 
 const BASE = (process.env.PARCOURS_URL || 'http://localhost:4100').replace(/\/$/, '');
 const BYPASS = process.env.VERCEL_AUTOMATION_BYPASS_SECRET || '';
@@ -237,6 +244,105 @@ try {
     check(`${mode.name} : aucune erreur dans la console`, unexpected.length === 0, `${unexpected.join(' | ')}${consoleErrors.length - unexpected.length ? ` (401 attendus : ${consoleErrors.length - unexpected.length})` : ''}`);
     check(`${mode.name} : aucune réponse 5xx`, serverErrors.length === 0, serverErrors.join(' | '));
     await ctx.close();
+  }
+
+  // 6. En-tête : toutes les largeurs de téléphone / tablette, chaque écran du menu (y compris « Plus »)
+  const WIDTHS = [320, 360, 390, 412, 768];
+  const headerPass = async (space, open) => {
+    for (const w of WIDTHS) {
+      const ctx = await browser.newContext({ viewport: { width: w, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, locale: 'fr-FR' });
+      const page = await ctx.newPage();
+      const jsErrors = [];
+      page.on('pageerror', (e) => jsErrors.push(e.message));
+      if (BYPASS) await page.goto(`${BASE}/favicon.svg?x-vercel-protection-bypass=${encodeURIComponent(BYPASS)}&x-vercel-set-bypass-cookie=samesitenone`);
+      await open(page);
+      const routes = await visibleRoutes(page);
+      const bad = [];
+      const titles = [];
+      for (const r of routes) {
+        await openRoute(page, r);
+        const a = await auditHeader(page);
+        titles.push(a.title);
+        if (a.issues.length) bad.push(`${r} : ${a.issues.join(' ; ')}`);
+        if (SHOTS && (r === 'dashboard' || r === 'inventory' || r === 'pos')) {
+          // Capture sans le message passager éventuel (« Espace démo initialisé… ») posé un instant sur l'en-tête
+          await page.evaluate(() => { window.scrollTo(0, 0); document.getElementById('toast-container')?.style.setProperty('visibility', 'hidden'); });
+          await page.locator('.topbar').screenshot({ path: path.join(SHOTS, `entete-${space}-${w}-${r}.png`) });
+          await page.evaluate(() => document.getElementById('toast-container')?.style.removeProperty('visibility'));
+        }
+      }
+      check(`en-tête ${space} ${w} px : ${routes.length} écrans, nom visible, aucun texte coupé ni recouvert, boutons ≥ 40 px`, routes.length > 3 && bad.length === 0, bad.length ? bad.slice(0, 4).join(' | ') : titles.join(', '));
+      check(`en-tête ${space} ${w} px : aucune erreur JavaScript`, jsErrors.length === 0, jsErrors.join(' | '));
+      await ctx.close();
+    }
+  };
+  await headerPass('demo', async (page) => {
+    await page.goto(`${BASE}/`, { waitUntil: 'load' });
+    await page.locator('#btn-demo-quickstart').click();
+    await page.waitForSelector('#app-view:not(.hidden) #main-content', { timeout: 90000 });
+    await page.waitForTimeout(1200);
+  });
+
+  // Espaces propriétaire / gérant / employé d'un établissement de test (local ou préprod uniquement)
+  const isProd = /(^|\.)myrestogest\.com$/i.test(new URL(BASE).hostname);
+  const wantSpaces = process.env.PARCOURS_ESPACES ? process.env.PARCOURS_ESPACES === '1' : /^(localhost|127\.0\.0\.1)$/.test(new URL(BASE).hostname);
+  if (wantSpaces && !isProd) {
+    const PASSWORD = 'ParcoursTest!2026-motdepasse';
+    const api = (page, url, body, method = 'POST') => page.evaluate(async ([u, b, m]) => {
+      const { getCsrfToken } = await import('/js/api.js');
+      const csrf = getCsrfToken();
+      const r = await fetch(u, { method: m, credentials: 'include', headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, body: b ? JSON.stringify(b) : undefined });
+      let json = null;
+      try { json = await r.json(); } catch { /* corps vide */ }
+      return { status: r.status, body: json };
+    }, [url, body, method]);
+    const stamp = Date.now();
+    const accounts = { proprietaire: `parcours.proprio.${stamp}@exemple.invalid` };
+    {
+      const ctx = await browser.newContext({ locale: 'fr-FR' });
+      const page = await ctx.newPage();
+      if (BYPASS) await page.goto(`${BASE}/favicon.svg?x-vercel-protection-bypass=${encodeURIComponent(BYPASS)}&x-vercel-set-bypass-cookie=samesitenone`);
+      await page.goto(`${BASE}/`, { waitUntil: 'load' });
+      const reg = await api(page, '/api/auth/register', {
+        companyName: 'Restaurant Parcours En-tête', businessType: 'restaurant', currency: 'XOF', countryCode: 'SN',
+        email: accounts.proprietaire, password: PASSWORD, fullName: 'Propriétaire Parcours', acceptTerms: true,
+      });
+      check('établissement de test créé', reg.status === 201, String(reg.status));
+      const open = await api(page, '/api/cash/sessions/open', { openingAmount: 125000 });
+      check('caisse ouverte (montant affiché au propriétaire, jamais à l’employé)', open.status === 201, String(open.status));
+      for (const [space, preset] of [['gerant', 'manager'], ['employe', 'cashier']]) {
+        const email = `parcours.${preset}.${stamp}@exemple.invalid`;
+        const r = await api(page, '/api/staff', { fullName: `Compte ${space}`, email, password: PASSWORD, rolePreset: preset });
+        check(`compte ${space} créé`, r.status === 201, String(r.status));
+        accounts[space] = email;
+      }
+      await ctx.close();
+    }
+    for (const [space, email] of Object.entries(accounts)) {
+      let pwd = PASSWORD;
+      await headerPass(space, async (page) => {
+        await page.goto(`${BASE}/`, { waitUntil: 'load' });
+        const r = await api(page, '/api/auth/login', { email, password: pwd });
+        if (r.status !== 200) throw new Error(`connexion ${space} : ${r.status}`);
+        await page.goto(`${BASE}/`, { waitUntil: 'load' });
+        await page.waitForSelector('#app-view:not(.hidden) #main-content', { timeout: 60000 });
+        if (await page.evaluate(() => document.body.classList.contains('must-change-password'))) {
+          await page.fill('#cp-current', pwd);
+          await page.fill('#cp-new', `${PASSWORD}x`);
+          await page.fill('#cp-confirm', `${PASSWORD}x`);
+          await page.evaluate(() => document.querySelector('#change-password-form button[type="submit"]').click());
+          await page.waitForFunction(() => !document.body.classList.contains('must-change-password'), null, { timeout: 30000 });
+          pwd = `${PASSWORD}x`;
+        }
+        await page.waitForTimeout(1200);
+        if (space === 'employe') {
+          const pill = await page.evaluate(() => { const p = document.getElementById('cash-status-pill'); return p && !p.classList.contains('hidden') ? p.textContent.trim() : '(masquée)'; });
+          check(`en-tête employé : pastille « Caisse » sans montant`, !/\d/.test(pill), pill);
+        }
+      });
+    }
+  } else {
+    console.log(`(en-tête gérant / employé non contrôlé ici : ${isProd ? 'production, démo uniquement' : 'PARCOURS_ESPACES=1 pour l’activer'})`);
   }
 } finally {
   await browser.close();
