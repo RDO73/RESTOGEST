@@ -374,3 +374,35 @@ Pour ces deux scènes, le critère « visage du personnage principal dans le cad
 `test:parcours` couvre : la démo, une vente encaissée, le reçu (✓ et ticket), les 5 raccourcis du tableau de bord, et « Réduire les animations » (0 animation en cours).
 
 Captures et mesures : `test-results/etape-3b/production/` (non versionné).
+
+### 6.10 À faire plus tard : blocage du navigateur (TBT) sur l'accueil
+
+Sur Lighthouse mobile en production (machine calme), le TBT est passé de 0 à 10 ms (avant) à 120 à 130 ms (après). Le score reste à 99 et l'affichage est plus rapide (1,2 s au lieu de 2,2 s), mais ce blocage est à réduire lors d'une prochaine amélioration de la vitrine. Pistes :
+- ne charger l'application (`app.js` et ses modules, environ 600 Ko) qu'au clic sur « Essayer la démo » ou « Se connecter », et non à l'ouverture de l'accueil ;
+- différer le cadrage des scènes (`vitrine.js`) au premier moment libre du navigateur.
+
+### 6.11 Déploiement automatique non déclenché le 16/12/2026 : enquête
+
+**Constat :**
+- le push de la fusion `1ef2a02` sur `main` (00:40:40 UTC) n'a créé aucun déploiement Vercel ;
+- Vercel n'a enregistré aucun événement : ni déploiement, ni déploiement ignoré ou annulé, ni statut sur le commit GitHub ;
+- les deux branches poussées 20 s plus tôt (`b96dc14`) se sont déployées normalement ;
+- la CI GitHub Actions s'est bien lancée sur `main`, donc GitHub a bien reçu le push.
+
+**Causes vérifiées et écartées :**
+- **Branche de production :** `main`, ce qui est correct.
+- **Étape de build ignorée :** aucune.
+- **`vercel.json` :** pas de `git.deploymentEnabled`.
+- **Auteur et committer :** identiques aux fusions précédentes, qui s'étaient déployées.
+- **Dépôt :** public.
+- **Commits vérifiés :** pas exigés (les commits précédents n'étaient pas signés non plus).
+- **Limite de déploiements :** 6 déploiements dans les 24 heures précédentes.
+- **Incidents publics :** aucun incident GitHub ou Vercel sur la période.
+- **« Skip unaffected projects » (`enableAffectedProjectsDeployments`) :** ne s'applique qu'aux monorepos à workspaces, ce qui n'est pas notre cas. Réglage laissé tel quel.
+- **Historique :** les 6 fusions précédentes sur `main` se sont déployées seules, en moins de 5 s.
+
+**Conclusion :** événement de push perdu ponctuellement entre GitHub et Vercel, sans cause de configuration. Aucun réglage n'a été modifié.
+
+**Parade :** après chaque mise en production, vérifier que le commit attendu apparaît bien en production chez Vercel (une minute au plus). Sinon, lancer le déploiement par l'API depuis le commit GitHub exact (POST `/v13/deployments` avec `gitSource`).
+
+**À traiter séparément :** la CI GitHub Actions (`verify`) échoue sur `main`, déjà sur `f79cc78`. Cela ne bloque pas Vercel.
