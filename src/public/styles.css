@@ -1066,6 +1066,50 @@ tbody tr:hover {
   justify-content: center;
 }
 
+/* Carte produit + bouton « − » (retirer 1 du panier) : le bouton est voisin de la carte, posé dans son coin bas droit.
+   44 × 44 px pour le doigt ; aucune animation (le retrait est immédiat). */
+.product-tile-wrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+.product-tile-wrap > .product-tile {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+}
+.product-tile-wrap.in-cart > .product-tile > div:last-child {
+  padding-right: 50px; /* prix et ligne du bas ne passent pas sous le bouton « − » */
+  min-width: 0;
+}
+.product-tile-wrap.in-cart .product-tile-meta { flex-wrap: wrap; column-gap: 6px; row-gap: 0; }
+.product-tile-wrap.in-cart .product-tile-meta > span { min-width: 0; overflow-wrap: anywhere; }
+.product-tile-minus {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 2px solid var(--primary);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--primary);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: var(--shadow-sm);
+  z-index: 1;
+}
+.product-tile-minus:hover { background: var(--primary); color: #fff; }
+.product-tile-minus:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.product-tile-minus:disabled { opacity: 0.6; cursor: wait; }
+
 .product-tile-name {
   font-weight: 600;
   font-size: 13px;
