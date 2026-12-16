@@ -2377,7 +2377,10 @@ html.rg-reduce-motion .m-halo::after { display: none; }
   border-radius: 50%;
   border: 3px solid var(--border, #e2e8f0);
   border-top-color: var(--primary, #ea580c);
-  animation: rgBootSpin 0.8s linear infinite;
+  /* Durée du système d'animation (× 3, rotation continue) ; « Réduire les animations » l'arrête : reste l'anneau et le texte */
+  animation: mBootSpin calc(var(--m-slow) * 3) linear infinite;
 }
-@keyframes rgBootSpin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .boot-spinner { animation-duration: 2.4s; } }
+@keyframes mBootSpin {
+  to { transform: rotate(360deg); }
+}
+
