@@ -345,3 +345,64 @@ Le Super-Admin livraison B (22/12) reste un lot séparé.
 - **Vitrine sur téléphone, scène « Menu QR » :** le visage du client est coupé. Même travail de cadrage.
 
 Pour ces deux scènes, le critère « visage du personnage principal dans le cadre » de `test:vitrine` devra couvrir aussi les personnes secondaires (caissière et client, client du menu QR).
+
+### 6.9 Mise en production (16/12/2026)
+
+- **Version en ligne :** `main` `1ef2a02` (contenu identique à `b96dc14`), déploiement `dpl_8YkheBCW2A4L3CmzsLhV2T7MZRd4`.
+- **Retour arrière :** `f79cc78` (`dpl_AXNjNNdo6JUNGuxQQojyyTw8zNQz`), non utilisé.
+- **Avant déploiement, sur `b96dc14` :**
+  - tsc OK ;
+  - Vitest 334/334 ;
+  - build OK ;
+  - `test:vitrine` 546/546, `test:animations` 24/24, `test:parcours` 36/36.
+- **Correctif ajouté avant la mise en production :** sur téléphone (360 px), le bouton du menu était recouvert par « Code PIN ». Le défaut existait déjà en partie en production et avait été aggravé ici. Le correctif ne touche que la mise en page.
+- **Incident de déploiement :** le push sur `main` n'a déclenché aucun déploiement Vercel (webhook non reçu). Le déploiement de production a été lancé par l'API Vercel depuis le commit GitHub exact.
+- **Contrôles sur la production (sans requête sur la base) :**
+
+| Contrôle | Résultat |
+|---|---|
+| `/health` | 17/17 migrations |
+| `test:vitrine` | 546/546 |
+| Lighthouse mobile | 99 / 99 / 99 ; FCP et LCP 1,2 à 1,3 s ; TBT 120 à 130 ms ; CLS 0 |
+| Lighthouse mobile avant, même machine calme | 96 ; 2,2 s ; TBT 0 à 10 ms |
+| Captures des 6 scènes à 360 et 768 px | nettes, aucun texte sous un doigt |
+| `test:parcours` (ordinateur + téléphone 360 px) | 36/36 |
+| Erreurs JavaScript | 0 |
+| Erreurs de console | aucune, hors une 401 attendue sur l'accueil |
+| Journaux Vercel | 0 réponse 5xx, 0 erreur |
+
+`test:parcours` couvre : la démo, une vente encaissée, le reçu (✓ et ticket), les 5 raccourcis du tableau de bord, et « Réduire les animations » (0 animation en cours).
+
+Captures et mesures : `test-results/etape-3b/production/` (non versionné).
+
+### 6.10 À faire plus tard : blocage du navigateur (TBT) sur l'accueil
+
+Sur Lighthouse mobile en production (machine calme), le TBT est passé de 0 à 10 ms (avant) à 120 à 130 ms (après). Le score reste à 99 et l'affichage est plus rapide (1,2 s au lieu de 2,2 s), mais ce blocage est à réduire lors d'une prochaine amélioration de la vitrine. Pistes :
+- ne charger l'application (`app.js` et ses modules, environ 600 Ko) qu'au clic sur « Essayer la démo » ou « Se connecter », et non à l'ouverture de l'accueil ;
+- différer le cadrage des scènes (`vitrine.js`) au premier moment libre du navigateur.
+
+### 6.11 Déploiement automatique non déclenché le 16/12/2026 : enquête
+
+**Constat :**
+- le push de la fusion `1ef2a02` sur `main` (00:40:40 UTC) n'a créé aucun déploiement Vercel ;
+- Vercel n'a enregistré aucun événement : ni déploiement, ni déploiement ignoré ou annulé, ni statut sur le commit GitHub ;
+- les deux branches poussées 20 s plus tôt (`b96dc14`) se sont déployées normalement ;
+- la CI GitHub Actions s'est bien lancée sur `main`, donc GitHub a bien reçu le push.
+
+**Causes vérifiées et écartées :**
+- **Branche de production :** `main`, ce qui est correct.
+- **Étape de build ignorée :** aucune.
+- **`vercel.json` :** pas de `git.deploymentEnabled`.
+- **Auteur et committer :** identiques aux fusions précédentes, qui s'étaient déployées.
+- **Dépôt :** public.
+- **Commits vérifiés :** pas exigés (les commits précédents n'étaient pas signés non plus).
+- **Limite de déploiements :** 6 déploiements dans les 24 heures précédentes.
+- **Incidents publics :** aucun incident GitHub ou Vercel sur la période.
+- **« Skip unaffected projects » (`enableAffectedProjectsDeployments`) :** ne s'applique qu'aux monorepos à workspaces, ce qui n'est pas notre cas. Réglage laissé tel quel.
+- **Historique :** les 6 fusions précédentes sur `main` se sont déployées seules, en moins de 5 s.
+
+**Conclusion :** événement de push perdu ponctuellement entre GitHub et Vercel, sans cause de configuration. Aucun réglage n'a été modifié.
+
+**Parade :** après chaque mise en production, vérifier que le commit attendu apparaît bien en production chez Vercel (une minute au plus). Sinon, lancer le déploiement par l'API depuis le commit GitHub exact (POST `/v13/deployments` avec `gitSource`).
+
+**À traiter séparément :** la CI GitHub Actions (`verify`) échoue sur `main`, déjà sur `f79cc78`. Cela ne bloque pas Vercel.
