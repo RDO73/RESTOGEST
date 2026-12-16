@@ -345,3 +345,32 @@ Le Super-Admin livraison B (22/12) reste un lot séparé.
 - **Vitrine sur téléphone, scène « Menu QR » :** le visage du client est coupé. Même travail de cadrage.
 
 Pour ces deux scènes, le critère « visage du personnage principal dans le cadre » de `test:vitrine` devra couvrir aussi les personnes secondaires (caissière et client, client du menu QR).
+
+### 6.9 Mise en production (16/12/2026)
+
+- **Version en ligne :** `main` `1ef2a02` (contenu identique à `b96dc14`), déploiement `dpl_8YkheBCW2A4L3CmzsLhV2T7MZRd4`.
+- **Retour arrière :** `f79cc78` (`dpl_AXNjNNdo6JUNGuxQQojyyTw8zNQz`), non utilisé.
+- **Avant déploiement, sur `b96dc14` :**
+  - tsc OK ;
+  - Vitest 334/334 ;
+  - build OK ;
+  - `test:vitrine` 546/546, `test:animations` 24/24, `test:parcours` 36/36.
+- **Correctif ajouté avant la mise en production :** sur téléphone (360 px), le bouton du menu était recouvert par « Code PIN ». Le défaut existait déjà en partie en production et avait été aggravé ici. Le correctif ne touche que la mise en page.
+- **Incident de déploiement :** le push sur `main` n'a déclenché aucun déploiement Vercel (webhook non reçu). Le déploiement de production a été lancé par l'API Vercel depuis le commit GitHub exact.
+- **Contrôles sur la production (sans requête sur la base) :**
+
+| Contrôle | Résultat |
+|---|---|
+| `/health` | 17/17 migrations |
+| `test:vitrine` | 546/546 |
+| Lighthouse mobile | 99 / 99 / 99 ; FCP et LCP 1,2 à 1,3 s ; TBT 120 à 130 ms ; CLS 0 |
+| Lighthouse mobile avant, même machine calme | 96 ; 2,2 s ; TBT 0 à 10 ms |
+| Captures des 6 scènes à 360 et 768 px | nettes, aucun texte sous un doigt |
+| `test:parcours` (ordinateur + téléphone 360 px) | 36/36 |
+| Erreurs JavaScript | 0 |
+| Erreurs de console | aucune, hors une 401 attendue sur l'accueil |
+| Journaux Vercel | 0 réponse 5xx, 0 erreur |
+
+`test:parcours` couvre : la démo, une vente encaissée, le reçu (✓ et ticket), les 5 raccourcis du tableau de bord, et « Réduire les animations » (0 animation en cours).
+
+Captures et mesures : `test-results/etape-3b/production/` (non versionné).
