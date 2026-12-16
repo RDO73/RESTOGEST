@@ -246,6 +246,154 @@ try {
     await ctx.close();
   }
 
+  // 7. Actualisation dans la démo : pas de vitrine affichée, même session, même écran, mêmes données
+  for (const vp of [{ name: 'ordinateur', ctx: { viewport: { width: 1366, height: 900 } } }, { name: 'telephone-360', ctx: { viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } }]) {
+    const ctx = await browser.newContext({ ...vp.ctx, locale: 'fr-FR' });
+    // Sonde posée avant tout script de la page : la vitrine a-t-elle été visible, ne serait-ce qu'une image ?
+    await ctx.addInitScript(() => {
+      window.__vitrineVue = false;
+      const tick = () => {
+        const v = document.getElementById('auth-view');
+        if (v && !v.classList.contains('hidden') && getComputedStyle(v).display !== 'none' && v.getBoundingClientRect().height > 0) window.__vitrineVue = true;
+        const app = document.getElementById('app-view');
+        if (!(app && !app.classList.contains('hidden'))) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      document.addEventListener('DOMContentLoaded', tick);
+    });
+    const page = await ctx.newPage();
+    const jsErrors = [];
+    page.on('pageerror', (e) => jsErrors.push(e.message));
+    if (BYPASS) await page.goto(`${BASE}/favicon.svg?x-vercel-protection-bypass=${encodeURIComponent(BYPASS)}&x-vercel-set-bypass-cookie=samesitenone`);
+    await page.goto(`${BASE}/`, { waitUntil: 'load' });
+    await page.locator('#btn-demo-quickstart').click();
+    await page.waitForSelector('#app-view:not(.hidden) #main-content', { timeout: 90000 });
+    await page.waitForTimeout(1200);
+    await page.evaluate(() => document.querySelector('#app-sidebar [data-route="catalog"]')?.click());
+    await page.waitForTimeout(1500);
+    const snap = () => page.evaluate(async () => {
+      const me = await fetch('/api/auth/me', { credentials: 'include' }).then((r) => r.json()).catch(() => null);
+      return {
+        title: document.getElementById('page-title')?.textContent.trim(),
+        user: me?.data?.user?.id || null,
+        company: me?.data?.company?.id || null,
+        produits: [...document.querySelectorAll('#main-content tbody tr, #main-content .product-card')].length,
+        texte: (document.getElementById('main-content')?.innerText || '').replace(/\s+/g, ' ').slice(0, 400),
+      };
+    });
+    const sessionCookie = async () => (await ctx.cookies()).find((c) => c.name === 'restogest_session')?.value || '';
+    const before = await snap();
+    const cookieBefore = await sessionCookie();
+    const demoCalls = [];
+    page.on('request', (r) => { if (/\/api\/auth\/demo(\b|\/|$)/.test(new URL(r.url()).pathname)) demoCalls.push(r.url()); });
+    await page.reload({ waitUntil: 'commit' });
+    if (SHOTS) {
+      await page.waitForTimeout(120);
+      await page.screenshot({ path: path.join(SHOTS, `${vp.name}-actualisation-pendant.png`) }).catch(() => {});
+    }
+    await page.waitForSelector('#app-view:not(.hidden) #main-content', { timeout: 90000 });
+    await page.waitForTimeout(1500);
+    const after = await snap();
+    const vitrineVue = await page.evaluate(() => window.__vitrineVue);
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${vp.name}-actualisation-apres.png`) });
+    check(`${vp.name} : actualisation dans la démo, vitrine jamais affichée`, vitrineVue === false);
+    check(`${vp.name} : actualisation, aucune nouvelle démo créée`, demoCalls.length === 0, `${demoCalls.length} appel(s) /api/auth/demo`);
+    check(`${vp.name} : actualisation, même session`, !!cookieBefore && cookieBefore === (await sessionCookie()) && before.user && before.user === after.user && before.company === after.company);
+    check(`${vp.name} : actualisation, même écran`, before.title === 'Catalogue & Recettes' && after.title === before.title, `${before.title} → ${after.title}`);
+    check(`${vp.name} : actualisation, mêmes données`, after.produits === before.produits && after.texte === before.texte, `${before.produits} → ${after.produits} lignes`);
+    check(`${vp.name} : actualisation, aucune erreur JavaScript`, jsErrors.length === 0, jsErrors.join(' | '));
+    await ctx.close();
+  }
+  // Visiteur non connecté : la vitrine s'affiche normalement (aucun écran de chargement)
+  {
+    const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true, locale: 'fr-FR' });
+    const page = await ctx.newPage();
+    if (BYPASS) await page.goto(`${BASE}/favicon.svg?x-vercel-protection-bypass=${encodeURIComponent(BYPASS)}&x-vercel-set-bypass-cookie=samesitenone`);
+    await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
+    const st = await page.evaluate(() => ({ vitrine: getComputedStyle(document.getElementById('auth-view')).display !== 'none', loader: getComputedStyle(document.getElementById('boot-loader') || document.body).display === 'flex' }));
+    check('visiteur non connecté : vitrine affichée tout de suite, sans écran de chargement', st.vitrine && !st.loader, JSON.stringify(st));
+    await ctx.close();
+  }
+
+  // 8. Menu (≡ et « Plus ») : « Déconnexion » toujours visible et cliquable, quelle que soit la hauteur de l'écran,
+  //    y compris quand la barre d'adresse apparaît ou disparaît (hauteur visible qui change, menu ouvert)
+  {
+    const SIZES = [[320, 480], [320, 568], [360, 640], [360, 740], [390, 664], [390, 844], [412, 600], [412, 915], [768, 600], [768, 1024]];
+    const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, locale: 'fr-FR' });
+    const page = await ctx.newPage();
+    if (BYPASS) await page.goto(`${BASE}/favicon.svg?x-vercel-protection-bypass=${encodeURIComponent(BYPASS)}&x-vercel-set-bypass-cookie=samesitenone`);
+    await page.goto(`${BASE}/`, { waitUntil: 'load' });
+    await page.locator('#btn-demo-quickstart').click();
+    await page.waitForSelector('#app-view:not(.hidden) #main-content', { timeout: 90000 });
+    await page.waitForTimeout(1200);
+    const logoutState = () => page.evaluate(() => {
+      const b = document.getElementById('btn-logout');
+      const r = b.getBoundingClientRect();
+      const vh = window.visualViewport ? window.visualViewport.height : innerHeight;
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      // Garde contre la cause : la hauteur du menu ne doit jamais venir de « vh » (hauteur sans barre d'adresse)
+      const side = document.getElementById('app-sidebar');
+      let lastHeight = '';
+      const walk = (rules) => {
+        for (const rule of rules) {
+          if (rule.cssRules && rule.media) { if (matchMedia(rule.media.mediaText).matches) walk(rule.cssRules); continue; }
+          if (rule.selectorText && rule.style?.height) {
+            try { if (side.matches(rule.selectorText)) lastHeight = rule.style.height; } catch { /* sélecteur non pris en charge */ }
+          }
+        }
+      };
+      for (const sh of document.styleSheets) { try { walk(sh.cssRules); } catch { /* feuille externe */ } }
+      return {
+        visible: r.top >= -0.5 && r.bottom <= vh + 0.5 && r.left >= -0.5 && r.right <= innerWidth + 0.5 && r.height >= 40,
+        cliquable: !!hit && (hit === b || b.contains(hit)),
+        hauteurVh: /(^|[^ds])vh/.test(lastHeight),
+        detail: `bouton ${Math.round(r.top)}–${Math.round(r.bottom)} / écran ${Math.round(vh)} ; hauteur CSS du menu « ${lastHeight} »`,
+      };
+    });
+    for (const [w, h] of SIZES) {
+      for (const opener of ['menu', 'plus']) {
+        await page.setViewportSize({ width: w, height: h });
+        await page.waitForTimeout(250);
+        await page.evaluate(() => { document.getElementById('app-sidebar')?.classList.remove('open'); document.getElementById('sidebar-backdrop')?.classList.add('hidden'); });
+        if (opener === 'menu') await page.locator('#btn-mobile-menu').click();
+        else {
+          const more = page.locator('.mobile-bottom-nav [data-mobile-more]');
+          if (!(await more.count())) continue;
+          await more.click();
+        }
+        await page.waitForTimeout(400);
+        const a = await logoutState();
+        // Barre d'adresse qui apparaît (zone visible plus basse de 56 px) puis disparaît, menu ouvert
+        await page.setViewportSize({ width: w, height: h - 56 });
+        await page.waitForTimeout(250);
+        const b = await logoutState();
+        await page.setViewportSize({ width: w, height: h });
+        await page.waitForTimeout(250);
+        const c = await logoutState();
+        const ok = [a, b, c].every((x) => x.visible && x.cliquable && !x.hauteurVh);
+        if (SHOTS && opener === 'menu' && ((w === 360 && h === 640) || (w === 320 && h === 480))) {
+          await page.setViewportSize({ width: w, height: h - 56 });
+          await page.waitForTimeout(250);
+          await page.screenshot({ path: path.join(SHOTS, `menu-deconnexion-${w}x${h - 56}.png`) });
+          await page.setViewportSize({ width: w, height: h });
+        }
+        check(`menu ${opener === 'menu' ? '≡' : '« Plus »'} ${w} × ${h} px : « Déconnexion » visible et cliquable (aussi avec la barre d'adresse)`, ok, ok ? a.detail : [a, b, c].map((x) => x.detail).join(' | '));
+      }
+    }
+    // Clic réel : déconnexion, puis la vitrine revient (et reste après une actualisation)
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.evaluate(() => { document.getElementById('app-sidebar')?.classList.remove('open'); document.getElementById('sidebar-backdrop')?.classList.add('hidden'); });
+    await page.locator('#btn-mobile-menu').click();
+    await page.waitForTimeout(400);
+    await page.locator('#btn-logout').click();
+    await page.waitForSelector('#auth-view:not(.hidden)', { timeout: 30000 }).catch(() => {});
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1500);
+    const out = await page.evaluate(() => ({ vitrine: !document.getElementById('auth-view').classList.contains('hidden') && getComputedStyle(document.getElementById('auth-view')).display !== 'none', app: !document.getElementById('app-view').classList.contains('hidden') }));
+    check('« Déconnexion » cliqué : retour à la vitrine, qui reste affichée après actualisation', out.vitrine && !out.app, JSON.stringify(out));
+    await ctx.close();
+  }
+
   // 6. En-tête : toutes les largeurs de téléphone / tablette, chaque écran du menu (y compris « Plus »)
   const WIDTHS = [320, 360, 390, 412, 768];
   const headerPass = async (space, open) => {

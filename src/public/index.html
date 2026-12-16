@@ -3,6 +3,10 @@
 
 <head>
   <meta charset="UTF-8" />
+  <script>
+    // Session déjà ouverte (repère posé par l'application) : la vitrine reste masquée pendant la reprise
+    try { if (localStorage.getItem('rg-session') === '1') document.documentElement.classList.add('rg-resume'); } catch (e) { /* sans effet */ }
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="google-site-verification" content="Nt8BjznUbhypB_mUfXkNb0-4J-o86ZwmJRfHPOk9nCU" />
   <title>MyRestoGest : caisse et gestion de restaurant au Sénégal et en Guinée</title>
@@ -55,6 +59,11 @@
 </head>
 
 <body>
+  <!-- Reprise d'une session ouverte après actualisation : écran de chargement au lieu de la vitrine (voir app.js) -->
+  <div id="boot-loader" class="boot-loader" role="status" aria-live="polite">
+    <div class="boot-spinner" aria-hidden="true"></div>
+    <p>Chargement de votre espace…</p>
+  </div>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <!-- PAGE D'ACCUEIL VITRINE + MODALE CONNEXION/INSCRIPTION -->
