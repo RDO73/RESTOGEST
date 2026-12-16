@@ -1536,9 +1536,15 @@ tbody tr:hover {
     left: -280px;
     top: 0;
     bottom: 0;
+    /* Hauteur = zone VISIBLE (de top: 0 à bottom: 0), jamais 100vh : sur téléphone, 100vh vaut la hauteur SANS la
+       barre d'adresse ; quand celle-ci est affichée, le bas du menu (utilisateur, « Déconnexion ») sortait de l'écran. */
+    height: auto;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
     transition: left 0.22s cubic-bezier(0.16, 1, 0.3, 1);
   }
   .sidebar.open { left: 0; }
+  /* Écran très bas : la liste du menu défile, l'en-tête et le pied (« Déconnexion ») ne rétrécissent jamais */
+  .sidebar-header, .sidebar-footer { flex-shrink: 0; }
 
   .mobile-only { display: inline-flex; }
   .hide-xs { display: none; }
@@ -2346,3 +2352,35 @@ html.rg-reduce-motion .m-halo::after { display: none; }
   .topbar-actions .btn-refresh { width: 40px; }
   .topbar-actions > #cash-status-pill { padding: 3px 7px; font-size: 10.5px; }
 }
+
+/* Reprise d'une session après actualisation : la vitrine n'apparaît pas, un écran de chargement la remplace
+   jusqu'à l'ouverture de l'application (ou jusqu'au retour de la vitrine si la session a expiré). */
+.boot-loader { display: none; }
+.rg-resume #auth-view { display: none !important; }
+.rg-resume .boot-loader {
+  display: flex;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: var(--bg-canvas);
+  color: var(--text-muted, #64748b);
+  font-size: 14px;
+}
+.rg-resume .boot-loader p { margin: 0; }
+.boot-spinner {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 3px solid var(--border, #e2e8f0);
+  border-top-color: var(--primary, #ea580c);
+  /* Durée du système d'animation (× 3, rotation continue) ; « Réduire les animations » l'arrête : reste l'anneau et le texte */
+  animation: mBootSpin calc(var(--m-slow) * 3) linear infinite;
+}
+@keyframes mBootSpin {
+  to { transform: rotate(360deg); }
+}
+

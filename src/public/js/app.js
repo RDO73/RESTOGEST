@@ -472,7 +472,32 @@ function switchAuthTab(tab) {
   document.getElementById('register-form').classList.toggle('hidden', tab !== 'register');
 }
 
+// Reprise après actualisation : un repère « session ouverte » (aucune donnée, seulement « 1 ») permet à index.html
+// de masquer la vitrine et d'afficher un écran de chargement dès le premier affichage ; l'écran en cours est
+// mémorisé pour l'onglet. La session elle-même reste le cookie HttpOnly, vérifié par /api/auth/me.
+const SESSION_HINT_KEY = 'rg-session';
+const ROUTE_KEY = 'rg-route';
+function setSessionHint(on) {
+  try {
+    if (on) localStorage.setItem(SESSION_HINT_KEY, '1');
+    else {
+      localStorage.removeItem(SESSION_HINT_KEY);
+      sessionStorage.removeItem(ROUTE_KEY);
+    }
+  } catch {
+    // stockage indisponible (navigation privée stricte) : la vitrine s'affiche simplement avant l'application
+  }
+  document.documentElement.classList.remove('rg-resume');
+}
+function rememberRoute(route) {
+  try { sessionStorage.setItem(ROUTE_KEY, route); } catch { /* sans effet */ }
+}
+function savedRoute() {
+  try { return sessionStorage.getItem(ROUTE_KEY); } catch { return null; }
+}
+
 function showAuthView() {
+  setSessionHint(false);
   document.getElementById('auth-view').classList.remove('hidden');
   document.getElementById('app-view').classList.add('hidden');
 }
@@ -551,6 +576,8 @@ function showAppView() {
   if (!canAccessRoute(state.route)) {
     state.route = getPreferredRoute();
   }
+  setSessionHint(true);
+  rememberRoute(state.route);
   applyRoleNavigation();
   renderChrome();
   renderRoute();
@@ -562,6 +589,7 @@ function setRoute(route) {
     return;
   }
   state.route = route;
+  rememberRoute(route);
   applyRoleNavigation();
   toggleSidebar(false);
   renderChrome();
@@ -6112,7 +6140,9 @@ async function init() {
       if (meRes.data.role) state.role = meRes.data.role;
       state.isDemo = Boolean(meRes.data.isDemo);
       applyMeProfile(meRes.data);
-      state.route = getPreferredRoute();
+      // Actualisation : retour sur l'écran où l'on était (s'il est toujours permis), sinon l'accueil de l'espace
+      const back = savedRoute();
+      state.route = back && !state.mustChangePassword && canAccessRoute(back) ? back : getPreferredRoute();
       await refreshAllData({ force: true });
       showAppView();
       return;
