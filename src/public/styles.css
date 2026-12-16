@@ -1504,6 +1504,13 @@ tbody tr:hover {
   .topbar-sub { display: none; }
   .topbar-actions { gap: 6px; }
   #cash-status-pill { max-width: 155px; overflow: hidden; text-overflow: ellipsis; }
+  /* Téléphone : le bouton du menu garde toujours sa place (les boutons de droite le recouvraient à 360 px) ;
+     si la place manque, seule la pastille « Caisse » se raccourcit, les boutons gardent leur taille. */
+  .topbar-left { flex: 1 1 44px; min-width: 44px; }
+  #btn-mobile-menu { flex-shrink: 0; }
+  .topbar-actions { flex-shrink: 1; min-width: 0; }
+  .topbar-actions > * { flex-shrink: 0; }
+  .topbar-actions > #cash-status-pill { display: block; flex-shrink: 1; min-width: 0; white-space: nowrap; }
 
   .ephemeral-banner { padding: 10px 14px; font-size: 11px; }
   .content-pad {
