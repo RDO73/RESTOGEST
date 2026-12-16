@@ -165,7 +165,9 @@ try {
     await page.waitForTimeout(400);
     const lines = await page.locator('.ticket-item').count();
     check(`${mode.name} : 2 produits au ticket`, lines >= 2, `${lines} ligne(s)`);
-    await page.locator('#btn-express-checkout').scrollIntoViewIfNeeded();
+    // Les ajouts passent par le serveur : le ticket est redessiné à chaque réponse. On attend le calme du réseau,
+    // puis le clic retrouve le bouton lui-même (pas de défilement préalable sur un élément qui peut être remplacé).
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
     await page.locator('#btn-express-checkout').click();
     const banner = page.locator('.pos-express-receipt-banner');
     await banner.waitFor({ state: 'visible', timeout: 30000 });
