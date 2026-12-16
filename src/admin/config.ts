@@ -108,7 +108,9 @@ export type AdminPerm =
   | 'demo:create'
   | 'admins:manage'
   | 'journal:read'
-  | 'security:self';
+  | 'security:self'
+  /** Super-Admin lot 2 : notes internes sur un client, réservées au rôle « owner » (plan § 2.4). */
+  | 'notes:manage';
 
 const ALL_PERMS: AdminPerm[] = [
   'clients:read',
@@ -120,6 +122,7 @@ const ALL_PERMS: AdminPerm[] = [
   'admins:manage',
   'journal:read',
   'security:self',
+  'notes:manage',
 ];
 
 export const ADMIN_ROLE_PERMS: Record<AdminRole, ReadonlySet<AdminPerm>> = {

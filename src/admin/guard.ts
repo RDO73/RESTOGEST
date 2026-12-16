@@ -50,6 +50,12 @@ export interface AdminRequestContext {
   stepUp: 'code' | 'window' | null;
   /** Le gestionnaire journalise lui-même (événements de sécurité détaillés) : pas de ligne automatique. */
   skipAutoJournal?: boolean;
+  /** Super-Admin lot 2 : précisions ajoutées par le gestionnaire à la ligne automatique (avant / après, motif). */
+  journalDetails?: Record<string, unknown>;
+  /** Ne pas recopier le corps de la requête dans le journal (texte d'une note interne, par exemple). */
+  journalOmitRequest?: boolean;
+  /** Entreprise concernée, quand elle n'est pas le paramètre de route (paiement, abonnement). */
+  journalCompanyId?: string | null;
 }
 
 declare global {
@@ -159,8 +165,12 @@ function installAutoJournal(rule: AdminGuardRule, req: Request, res: Response): 
     const routePath = `${req.baseUrl}${(req.route?.path as string) || req.path}`;
     const targetId = rule.targetParam ? String(req.params?.[rule.targetParam] || '') || null : null;
     const redacted = req.body && typeof req.body === 'object' ? redactAuditValue(req.body as Record<string, unknown>) : {};
-    const request = JSON.stringify(redacted).length > 4000 ? { truncated: true, keys: Object.keys(redacted) } : redacted;
-    const companyId =
+    const request = ctx.journalOmitRequest
+      ? { omitted: true, keys: Object.keys(redacted) }
+      : JSON.stringify(redacted).length > 4000
+        ? { truncated: true, keys: Object.keys(redacted) }
+        : redacted;
+    const companyId = ctx.journalCompanyId ? ctx.journalCompanyId :
       typeof (req.body as any)?.companyId === 'string' && /^[0-9a-f-]{36}$/i.test((req.body as any).companyId)
         ? (req.body as any).companyId
         : rule.targetType === 'company' && targetId && /^[0-9a-f-]{36}$/i.test(targetId)
@@ -175,7 +185,7 @@ function installAutoJournal(rule: AdminGuardRule, req: Request, res: Response): 
       companyId,
       success: res.statusCode < 400,
       stepUp: ctx.stepUp,
-      details: { status: res.statusCode, route: `${req.method.toUpperCase()} ${routePath}`, request },
+      details: { status: res.statusCode, route: `${req.method.toUpperCase()} ${routePath}`, request, ...(ctx.journalDetails || {}) },
       ip: ctx.origin.ip,
       userAgentShort: ctx.origin.userAgentShort,
     })

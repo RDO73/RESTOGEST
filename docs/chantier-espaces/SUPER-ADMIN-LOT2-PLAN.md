@@ -1,7 +1,23 @@
 # Super-Admin lot 2 : mon poste de pilotage quotidien (plan)
 
 > Plan rédigé le 16/12/2026 sur la branche `super-admin-lot2` (créée depuis main 98f96bf). **Aucun code écrit.**
-> En attente de votre accord. La livraison B du Super-Admin (22/12) reste un lot séparé.
+> **Plan validé le 16/12/2026.** La livraison B du Super-Admin (22/12) reste un lot séparé.
+
+## Décisions validées (16/12/2026)
+
+| # | Décision |
+|---|---|
+| Q1 | Onglet « Journaux » **et** lecture de `admin_security_events` retirés dès ce lot. |
+| Q2 | Plus de suspension d'un compte employé précis par l'administration. |
+| Q3 | Démo publique, plateforme et sites secondaires exclus des compteurs ; les sites secondaires restent visibles dans la fiche du client principal. |
+| Q4 | Notes masquables, jamais modifiables ni supprimables. |
+| Q5 | Pas de code pour ajouter une note ; l'ajout est journalisé. |
+| Q6 | « Offrir des jours » réservé aux abonnements actifs ; deux boutons bien distincts. |
+| Q7 | « Prolonger l'essai » : 90 jours au plus par action. **Motif obligatoire** pour « Prolonger l'essai » et pour « Offrir des jours ». |
+
+**Migration 018** : copie jetable de `backup-avant-017-20261214` autorisée d'avance pour l'essai à blanc, puis supprimée (elle seule). Aucune autre copie de la production sans prévenir.
+
+Après la mise en œuvre : tests complets, vérification sur la préprod avec captures (tableau de bord, paiements à valider, fiche client, recherche ; ordinateur et téléphone 360 px), rapport, puis **attente de l'accord avant la production**.
 
 ## 0. En bref
 

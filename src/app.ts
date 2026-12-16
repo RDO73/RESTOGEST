@@ -19,6 +19,7 @@ import { subscriptionsRouter } from './modules/subscriptions/subscriptions.route
 import { qrPublicRouter } from './modules/qr/qr-public.router.js';
 import { qrAdminRouter } from './modules/qr/qr-admin.router.js';
 import { superAdminRouter } from './modules/admin/super-admin.router.js';
+import { pilotageRouter } from './modules/admin/pilotage.router.js';
 import { adminAuthRouter } from './admin/auth.router.js';
 import { createHostGate } from './admin/host-gate.js';
 import { subscriptionsAdminRouter } from './modules/subscriptions/subscriptions.router.js';
@@ -267,6 +268,7 @@ app.get('/health', guard.public('état du service (sans secret)'), async (_req, 
 // Administration (domaine d'administration seulement ; garde unique adminGuard sur chaque route)
 app.use('/api/admin', adminAuthRouter);
 app.use('/api/admin', superAdminRouter);
+app.use('/api/admin', pilotageRouter); // Super-Admin lot 2 : tableau de bord, recherche, fiche client, actions rapides
 app.use('/api/admin/finance', subscriptionsAdminRouter);
 app.use('/api/public/qr', qrPublicRouter);
 app.use('/api/qr', qrAdminRouter);

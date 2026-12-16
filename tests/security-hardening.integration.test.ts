@@ -112,7 +112,7 @@ describe('Phase 6 — Sécurité HTTP, Rate-Limiting & Contrôle Exclusif Propri
 
   it('2. Bloque les visiteurs non connectés et les restaurateurs sur l’administration (Super-Admin lot 1)', async () => {
     // Domaine principal : toute adresse d'administration répond 404 (rien n'est révélé), connecté ou non.
-    for (const url of ['/api/admin/auth/me', '/api/admin/establishments', '/api/admin/users', '/api/admin/audit-logs', '/api/subscriptions/admin/overview']) {
+    for (const url of ['/api/admin/auth/me', '/api/admin/establishments', '/api/admin/dashboard', '/api/admin/clients', '/api/subscriptions/admin/overview']) {
       const r = await api(url);
       expect(r.status, `Anonyme sur ${url}`).toBe(404);
     }
@@ -145,11 +145,13 @@ describe('Phase 6 — Sécurité HTTP, Rate-Limiting & Contrôle Exclusif Propri
     for (const reqSpec of [
       { method: 'GET', url: '/api/admin/auth/me' },
       { method: 'GET', url: '/api/admin/establishments' },
-      { method: 'GET', url: '/api/admin/users' },
-      { method: 'GET', url: '/api/admin/audit-logs' },
+      { method: 'GET', url: '/api/admin/dashboard' },
+      { method: 'GET', url: '/api/admin/clients' },
+      { method: 'GET', url: `/api/admin/clients/${companyId}` },
       { method: 'GET', url: '/api/admin/finance/overview' },
       { method: 'POST', url: `/api/admin/establishments/${companyId}/status`, body: { isActive: false } },
-      { method: 'POST', url: `/api/admin/users/${userId}/status`, body: { isActive: false } },
+      { method: 'POST', url: `/api/admin/clients/${companyId}/suspend`, body: { reason: 'Tentative restaurateur' } },
+      { method: 'POST', url: `/api/admin/clients/${companyId}/notes`, body: { body: 'Tentative' } },
     ]) {
       const r = await api(reqSpec.url, { method: reqSpec.method, token: restoToken, body: reqSpec.body });
       expect(r.status, `Restaurateur sur ${reqSpec.method} ${reqSpec.url}`).toBe(404);
@@ -196,11 +198,12 @@ describe('Phase 6 — Sécurité HTTP, Rate-Limiting & Contrôle Exclusif Propri
     expect(estRes.status).toBe(200);
     expect(estRes.body.data.some((c: any) => c.id === targetCompanyId)).toBe(true);
 
-    const usersRes = await admin.api('/api/admin/users');
-    expect(usersRes.status).toBe(200);
-    const listedUser = usersRes.body.data.find((u: any) => u.email === targetEmail);
-    expect(listedUser).toBeTruthy();
-    expect(listedUser.password_hash).toBeUndefined();
+    // Super-Admin lot 2 : plus de liste de tous les comptes des restaurants (Q2) ; recherche de clients à la place
+    expect((await admin.api('/api/admin/users')).status).toBe(404);
+    const found = await admin.api(`/api/admin/clients?q=${encodeURIComponent(targetEmail)}`);
+    expect(found.status).toBe(200);
+    expect(found.body.data.items.map((c: any) => c.companyId)).toContain(targetCompanyId);
+    expect(JSON.stringify(found.body.data)).not.toContain('password_hash');
 
     expect((await admin.api('/api/admin/finance/overview')).status).toBe(200);
 
@@ -234,15 +237,16 @@ describe('Phase 6 — Sécurité HTTP, Rate-Limiting & Contrôle Exclusif Propri
     expect(reactivateRes.status).toBe(200);
     expect(reactivateRes.body.data.isActive).toBe(true);
 
-    // Journaux d'activité (aucun secret exposé) ; côté restaurant, l'auteur est « Support MyRestoGest »
-    const logsRes = await admin.api('/api/admin/audit-logs?limit=50');
-    expect(logsRes.status).toBe(200);
-    const suspended = logsRes.body.data.find((l: any) => l.action === 'SUPER_ADMIN_ESTABLISHMENT_SUSPENDED');
-    expect(suspended).toBeTruthy();
-    expect(suspended.new_values.actor).toBe('Support MyRestoGest');
-    const serialized = JSON.stringify(logsRes.body.data);
-    expect(serialized).not.toContain('password_hash');
-    expect(serialized).not.toContain(admin.admin.password);
+    // Super-Admin lot 2 (Q1) : le journal des restaurants n'est plus lisible depuis l'administration.
+    expect((await admin.api('/api/admin/audit-logs?limit=50')).status).toBe(404);
+    // Côté restaurant, l'auteur reste « Support MyRestoGest » (lu directement en base par le test)
+    const tenantLog = await adminPoolRef!.query(
+      `SELECT new_values FROM public.audit_logs WHERE company_id = $1 AND action = 'SUPER_ADMIN_ESTABLISHMENT_SUSPENDED'`,
+      [targetCompanyId]
+    );
+    expect(tenantLog.rows).toHaveLength(1);
+    expect(tenantLog.rows[0].new_values.actor).toBe('Support MyRestoGest');
+    expect(JSON.stringify(tenantLog.rows)).not.toContain(admin.admin.email);
     // Journal administrateur : l'administrateur nommé
     const j = await admin.api('/api/admin/journal?action=platform.establishment.status');
     expect(j.body.data.filter((r: any) => r.admin_email === admin.admin.email && r.step_up === 'code')).toHaveLength(2);

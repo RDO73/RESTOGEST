@@ -1687,6 +1687,10 @@ subscriptionsAdminRouter.post('/transactions/:id/confirm', adminGuard({ access: 
         return;
       }
 
+      if (req.admin) {
+        req.admin.journalCompanyId = txRes.rows[0].company_id;
+        req.admin.journalDetails = { before: { status: txRes.rows[0].status }, after: { status: 'confirmed' } };
+      }
       const confirmed = await confirmSaasTransactionAndActivateSubscription(client, txRes.rows[0], {
         providerTransactionId: `ADMIN-VALIDATED-${Date.now()}`,
         confirmedByUserId: resolveActorUserId(req.auth),
@@ -1719,7 +1723,10 @@ subscriptionsAdminRouter.post('/transactions/:id/confirm', adminGuard({ access: 
 subscriptionsAdminRouter.post('/transactions/:id/reject', adminGuard({ access: 'session', perm: 'payments:decide', confirm: 'action', action: 'finance.transaction.rejected', targetType: 'transaction', targetParam: 'id' }), async (req, res, next) => {
   try {
     const txId = req.params.id;
-    const reason = String(req.body?.reason || 'Preuve de paiement non conforme').trim();
+    // Super-Admin lot 2 : motif de refus obligatoire (montré au client et inscrit au journal)
+    const { reason } = z
+      .object({ reason: z.string().trim().min(4, 'Indiquez le motif du refus (4 caractères au moins).').max(300) })
+      .parse(req.body || {});
 
     const client = await adminPool.connect();
     try {
@@ -1741,6 +1748,10 @@ subscriptionsAdminRouter.post('/transactions/:id/reject', adminGuard({ access: '
         return;
       }
 
+      if (req.admin) {
+        req.admin.journalCompanyId = txRes.rows[0].company_id;
+        req.admin.journalDetails = { before: { status: txRes.rows[0].status }, after: { status: 'failed' }, reason };
+      }
       const updRes = await client.query(
         `UPDATE public.saas_subscription_transactions
          SET status = 'failed', failure_reason = $2, updated_at = NOW()
@@ -1786,6 +1797,108 @@ const adminSubscriptionStatusSchema = z.object({
   reason: z.string().min(4, 'Un motif explicite est obligatoire pour toute action administrative.'),
 });
 
+/**
+ * Changement d'abonnement décidé par l'administration (statut, formule, prolongation, quotas), dans la
+ * transaction de l'appelant, ligne déjà verrouillée (FOR UPDATE). Propage aux sites rattachés (MULTI-SITE:).
+ * Partagé par la route générale ci-dessous et par les actions rapides du lot 2 (pilotage.router.ts) :
+ * la règle de prolongation est unique (la date repart de la plus tardive entre maintenant et l'échéance).
+ */
+export async function applyAdminSubscriptionChange(
+  client: IDbClient,
+  sub: any,
+  parsed: z.infer<typeof adminSubscriptionStatusSchema>
+): Promise<{ updated: any; nextStatus: string; nextPlanCode: string; nextCustomUsers: any; nextCustomLocations: any; nextCustomTables: any; nextCustomProducts: any }> {
+  const nextStatus = parsed.status || sub.status;
+  const nextPlanCode = parsed.planCode || sub.plan_code || 'PRO';
+  const nextPlanRes = await client.query(
+    `SELECT id FROM public.subscription_plans WHERE code = $1 LIMIT 1`,
+    [nextPlanCode]
+  );
+  const nextPlanId = nextPlanRes.rows[0]?.id || sub.plan_id || null;
+
+  let nextPeriodEnd = new Date(sub.current_period_end || Date.now());
+  let nextTrialEndsAt = new Date(sub.trial_ends_at || sub.current_period_end || Date.now());
+  if (parsed.extendDays && parsed.extendDays > 0) {
+    const baseTime = Math.max(Date.now(), nextPeriodEnd.getTime());
+    nextPeriodEnd = new Date(baseTime + parsed.extendDays * 24 * 3600 * 1000);
+    if (nextStatus === 'trial') {
+      const baseTrialTime = Math.max(Date.now(), nextTrialEndsAt.getTime());
+      nextTrialEndsAt = new Date(baseTrialTime + parsed.extendDays * 24 * 3600 * 1000);
+    }
+  }
+
+  const nextCustomUsers =
+    parsed.customMaxUsers !== undefined ? parsed.customMaxUsers : sub.custom_max_users;
+  const nextCustomLocations =
+    parsed.customMaxLocations !== undefined ? parsed.customMaxLocations : sub.custom_max_locations;
+  const nextCustomTables =
+    parsed.customMaxTables !== undefined ? parsed.customMaxTables : sub.custom_max_tables;
+  const nextCustomProducts =
+    parsed.customMaxProducts !== undefined ? parsed.customMaxProducts : sub.custom_max_products;
+
+  const updRes = await client.query(
+    `UPDATE public.company_subscriptions
+     SET status = $2,
+         plan_code = $3,
+         plan_id = $11,
+         current_period_end = $4,
+         ends_at = $4,
+         trial_ends_at = $5,
+         custom_max_users = $6,
+         custom_max_locations = $7,
+         custom_max_tables = $8,
+         custom_max_products = $9,
+         quota_override_reason = $10,
+         updated_at = NOW()
+     WHERE id = $1
+     RETURNING *`,
+    [
+      sub.id,
+      nextStatus,
+      nextPlanCode,
+      nextPeriodEnd.toISOString(),
+      nextTrialEndsAt.toISOString(),
+      nextCustomUsers,
+      nextCustomLocations,
+      nextCustomTables,
+      nextCustomProducts,
+      parsed.reason,
+      nextPlanId,
+    ]
+  );
+
+
+  // Propager immédiatement la mise à jour à tous les établissements secondaires rattachés en multi-sites (MULTI-SITE:<companyId>)
+  await client.query(
+    `UPDATE public.company_subscriptions
+     SET status = $2,
+         plan_code = $3,
+         plan_id = $10,
+         current_period_end = $4,
+         ends_at = $4,
+         trial_ends_at = $5,
+         custom_max_users = $6,
+         custom_max_locations = $7,
+         custom_max_tables = $8,
+         custom_max_products = $9,
+         updated_at = NOW()
+     WHERE last_payment_ref = $1`,
+    [
+      `MULTI-SITE:${sub.company_id}`,
+      nextStatus,
+      nextPlanCode,
+      nextPeriodEnd.toISOString(),
+      nextTrialEndsAt.toISOString(),
+      nextCustomUsers,
+      nextCustomLocations,
+      nextCustomTables,
+      nextCustomProducts,
+      nextPlanId,
+    ]
+  );
+  return { updated: updRes.rows[0], nextStatus, nextPlanCode, nextCustomUsers, nextCustomLocations, nextCustomTables, nextCustomProducts };
+}
+
 subscriptionsAdminRouter.post('/subscriptions/:id/status', adminGuard({ access: 'session', perm: 'clients:suspend', confirm: 'action', action: 'finance.subscription.status', targetType: 'subscription', targetParam: 'id' }), async (req, res, next) => {
   try {
     const subId = req.params.id;
@@ -1804,94 +1917,8 @@ subscriptionsAdminRouter.post('/subscriptions/:id/status', adminGuard({ access: 
         return;
       }
       const sub = subRes.rows[0];
-      const nextStatus = parsed.status || sub.status;
-      const nextPlanCode = parsed.planCode || sub.plan_code || 'PRO';
-      const nextPlanRes = await client.query(
-        `SELECT id FROM public.subscription_plans WHERE code = $1 LIMIT 1`,
-        [nextPlanCode]
-      );
-      const nextPlanId = nextPlanRes.rows[0]?.id || sub.plan_id || null;
-
-      let nextPeriodEnd = new Date(sub.current_period_end || Date.now());
-      let nextTrialEndsAt = new Date(sub.trial_ends_at || sub.current_period_end || Date.now());
-      if (parsed.extendDays && parsed.extendDays > 0) {
-        const baseTime = Math.max(Date.now(), nextPeriodEnd.getTime());
-        nextPeriodEnd = new Date(baseTime + parsed.extendDays * 24 * 3600 * 1000);
-        if (nextStatus === 'trial') {
-          const baseTrialTime = Math.max(Date.now(), nextTrialEndsAt.getTime());
-          nextTrialEndsAt = new Date(baseTrialTime + parsed.extendDays * 24 * 3600 * 1000);
-        }
-      }
-
-      const nextCustomUsers =
-        parsed.customMaxUsers !== undefined ? parsed.customMaxUsers : sub.custom_max_users;
-      const nextCustomLocations =
-        parsed.customMaxLocations !== undefined ? parsed.customMaxLocations : sub.custom_max_locations;
-      const nextCustomTables =
-        parsed.customMaxTables !== undefined ? parsed.customMaxTables : sub.custom_max_tables;
-      const nextCustomProducts =
-        parsed.customMaxProducts !== undefined ? parsed.customMaxProducts : sub.custom_max_products;
-
-      const updRes = await client.query(
-        `UPDATE public.company_subscriptions
-         SET status = $2,
-             plan_code = $3,
-             plan_id = $11,
-             current_period_end = $4,
-             ends_at = $4,
-             trial_ends_at = $5,
-             custom_max_users = $6,
-             custom_max_locations = $7,
-             custom_max_tables = $8,
-             custom_max_products = $9,
-             quota_override_reason = $10,
-             updated_at = NOW()
-         WHERE id = $1
-         RETURNING *`,
-        [
-          subId,
-          nextStatus,
-          nextPlanCode,
-          nextPeriodEnd.toISOString(),
-          nextTrialEndsAt.toISOString(),
-          nextCustomUsers,
-          nextCustomLocations,
-          nextCustomTables,
-          nextCustomProducts,
-          parsed.reason,
-          nextPlanId,
-        ]
-      );
-
-
-      // Propager immédiatement la mise à jour à tous les établissements secondaires rattachés en multi-sites (MULTI-SITE:<companyId>)
-      await client.query(
-        `UPDATE public.company_subscriptions
-         SET status = $2,
-             plan_code = $3,
-             plan_id = $10,
-             current_period_end = $4,
-             ends_at = $4,
-             trial_ends_at = $5,
-             custom_max_users = $6,
-             custom_max_locations = $7,
-             custom_max_tables = $8,
-             custom_max_products = $9,
-             updated_at = NOW()
-         WHERE last_payment_ref = $1`,
-        [
-          `MULTI-SITE:${sub.company_id}`,
-          nextStatus,
-          nextPlanCode,
-          nextPeriodEnd.toISOString(),
-          nextTrialEndsAt.toISOString(),
-          nextCustomUsers,
-          nextCustomLocations,
-          nextCustomTables,
-          nextCustomProducts,
-          nextPlanId,
-        ]
-      );
+      const { updated, nextStatus, nextPlanCode, nextCustomUsers, nextCustomLocations, nextCustomTables, nextCustomProducts } =
+        await applyAdminSubscriptionChange(client, sub, parsed);
 
       await safeAuditLog(client, {
         companyId: sub.company_id,
@@ -1914,7 +1941,7 @@ subscriptionsAdminRouter.post('/subscriptions/:id/status', adminGuard({ access: 
       });
 
       await client.query('COMMIT');
-      res.json({ data: updRes.rows[0] });
+      res.json({ data: updated });
     } catch (err) {
       await client.query('ROLLBACK');
       throw err;
