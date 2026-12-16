@@ -432,7 +432,7 @@ async function loadDashboard() {
             ? d.expiringTrials
               .map(
                 (t) => `<button type="button" class="pa-card-item pa-clickable" data-pa-open-client="${esc(t.companyId)}">
-                  <div class="pa-row"><strong>J-${t.daysLeft} · ${esc(t.name)} ${flag(t.countryCode)}</strong><span aria-hidden="true">›</span></div>
+                  <div class="pa-row"><strong><span style="white-space:nowrap;">J-${t.daysLeft}</span> · ${esc(t.name)} ${flag(t.countryCode)}</strong><span aria-hidden="true">›</span></div>
                   <div class="pa-meta">${esc([t.ownerName, t.phone].filter(Boolean).join(' · ') || '—')} · fin le ${esc(fmtDay(t.endsAt))}</div>
                 </button>`
               )
@@ -706,7 +706,10 @@ function renderSheet(root, d) {
   const isSecondary = Boolean(e.parentCompanyId);
   const canExtendTrial = sub.rawStatus === 'trial' || sub.category === 'expired';
   const canOffer = sub.category === 'active';
-  const endLabel = sub.endsAt ? `échéance ${fmtDay(sub.endsAt)}${sub.daysLeft > 0 ? ` (J-${sub.daysLeft})` : ' (échue)'}` : 'échéance inconnue';
+  // « (J-21) » ne se coupe jamais au trait d'union
+  const endLabel = sub.endsAt
+    ? `échéance ${esc(fmtDay(sub.endsAt))} <span style="white-space:nowrap;">${sub.daysLeft > 0 ? `(J-${sub.daysLeft})` : '(échue)'}</span>`
+    : 'échéance inconnue';
 
   root.innerHTML = `
     <section class="card">
@@ -716,7 +719,7 @@ function renderSheet(root, d) {
         ${categoryPill(sub.category)}
       </div>
       <div class="pa-meta" style="margin-top:4px;">${flag(e.countryCode)} ${countryName(e.countryCode)} · ${esc(e.businessType || 'restaurant')} · ${esc(e.currency)} · inscrit le ${esc(fmtDay(e.createdAt))}</div>
-      <div style="margin-top:6px;font-weight:600;">${sub.rawStatus === 'trial' ? 'Essai' : 'Formule'} ${esc(planLabel(sub.planCode))} ${esc(periodLabel(sub.billingPeriod))} · ${esc(endLabel)}</div>
+      <div style="margin-top:6px;font-weight:600;">${sub.rawStatus === 'trial' ? 'Essai' : 'Formule'} ${esc(planLabel(sub.planCode))} ${esc(periodLabel(sub.billingPeriod))} · ${endLabel}</div>
       ${isSecondary ? `<div class="pa-notice" style="margin-top:10px;">Site rattaché à un autre établissement : l’abonnement se gère sur l’<button type="button" class="pa-link" data-pa-open-client="${esc(e.parentCompanyId)}">établissement principal</button>.</div>` : ''}
     </section>
 

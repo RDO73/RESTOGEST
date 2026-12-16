@@ -45,6 +45,7 @@ let adminUrl = remoteUrl;
 let admin = null;
 let totp = null;
 const DAY = 86_400_000;
+const QA_MARK = process.env.ADMIN_E2E_QA_MARK || 'QA lot 2';
 const seeded = {};
 
 async function startLocal() {
@@ -239,14 +240,21 @@ async function login(page) {
     await page.check('#sa-recovery-ack');
     await page.click('#sa-recovery-continue');
     await page.waitForSelector('#admin-app-view:not(.hidden)');
-    await page.waitForSelector('#admin-main-content .card');
-    await page.waitForLoadState('networkidle');
+    await pageLoaded(page);
     return;
   }
   await page.fill('#sa-mfa-code', await code());
   await page.click('#admin-mfa-form button[type="submit"]');
   await page.waitForSelector('#admin-app-view:not(.hidden)');
-  await page.waitForSelector('#admin-main-content .card');
+  await pageLoaded(page);
+}
+
+/** La page est chargée quand l'indicateur « Chargement… » a disparu (la préprod répond plus lentement). */
+async function pageLoaded(page) {
+  await page.waitForFunction(() => {
+    const root = document.getElementById('admin-main-content');
+    return root && root.children.length > 0 && !root.querySelector('[role="status"]');
+  }, null, { timeout: 60000 });
   await page.waitForLoadState('networkidle');
 }
 
@@ -285,9 +293,11 @@ async function desktopRun(browser) {
   await page.waitForSelector('#admin-main-content [data-pa-tx], #admin-main-content .pa-empty');
   await layoutAudit(page, 'paiements à valider (ordinateur)', { mobile: false });
   await shot(page, 'ordinateur-2-paiements-a-valider');
+  // À distance, on n'agit que sur les paiements de QA (jamais sur une autre donnée de la préprod)
+  const mine = () => (mode === 'local' ? page.locator('[data-pa-tx]') : page.locator('[data-pa-tx]').filter({ hasText: QA_MARK }));
   const before = await page.locator('[data-pa-tx]').count();
-  if (before >= 2) {
-    await page.locator('[data-pa-reject]').last().click();
+  if ((await mine().count()) >= 2) {
+    await mine().last().locator('[data-pa-reject]').click();
     await page.waitForSelector('#sa-modal-backdrop:not(.hidden)');
     await page.click('#pa-reject-go');
     check('refus sans motif : bloqué avant le code', await page.locator('#sa-confirm-backdrop.hidden').count() === 1);
@@ -300,7 +310,7 @@ async function desktopRun(browser) {
     await page.waitForFunction((n) => document.querySelectorAll('[data-pa-tx]').length === n - 1, before);
     check('refus : la carte disparaît', true);
 
-    await page.locator('[data-pa-confirm]').first().click();
+    await mine().first().locator('[data-pa-confirm]').click();
     await page.waitForSelector('#sa-confirm-backdrop:not(.hidden)');
     const summary = await page.textContent('#sa-confirm-summary');
     check('validation : résumé (client, montant, référence) avant le code', /XOF|GNF/.test(summary) && (await page.textContent('#sa-confirm-title')) === 'Valider ce paiement ?', summary.trim());
@@ -340,6 +350,13 @@ async function desktopRun(browser) {
       const items = document.querySelectorAll('#pa-results [data-pa-open-client]');
       return items.length === 1 && items[0].textContent.includes('Chez Awa');
     });
+    await shot(page, 'ordinateur-6-recherche');
+  } else {
+    await page.fill('#pa-q', QA_MARK);
+    await page.waitForFunction((m) => {
+      const items = document.querySelectorAll('#pa-results [data-pa-open-client]');
+      return items.length > 0 && Array.from(items).every((i) => i.textContent.includes(m));
+    }, QA_MARK, { timeout: 15000 }).then(() => check(`recherche « ${QA_MARK} » : seulement les clients de QA`, true), () => check(`recherche « ${QA_MARK} »`, false));
     await shot(page, 'ordinateur-6-recherche');
   }
 
@@ -412,8 +429,9 @@ async function phoneRun(browser) {
   await page.waitForSelector('#admin-main-content [data-pa-tx], #admin-main-content .pa-empty');
   await layoutAudit(page, 'paiements à valider (360)', { mobile: true });
   await shot(page, 'telephone-360-2-paiements-a-valider');
-  if (await page.locator('[data-pa-confirm]').count()) {
-    await page.locator('[data-pa-confirm]').first().click();
+  const phoneCards = mode === 'local' ? page.locator('[data-pa-tx]') : page.locator('[data-pa-tx]').filter({ hasText: QA_MARK });
+  if (await phoneCards.count()) {
+    await phoneCards.first().locator('[data-pa-confirm]').click();
     await page.waitForSelector('#sa-confirm-backdrop:not(.hidden)');
     await layoutAudit(page, 'fenêtre de code (360)', { mobile: true });
     await page.screenshot({ path: path.join(outDir, 'telephone-360-3-fenetre-de-code.png') });
@@ -424,7 +442,13 @@ async function phoneRun(browser) {
 
   await page.click('.pa-bottomnav [data-pa-nav="clients"]');
   await page.waitForSelector('#pa-results .pa-section-title');
-  if (mode === 'local') {
+  if (mode !== 'local') {
+    await page.fill('#pa-q', QA_MARK);
+    await page.waitForFunction((m) => {
+      const items = document.querySelectorAll('#pa-results [data-pa-open-client]');
+      return items.length > 0 && Array.from(items).every((i) => i.textContent.includes(m));
+    }, QA_MARK, { timeout: 15000 });
+  } else {
     await page.fill('#pa-q', 'thiof');
     await page.waitForFunction(() => {
       const items = document.querySelectorAll('#pa-results [data-pa-open-client]');
