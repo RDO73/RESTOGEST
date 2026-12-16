@@ -401,10 +401,26 @@ Sur Lighthouse mobile en production (machine calme), le TBT est passé de 0 à 1
 - **« Skip unaffected projects » (`enableAffectedProjectsDeployments`) :** ne s'applique qu'aux monorepos à workspaces, ce qui n'est pas notre cas. Réglage laissé tel quel.
 - **Historique :** les 6 fusions précédentes sur `main` se sont déployées seules, en moins de 5 s.
 
-**Conclusion :** événement de push perdu ponctuellement entre GitHub et Vercel, sans cause de configuration. Aucun réglage n'a été modifié.
+**Reproduction (16/12, vers 01:13-01:22 UTC) :**
 
-**Parade :** après chaque mise en production, vérifier que le commit attendu apparaît bien en production chez Vercel (une minute au plus). Sinon, lancer le déploiement par l'API depuis le commit GitHub exact (POST `/v13/deployments` avec `gitSource`).
+| Push | Résultat |
+|---|---|
+| Fusion `--no-ff` `f0894c1` sur `main`, poussée 30 s après les branches | **aucun déploiement**, aucun événement Vercel |
+| Commit simple `9266f3c` sur `main` | **déployé automatiquement en 3 s** |
+| Branches avancées ensuite sur `9266f3c` (même commit que la production) | aperçus créés normalement |
+
+- **Aperçus :** un contenu identique n'empêche pas leur création.
+- **Fusions précédentes :** les 6 fusions avant le 16/12 avaient aussi un contenu identique à leur branche, et elles s'étaient déployées.
+- **Ordre des pushs :** dans la plupart de ces fusions réussies, `main` avait été poussée en même temps que `qualite-site`, voire avant. Le 16/12, les branches ont été poussées d'abord, et `main` 20 à 30 s plus tard.
+
+**Conclusion :**
+- **Configuration :** aucune erreur. Le déploiement automatique de `main` fonctionne (`9266f3c`).
+- **Cause :** côté Vercel, deux pushs de commits de fusion sur `main`, arrivés après le déploiement de leur branche, ont été ignorés sans aucune trace. Cette décision n'est ni documentée ni visible dans les réglages, les journaux ou les statuts GitHub.
+- **Réglages :** aucun n'a été modifié.
+
+**Parade, dans la procédure de mise en production :**
+1. Pousser `main` AVANT les branches de travail.
+2. Vérifier dans la minute que le déploiement de production du commit attendu existe.
+3. Sinon, le lancer par l'API depuis le commit GitHub exact (POST `/v13/deployments` avec `gitSource`).
 
 **À traiter séparément :** la CI GitHub Actions (`verify`) échoue sur `main`, déjà sur `f79cc78`. Cela ne bloque pas Vercel.
-
-Test du 16/12/2026 vers 01:20 UTC : la fusion `f0894c1`, dont le contenu était identique à `1d437b7` déployé 30 s plus tôt sur les branches, n'a pas non plus déclenché de déploiement. Ce commit-ci, fait directement sur `main` avec un contenu jamais déployé, vérifie l'hypothèse d'un contenu identique.
