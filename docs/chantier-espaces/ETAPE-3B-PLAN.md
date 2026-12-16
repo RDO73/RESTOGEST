@@ -406,3 +406,5 @@ Sur Lighthouse mobile en production (machine calme), le TBT est passé de 0 à 1
 **Parade :** après chaque mise en production, vérifier que le commit attendu apparaît bien en production chez Vercel (une minute au plus). Sinon, lancer le déploiement par l'API depuis le commit GitHub exact (POST `/v13/deployments` avec `gitSource`).
 
 **À traiter séparément :** la CI GitHub Actions (`verify`) échoue sur `main`, déjà sur `f79cc78`. Cela ne bloque pas Vercel.
+
+Test du 16/12/2026 vers 01:20 UTC : la fusion `f0894c1`, dont le contenu était identique à `1d437b7` déployé 30 s plus tôt sur les branches, n'a pas non plus déclenché de déploiement. Ce commit-ci, fait directement sur `main` avec un contenu jamais déployé, vérifie l'hypothèse d'un contenu identique.
