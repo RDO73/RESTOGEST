@@ -658,8 +658,10 @@ describe('DEMO et Super-Admin', () => {
     // Super-Admin lot 1 : session d'administration nominative (mot de passe + code), domaine d'administration.
     const admin = await adminTestSession(baseUrl, adminPoolRef!);
     expect((await admin.api('/api/admin/alerts', {})).status).toBe(200);
-    const detail = await admin.api(`/api/admin/establishments/${companyA}`, {});
+    // Super-Admin lot 2 : fiche client (nombre de comptes seulement) et tableau de bord
+    const detail = await admin.api(`/api/admin/clients/${companyA}`, {});
     expect(detail.status).toBe(200);
-    expect(detail.body.data.users.length).toBeGreaterThan(1);
+    expect(detail.body.data.team.activeAccounts).toBeGreaterThan(1);
+    expect((await admin.api('/api/admin/dashboard', {})).status).toBe(200);
   });
 });

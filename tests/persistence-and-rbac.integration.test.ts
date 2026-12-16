@@ -510,12 +510,16 @@ describe('Recette complète — Persistance, Multi-utilisateurs RBAC, Isolation 
     expect(Array.isArray(alertsRes.body.data.alerts)).toBe(true);
     expect(typeof alertsRes.body.data.counts.pendingPayments).toBe('number');
 
-    const detailRes = await saToken.api(`/api/admin/establishments/${companyAId}`, {});
+    // Super-Admin lot 2 : fiche client = abonnement et usage seulement (aucune vente, aucun employé nommé)
+    expect((await saToken.api(`/api/admin/establishments/${companyAId}`, {})).status).toBe(404);
+    const detailRes = await saToken.api(`/api/admin/clients/${companyAId}`, {});
     expect(detailRes.status).toBe(200);
-    expect(detailRes.body.data.establishment.id).toBe(companyAId);
-    expect(detailRes.body.data.users.length).toBeGreaterThanOrEqual(5); // Propriétaire + 4 employés
-    expect(detailRes.body.data.stats.completed_sales_count).toBe(1);
-    expect(JSON.stringify(detailRes.body.data)).not.toContain('password_hash');
+    expect(detailRes.body.data.establishment.companyId).toBe(companyAId);
+    expect(detailRes.body.data.team.activeAccounts).toBeGreaterThanOrEqual(5); // Propriétaire + 4 employés
+    expect(detailRes.body.data.usage.users.used).toBeGreaterThanOrEqual(5);
+    const serializedSheet = JSON.stringify(detailRes.body.data);
+    expect(serializedSheet).not.toContain('password_hash');
+    expect(serializedSheet).not.toMatch(/completed_sales|sales_count|cash_session|recentAudit/);
 
     // Déconnexion Super-Admin persistante en base (résiste au vidage mémoire / redémarrage)
     const saLogout = await saToken.api('/api/admin/auth/logout', { method: 'POST' });

@@ -471,7 +471,12 @@ describe('ADM-REAUTH — code redemandé avant les actions sensibles', () => {
       'POST /api/admin/finance/payouts',
       'POST /api/admin/finance/subscriptions/:id/status',
       'POST /api/admin/establishments/:companyId/status',
-      'POST /api/admin/users/:userId/status',
+      // Super-Admin lot 2 : actions rapides de la fiche client (la suspension d'un employé précis est retirée, Q2)
+      'POST /api/admin/clients/:companyId/extend-trial',
+      'POST /api/admin/clients/:companyId/offer-days',
+      'POST /api/admin/clients/:companyId/change-plan',
+      'POST /api/admin/clients/:companyId/suspend',
+      'POST /api/admin/clients/:companyId/reactivate',
       'POST /api/admin/security/factors',
       'DELETE /api/admin/security/factors/:factorId',
       'POST /api/admin/security/recovery-codes',
@@ -490,6 +495,9 @@ describe('ADM-REAUTH — code redemandé avant les actions sensibles', () => {
     ];
     for (const id of perAction) expect(rules[id], id).toBe('action');
     for (const id of settings) expect(rules[id], id).toBe('settings');
+    // Notes internes : sans code (décision Q5), mais journalisées
+    expect(rules['POST /api/admin/clients/:companyId/notes']).toBeNull();
+    expect(rules['POST /api/admin/users/:userId/status']).toBeUndefined();
   });
 });
 
@@ -497,7 +505,8 @@ describe('ADM-REAUTH — code redemandé avant les actions sensibles', () => {
 describe('ADM-GARDE — refus par défaut', () => {
   it('chaque route /api/admin porte une règle adminGuard ; seules connexion, mot de passe oublié, défi et enrôlement sont partiels', () => {
     const routes = listRoutes(appRef).filter((r) => r.fullPath.startsWith('/api/admin'));
-    expect(routes.length).toBe(40);
+    // 40 au lot 1 ; lot 2 : 4 retirées (/users, /users/:id/status, /audit-logs, /establishments/:id), 11 ajoutées
+    expect(routes.length).toBe(47);
     const partial: string[] = [];
     for (const r of routes) {
       expect(r.guardTags, r.id).toHaveLength(1);
@@ -799,6 +808,9 @@ describe('MIG-017 — migration', () => {
     await (pool as any).exec(sql); // une seconde application ne change rien
     const rollback = fs.readFileSync(path.resolve(__dirname, '../src/schema/migrations/rollback_017_admin_security.sql'), 'utf8');
     expect(rollback).not.toMatch(/DROP TABLE IF EXISTS public\.audit_logs\b/);
+    // Ordre inverse : la 018 (notes internes, lot 2) dépend de admin_users, elle se retire d'abord.
+    const migDir = path.resolve(__dirname, '../src/schema/migrations');
+    await (pool as any).exec(fs.readFileSync(path.join(migDir, 'rollback_018_admin_client_notes.sql'), 'utf8'));
     await (pool as any).exec(rollback);
     for (const t of ['admin_users', 'admin_mfa_factors', 'admin_recovery_codes', 'admin_sessions', 'admin_login_attempts', 'admin_audit_log']) {
       expect((await pool.query(`SELECT to_regclass($1) AS t`, [`public.${t}`])).rows[0].t, t).toBeNull();
@@ -810,6 +822,8 @@ describe('MIG-017 — migration', () => {
     // et elle se réapplique proprement
     await (pool as any).exec(sql);
     expect((await pool.query(`SELECT to_regclass('public.admin_audit_log') AS t`)).rows[0].t).not.toBeNull();
+    await (pool as any).exec(fs.readFileSync(path.join(migDir, '018_admin_client_notes.sql'), 'utf8'));
+    expect((await pool.query(`SELECT to_regclass('public.admin_client_notes') AS t`)).rows[0].t).not.toBeNull();
   });
 
   it('le serveur refuse de démarrer sans JWT_SECRET (aucune valeur par défaut)', async () => {

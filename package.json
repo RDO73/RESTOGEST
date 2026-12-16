@@ -16,7 +16,8 @@
     "test:vitrine": "node tests/e2e/vitrine-sans-survol.mjs",
     "test:animations": "node tests/e2e/animations-app.mjs",
     "chrono:caisse": "node tests/e2e/chrono-caisse.mjs",
-    "test:parcours": "node tests/e2e/parcours-demo.mjs"
+    "test:parcours": "node tests/e2e/parcours-demo.mjs",
+    "test:admin": "node tests/e2e/admin-pilotage.mjs"
   },
   "keywords": [
     "restogest",

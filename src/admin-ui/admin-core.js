@@ -28,7 +28,7 @@ export function setAuthLostHandler(fn) {
 // ------------------------------------------------------------------------------------------
 // Fenêtre de code de confirmation
 // ------------------------------------------------------------------------------------------
-function askConfirmCode(kind, errorMessage, allowRecovery) {
+function askConfirmCode(kind, errorMessage, allowRecovery, summary) {
   return new Promise((resolve) => {
     const backdrop = document.getElementById('sa-confirm-backdrop');
     const form = document.getElementById('sa-confirm-form');
@@ -46,6 +46,16 @@ function askConfirmCode(kind, errorMessage, allowRecovery) {
         ? 'Modification d’un réglage : saisissez un code de votre application. Il reste valable 5 minutes pour les autres réglages.'
         : `Action sensible : saisissez un nouveau code de votre application${allowRecovery ? ' (ou un code de secours)' : ''}.`;
     if (err) err.textContent = errorMessage || '';
+    // Lot 2 : résumé de l'action (« Valider ce paiement ? Chez Awa · 15 000 XOF… ») au-dessus du code
+    const title = document.getElementById('sa-confirm-title');
+    const box = document.getElementById('sa-confirm-summary');
+    if (title) title.textContent = summary?.title || 'Confirmez avec votre code';
+    if (box) {
+      box.innerHTML = summary?.lines?.length ? summary.lines.map((l, i) => (i === 0 ? `<strong>${esc(l)}</strong>` : `<div>${esc(l)}</div>`)).join('') : '';
+      box.classList.toggle('hidden', !summary?.lines?.length);
+    }
+    // Clavier numérique pour le code à 6 chiffres ; texte si un code de secours est accepté
+    input.setAttribute('inputmode', allowRecovery ? 'text' : 'numeric');
     input.value = '';
     backdrop.classList.remove('hidden');
     setTimeout(() => input.focus(), 30);
@@ -92,6 +102,12 @@ async function rawFetch(url, opts, confirmCode) {
 
 const AUTH_LOST_CODES = new Set(['ADMIN_AUTH_REQUIRED', 'ADMIN_MFA_REQUIRED', 'ADMIN_ENROLL_REQUIRED', 'ADMIN_ACCOUNT_LOCKED', 'ADMIN_ACCOUNT_DISABLED']);
 
+function cancelled(message) {
+  const e = new Error(message);
+  e.code = 'ADMIN_ACTION_CANCELLED';
+  return e;
+}
+
 export async function saFetch(url, opts = {}) {
   let confirmCode = null;
   let confirmError = '';
@@ -99,14 +115,14 @@ export async function saFetch(url, opts = {}) {
     const { res, data } = await rawFetch(url, opts, confirmCode);
     const code = data?.code || data?.error?.code;
     if (res.status === 428 && code === 'ADMIN_CONFIRM_REQUIRED') {
-      confirmCode = await askConfirmCode(data.confirm, confirmError, data.allowRecoveryCode);
-      if (!confirmCode) throw new Error('Action annulée : aucun code saisi.');
+      confirmCode = await askConfirmCode(data.confirm, confirmError, data.allowRecoveryCode, opts.confirmSummary);
+      if (!confirmCode) throw cancelled('Action annulée : aucun code saisi.');
       continue;
     }
     if (res.status === 403 && code === 'ADMIN_CONFIRM_INVALID') {
       confirmError = data?.error?.message || 'Code incorrect.';
-      confirmCode = await askConfirmCode(data.confirm, confirmError, data.allowRecoveryCode);
-      if (!confirmCode) throw new Error('Action annulée.');
+      confirmCode = await askConfirmCode(data.confirm, confirmError, data.allowRecoveryCode, opts.confirmSummary);
+      if (!confirmCode) throw cancelled('Action annulée.');
       continue;
     }
     if (!res.ok) {

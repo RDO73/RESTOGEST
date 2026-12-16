@@ -1,4 +1,3 @@
-import { redactAuditValue } from '../../audit/redact.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { adminPool, appPool, ensureDatabaseReady } from '../../db/pool.js';
@@ -19,15 +18,6 @@ export const superAdminRouter = Router();
 export const SUPER_ADMIN_USER_ID = '00000000-0000-0000-0000-000000000001';
 export const SUPER_ADMIN_PLATFORM_ID = '00000000-0000-0000-0000-000000000000';
 
-interface AdminAuthEvent {
-  id?: string;
-  created_at: string;
-  action: string;
-  table_name: string;
-  company_name: string;
-  user_email: string;
-  new_values: Record<string, any>;
-}
 
 // Liste complète des établissements inscrits (Sénégal & Guinée) avec leur statut d'abonnement
 superAdminRouter.get('/establishments', adminGuard({ access: 'session', perm: 'clients:read' }), async (req, res, next) => {
@@ -257,10 +247,53 @@ superAdminRouter.post('/establishments/demo', adminGuard({ access: 'session', pe
   }
 });
 
-const toggleStatusSchema = z.object({
-  isActive: z.boolean(),
-  reason: z.string().max(300).optional(),
-});
+const toggleStatusSchema = z
+  .object({
+    isActive: z.boolean(),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .refine((v) => v.isActive || (v.reason || '').length >= 4, {
+    message: 'Indiquez le motif de la suspension (4 caractères au moins).',
+    path: ['reason'],
+  });
+
+/**
+ * Suspend ou réactive un établissement (et coupe ses sessions à la suspension), avec une ligne « Support
+ * MyRestoGest » dans le journal du restaurant. Partagé par la route ci-dessous et les actions rapides du lot 2.
+ * Renvoie null si l'établissement n'existe pas.
+ */
+export async function setEstablishmentActive(
+  client: { query: (sql: string, params?: any[]) => Promise<any> },
+  companyId: string,
+  isActive: boolean,
+  reason: string | null
+): Promise<{ previousActive: boolean; companyName: string } | null> {
+  const existing = await client.query(`SELECT id, name, is_active FROM public.companies WHERE id = $1 LIMIT 1`, [companyId]);
+  if (existing.rows.length === 0) return null;
+  const previousActive = Boolean(existing.rows[0].is_active);
+  const companyName = String(existing.rows[0].name);
+  await client.query(`UPDATE public.companies SET is_active = $2, updated_at = NOW() WHERE id = $1`, [companyId, isActive]);
+  // Si suspendu, révoquer immédiatement les sessions actives de cet établissement
+  if (!isActive) {
+    await client.query(
+      `UPDATE public.user_sessions
+       SET revoked_at = NOW()
+       WHERE company_id = $1 AND revoked_at IS NULL`,
+      [companyId]
+    );
+  }
+  await client.query(
+    `INSERT INTO public.audit_logs (company_id, user_id, action, table_name, record_id, old_values, new_values)
+     VALUES ($1, NULL, $2, 'companies', $1, $3::jsonb, $4::jsonb)`,
+    [
+      companyId,
+      isActive ? 'SUPER_ADMIN_ESTABLISHMENT_ACTIVATED' : 'SUPER_ADMIN_ESTABLISHMENT_SUSPENDED',
+      JSON.stringify({ is_active: previousActive }),
+      JSON.stringify({ ...adminActorForTenantAudit(), is_active: isActive, reason: reason || null }),
+    ]
+  );
+  return { previousActive, companyName };
+}
 
 // Suspension ou réactivation directe d'un établissement par le Propriétaire
 superAdminRouter.post(
@@ -281,55 +314,18 @@ superAdminRouter.post(
       const parsed = toggleStatusSchema.parse(req.body);
       const client = await adminPool.connect();
       try {
-        const existing = await client.query(
-          `SELECT id, name, is_active FROM public.companies WHERE id = $1 LIMIT 1`,
-          [companyId]
-        );
-        if (existing.rows.length === 0) {
+        const result = await setEstablishmentActive(client, companyId, parsed.isActive, parsed.reason || null);
+        if (!result) {
           res.status(404).json({
             success: false,
             error: { code: 'ESTABLISHMENT_NOT_FOUND', message: 'Établissement introuvable.' },
           });
           return;
         }
-
-        const previousActive = Boolean(existing.rows[0].is_active);
-        const companyName = String(existing.rows[0].name);
-
-        await client.query(
-          `UPDATE public.companies SET is_active = $2, updated_at = NOW() WHERE id = $1`,
-          [companyId, parsed.isActive]
-        );
-
-        // Si suspendu, révoquer immédiatement les sessions actives de cet établissement
-        if (!parsed.isActive) {
-          await client.query(
-            `UPDATE public.user_sessions
-             SET revoked_at = NOW()
-             WHERE company_id = $1 AND revoked_at IS NULL`,
-            [companyId]
-          );
+        const { companyName, previousActive } = result;
+        if (req.admin) {
+          req.admin.journalDetails = { before: { is_active: previousActive }, after: { is_active: parsed.isActive }, reason: parsed.reason || null };
         }
-
-        const actionName = parsed.isActive
-          ? 'SUPER_ADMIN_ESTABLISHMENT_ACTIVATED'
-          : 'SUPER_ADMIN_ESTABLISHMENT_SUSPENDED';
-
-        await client.query(
-          `INSERT INTO public.audit_logs (company_id, user_id, action, table_name, record_id, old_values, new_values)
-           VALUES ($1, NULL, $2, 'companies', $1, $3::jsonb, $4::jsonb)`,
-          [
-            companyId,
-            actionName,
-            JSON.stringify({ is_active: previousActive }),
-            JSON.stringify({
-              ...adminActorForTenantAudit(),
-              is_active: parsed.isActive,
-              reason: parsed.reason || null,
-            }),
-          ]
-        );
-
 
         res.json({
           success: true,
@@ -348,305 +344,10 @@ superAdminRouter.post(
   }
 );
 
-// Liste globale des utilisateurs et leurs rôles / permissions (lecture Propriétaire exclusivement)
-superAdminRouter.get('/users', adminGuard({ access: 'session', perm: 'clients:read' }), async (req, res, next) => {
-  try {
-    await ensureDatabaseReady();
-    const countryFilter = req.query.countryCode ? String(req.query.countryCode).toUpperCase() : null;
-
-    const client = await adminPool.connect();
-    try {
-      const params: any[] = [];
-      const where: string[] = [`c.id <> '00000000-0000-0000-0000-000000000000'::UUID`];
-
-      if (countryFilter) {
-        params.push(countryFilter);
-        where.push(`COALESCE(c.country_code, 'SN') = $${params.length}`);
-      }
-
-      const result = await client.query(
-        `SELECT u.id, u.email, u.full_name, u.is_active, u.created_at,
-                cu.company_id, cu.is_active AS membership_active, cu.joined_at,
-                c.name AS company_name, COALESCE(c.country_code, 'SN') AS country_code,
-                c.is_active AS company_is_active,
-                r.name AS role_name, r.permissions AS role_permissions
-         FROM public.users u
-         JOIN public.company_users cu ON cu.user_id = u.id
-         JOIN public.companies c ON c.id = cu.company_id
-         LEFT JOIN public.roles r ON r.company_id = cu.company_id AND r.id = cu.role_id
-         WHERE ${where.join(' AND ')}
-         ORDER BY u.created_at DESC
-         LIMIT 200`,
-        params
-      );
-
-      res.json({ success: true, data: result.rows });
-    } finally {
-      client.release();
-    }
-  } catch (err) {
-    next(err);
-  }
-});
-
-// Activation ou suspension d'un utilisateur d'établissement par le Propriétaire
-superAdminRouter.post(
-  '/users/:userId/status',
-  adminGuard({ access: 'session', perm: 'clients:suspend', confirm: 'action', action: 'platform.user.status', targetType: 'user', targetParam: 'userId' }),
-  async (req, res, next) => {
-    try {
-      await ensureDatabaseReady();
-      const userId = z.string().uuid().parse(req.params.userId);
-      if (userId === SUPER_ADMIN_USER_ID) {
-        res.status(400).json({
-          success: false,
-          error: { code: 'INVALID_TARGET', message: 'Le compte Propriétaire ne peut pas être modifié ici.' },
-        });
-        return;
-      }
-
-      const parsed = toggleStatusSchema.parse(req.body);
-      const client = await adminPool.connect();
-      try {
-        const userRes = await client.query(
-          `SELECT u.id, u.email, u.full_name, u.is_active, cu.company_id
-           FROM public.users u
-           LEFT JOIN public.company_users cu ON cu.user_id = u.id
-           WHERE u.id = $1
-           LIMIT 1`,
-          [userId]
-        );
-        if (userRes.rows.length === 0) {
-          res.status(404).json({
-            success: false,
-            error: { code: 'USER_NOT_FOUND', message: 'Utilisateur introuvable.' },
-          });
-          return;
-        }
-
-        const targetUser = userRes.rows[0];
-        await client.query(
-          `UPDATE public.users SET is_active = $2, updated_at = NOW() WHERE id = $1`,
-          [userId, parsed.isActive]
-        );
-
-        if (!parsed.isActive) {
-          await client.query(
-            `UPDATE public.user_sessions
-             SET revoked_at = NOW()
-             WHERE user_id = $1 AND revoked_at IS NULL`,
-            [userId]
-          );
-        }
-
-        const actionName = parsed.isActive
-          ? 'SUPER_ADMIN_USER_ACTIVATED'
-          : 'SUPER_ADMIN_USER_SUSPENDED';
-
-        if (targetUser.company_id) {
-          await client.query(
-            `INSERT INTO public.audit_logs (company_id, user_id, action, table_name, record_id, old_values, new_values)
-             VALUES ($1, NULL, $2, 'users', $3, $4::jsonb, $5::jsonb)`,
-            [
-              targetUser.company_id,
-              actionName,
-              userId,
-              JSON.stringify({ is_active: Boolean(targetUser.is_active) }),
-              JSON.stringify({
-                ...adminActorForTenantAudit(),
-                is_active: parsed.isActive,
-                reason: parsed.reason || null,
-              }),
-            ]
-          );
-        }
-
-
-        res.json({
-          success: true,
-          data: {
-            userId,
-            email: targetUser.email,
-            isActive: parsed.isActive,
-          },
-        });
-      } finally {
-        client.release();
-      }
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-
-// E1 : masquage commun (même règle que la migration 016), anciennes lignes comprises.
-const sanitizeAuditValue = redactAuditValue;
-
-// Journaux d'activité et événements de sécurité (lecture Propriétaire exclusivement)
-superAdminRouter.get('/audit-logs', adminGuard({ access: 'session', perm: 'clients:read' }), async (req, res, next) => {
-  try {
-    await ensureDatabaseReady();
-    const limitRaw = Number(req.query.limit || 80);
-    const limit = Number.isFinite(limitRaw) ? Math.max(10, Math.min(200, Math.floor(limitRaw))) : 80;
-
-    const client = await adminPool.connect();
-    try {
-      const result = await client.query(
-        `SELECT al.id, al.created_at, al.action, al.table_name, al.record_id,
-                al.new_values,
-                c.name AS company_name,
-                u.email AS user_email
-         FROM public.audit_logs al
-         LEFT JOIN public.companies c ON c.id = al.company_id
-         LEFT JOIN public.users u ON u.id = al.user_id
-         ORDER BY al.created_at DESC
-         LIMIT $1`,
-        [limit]
-      );
-
-      const dbEvents = result.rows.map((row) => ({
-        id: row.id,
-        created_at: row.created_at,
-        action: row.action,
-        table_name: row.table_name,
-        company_name: row.company_name || 'Plateforme',
-        user_email: row.user_email || 'Système / Propriétaire',
-        new_values: sanitizeAuditValue(row.new_values),
-      }));
-
-      let persistedAdminEvents: AdminAuthEvent[] = [];
-      try {
-                const secRes = await client.query(
-          `SELECT id, created_at, action, table_name, company_name, user_email, new_values
-           FROM public.admin_security_events
-           ORDER BY created_at DESC
-           LIMIT $1`,
-          [limit]
-        );
-        persistedAdminEvents = secRes.rows.map((r) => ({
-          id: r.id,
-          created_at: r.created_at,
-          action: r.action,
-          table_name: r.table_name,
-          company_name: r.company_name,
-          user_email: r.user_email,
-          new_values: sanitizeAuditValue(r.new_values),
-        }));
-      } catch {
-        persistedAdminEvents = [];
-      }
-
-      const merged = [...persistedAdminEvents, ...dbEvents]
-        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-        .slice(0, limit);
-
-      res.json({ success: true, data: merged });
-    } finally {
-      client.release();
-    }
-  } catch (err) {
-    next(err);
-  }
-});
-
-// Fiche détaillée d'un établissement (sans aucun secret ni mot de passe)
-superAdminRouter.get(
-  '/establishments/:companyId',
-  adminGuard({ access: 'session', perm: 'clients:read' }),
-  async (req, res, next) => {
-    try {
-      await ensureDatabaseReady();
-      const companyId = z.string().uuid().parse(req.params.companyId);
-
-      const client = await adminPool.connect();
-      try {
-        const compRes = await client.query(
-          `SELECT c.id, c.name, c.business_type, COALESCE(c.country_code, 'SN') AS country_code,
-                  c.currency, c.default_tax_rate, c.allow_negative_stock, c.is_active, c.created_at,
-                  cs.id AS subscription_id, COALESCE(cs.plan_code, 'PRO') AS plan_code,
-                  CASE
-                    WHEN cs.status IN ('trial', 'active') AND COALESCE(cs.current_period_end, cs.trial_ends_at) < NOW() THEN 'expired'
-                    ELSE COALESCE(cs.status, 'trial')
-                  END AS subscription_status,
-                  COALESCE(cs.billing_period, 'monthly') AS billing_period,
-                  cs.trial_ends_at, cs.current_period_start, cs.current_period_end,
-                  cs.last_payment_method, cs.last_payment_ref, cs.last_payment_amount
-           FROM public.companies c
-           LEFT JOIN public.company_subscriptions cs ON cs.company_id = c.id
-           WHERE c.id = $1
-           LIMIT 1`,
-          [companyId]
-        );
-        if (compRes.rows.length === 0) {
-          res.status(404).json({
-            success: false,
-            error: { code: 'ESTABLISHMENT_NOT_FOUND', message: 'Établissement introuvable.' },
-          });
-          return;
-        }
-
-        const [usersRes, statsRes, txRes, auditRes] = await runSequentially([
-          () => client.query(
-            `SELECT u.id, u.email, u.full_name, u.is_active, cu.is_active AS membership_active,
-                    cu.joined_at, r.name AS role_name, r.permissions AS role_permissions
-             FROM public.company_users cu
-             JOIN public.users u ON u.id = cu.user_id
-             LEFT JOIN public.roles r ON r.company_id = cu.company_id AND r.id = cu.role_id
-             WHERE cu.company_id = $1
-             ORDER BY cu.joined_at ASC`,
-            [companyId]
-          ),
-          () => client.query(
-            `SELECT
-               (SELECT COUNT(*)::INT FROM public.products WHERE company_id = $1) AS products_count,
-               (SELECT COUNT(*)::INT FROM public.sales WHERE company_id = $1 AND status = 'completed') AS completed_sales_count,
-               (SELECT COUNT(*)::INT FROM public.cash_sessions WHERE company_id = $1 AND status = 'open') AS open_cash_sessions_count,
-               (SELECT COUNT(*)::INT FROM public.dining_tables WHERE company_id = $1) AS tables_count`,
-            [companyId]
-          ),
-          () => client.query(
-            `SELECT id, transaction_ref, plan_code, billing_period, gross_amount, currency,
-                    payment_method, manual_reference, status, created_at, confirmed_at
-             FROM public.saas_subscription_transactions
-             WHERE company_id = $1
-             ORDER BY created_at DESC
-             LIMIT 20`,
-            [companyId]
-          ),
-          () => client.query(
-            `SELECT al.id, al.created_at, al.action, al.table_name, u.email AS user_email
-             FROM public.audit_logs al
-             LEFT JOIN public.users u ON u.id = al.user_id
-             WHERE al.company_id = $1
-             ORDER BY al.created_at DESC
-             LIMIT 25`,
-            [companyId]
-          ),
-        ]);
-
-        res.json({
-          success: true,
-          data: {
-            establishment: compRes.rows[0],
-            users: usersRes.rows,
-            stats: statsRes.rows[0] || {
-              products_count: 0,
-              completed_sales_count: 0,
-              open_cash_sessions_count: 0,
-              tables_count: 0,
-            },
-            transactions: txRes.rows,
-            recentAudit: auditRes.rows,
-          },
-        });
-      } finally {
-        client.release();
-      }
-    } catch (err) {
-      next(err);
-    }
-  }
-);
+// Super-Admin lot 2 (décisions Q1 et Q2 du 16/12/2026) : retirés, car ils exposaient des données internes
+// des restaurants — liste de tous les comptes (/users) et suspension d'un employé précis (/users/:id/status),
+// journal des restaurants et ancienne table admin_security_events (/audit-logs), et l'ancienne fiche
+// (/establishments/:id : ventes, caisses, journal du restaurant). La fiche client est dans pilotage.router.ts.
 
 // Notifications & alertes opérationnelles de la plateforme pour le Propriétaire
 superAdminRouter.get('/alerts', adminGuard({ access: 'session', perm: 'clients:read' }), async (_req, res, next) => {
