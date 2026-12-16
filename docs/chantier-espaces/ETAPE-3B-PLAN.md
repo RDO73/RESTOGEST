@@ -338,3 +338,10 @@ Profil du défilement sur téléphone (412 px, CPU ×4) :
 3. Retour arrière prêt : déploiement de production actuel `f79cc78` (`restogest-rmux6cq4r`), à restaurer par la fonction de retour arrière de Vercel, ou par l'annulation de la fusion.
 
 Le Super-Admin livraison B (22/12) reste un lot séparé.
+
+### 6.8 Améliorations futures (relevées à la relecture, 16/12/2026)
+
+- **Vitrine sur téléphone, scène « Caisse » :** le cadrage ne montre plus le visage de la caissière ni le client. Revoir le cadrage (cadre carré, zoom moins fort, ou autre point de focus) tout en gardant l'écran lisible et aucun texte sous le doigt.
+- **Vitrine sur téléphone, scène « Menu QR » :** le visage du client est coupé. Même travail de cadrage.
+
+Pour ces deux scènes, le critère « visage du personnage principal dans le cadre » de `test:vitrine` devra couvrir aussi les personnes secondaires (caissière et client, client du menu QR).
