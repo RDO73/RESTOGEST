@@ -281,6 +281,7 @@ async function desktopRun(browser) {
   check('file « Paiements à valider » en haut de l’accueil', pendingCards >= 1, `${pendingCards} carte(s)`);
   check('compteur « À valider » dans l’en-tête', /\d/.test(await page.textContent('.pa-tabs [data-pa-pending-count]')));
   if (mode === 'local') {
+    check('compteur « Clients en attente de paiement » (distinct de la file des paiements)', (await page.locator('[data-pa-filter="pending_payment"]').textContent()).includes('Clients en attente de paiement') && !(await page.textContent('#admin-main-content')).includes('Paiement en attente'));
     check('revenus séparés XOF et GNF, jamais additionnés', (await page.locator('text=🇸🇳 Sénégal · XOF').count()) === 1 && (await page.locator('text=🇬🇳 Guinée · GNF').count()) === 1);
     const firstTrial = (await page.locator('[data-pa-open-client]').filter({ hasText: 'J-' }).first().textContent()) || '';
     check('essais qui expirent : le plus proche en premier', /J-2 · Café Térànga/.test(firstTrial), firstTrial.trim());
@@ -339,6 +340,7 @@ async function desktopRun(browser) {
       }, expected, { timeout: 5000 }).then(() => check(`recherche « ${q} » → ${expected}`, true), () => check(`recherche « ${q} » → ${expected}`, false));
     }
     await page.fill('#pa-q', '');
+    check('filtre « Clients en attente de paiement »', (await page.locator('#pa-status option[value="pending_payment"]').textContent()) === 'Clients en attente de paiement');
     await page.selectOption('#pa-status', 'suspended');
     await page.waitForFunction(() => {
       const items = document.querySelectorAll('#pa-results [data-pa-open-client]');

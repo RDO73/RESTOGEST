@@ -62,7 +62,7 @@ const CATEGORY_LABELS = {
   trial: 'Essai',
   expired: 'Expiré',
   suspended: 'Suspendu',
-  pending_payment: 'Paiement en attente',
+  pending_payment: 'En attente de paiement',
 };
 const TX_LABELS = { pending: 'En attente', confirmed: 'Validé', failed: 'Refusé', refunded: 'Remboursé', initiated: 'Commencé', abandoned: 'Abandonné' };
 const PERIOD_LABELS = { monthly: 'mensuel', quarterly: 'trimestriel', semiannual: 'semestriel', yearly: 'annuel' };
@@ -428,7 +428,7 @@ async function loadDashboard() {
           <button type="button" class="pa-kpi-line pa-clickable" style="background:none;border:0;padding:2px 0;" data-pa-filter="trial"><span>En essai</span><strong>${k.trial || 0}</strong></button>
           <button type="button" class="pa-kpi-line pa-clickable" style="background:none;border:0;padding:2px 0;" data-pa-filter="expired"><span>Expirés</span><strong>${k.expired || 0}</strong></button>
           <button type="button" class="pa-kpi-line pa-clickable" style="background:none;border:0;padding:2px 0;" data-pa-filter="suspended"><span>Suspendus</span><strong>${k.suspended || 0}</strong></button>
-          <button type="button" class="pa-kpi-line pa-clickable" style="background:none;border:0;padding:2px 0;" data-pa-filter="pending_payment"><span>Paiement en attente</span><strong>${k.pending_payment || 0}</strong></button>
+          <button type="button" class="pa-kpi-line pa-clickable" style="background:none;border:0;padding:2px 0;" data-pa-filter="pending_payment"><span>Clients en attente de paiement</span><strong>${k.pending_payment || 0}</strong></button>
         </div>
         <div class="card">
           <div class="kpi-label">Nouveaux inscrits</div>
@@ -463,7 +463,7 @@ async function loadDashboard() {
               const b = c.byCategory || {};
               return `<button type="button" class="pa-card-item pa-clickable" data-pa-country="${cc}">
                 <div class="pa-row"><strong>${flag(cc)} ${countryName(cc)}</strong><span>${c.clients} client${c.clients > 1 ? 's' : ''}</span></div>
-                <div class="pa-meta">${plural(b.active, 'actif')} · ${b.trial || 0} en essai · ${plural(b.expired, 'expiré')} · ${plural(b.suspended, 'suspendu')}${b.pending_payment ? ` · ${b.pending_payment} en attente` : ''}</div>
+                <div class="pa-meta">${plural(b.active, 'actif')} · ${b.trial || 0} en essai · ${plural(b.expired, 'expiré')} · ${plural(b.suspended, 'suspendu')}${b.pending_payment ? ` · ${b.pending_payment} en attente de paiement` : ''}</div>
               </button>`;
             })
             .join('')}
@@ -503,7 +503,7 @@ async function loadClients() {
             placeholder="Nom, propriétaire, e-mail ou téléphone" />
           <select id="pa-status" aria-label="Statut">
             <option value="">Tous les statuts</option>
-            ${Object.entries(CATEGORY_LABELS).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}
+            ${Object.entries(CATEGORY_LABELS).map(([v, l]) => `<option value="${v}">${esc(v === 'pending_payment' ? 'Clients en attente de paiement' : l)}</option>`).join('')}
           </select>
           <select id="pa-country" aria-label="Pays">
             <option value="">Tous les pays</option>
