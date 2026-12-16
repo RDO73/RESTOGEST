@@ -2,7 +2,8 @@ name: RestoGest V1 CI
 
 on:
   push:
-    branches: [main, master]
+    # Toutes les branches : une branche de travail est vérifiée AVANT sa fusion dans main
+    branches: ['**']
   pull_request:
     branches: [main, master]
 
@@ -29,6 +30,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # Le serveur refuse de démarrer sans JWT_SECRET (aucune valeur par défaut dans le code, Super-Admin lot 1).
+      # Secrets de TEST générés aléatoirement à chaque passage, masqués dans les journaux, jamais écrits dans le dépôt.
+      - name: Generate per-run test secrets (JWT_SECRET, ADMIN_TOTP_ENCRYPTION_KEY)
+        run: |
+          jwt="$(openssl rand -hex 32)"
+          totp="$(openssl rand -base64 32)"
+          echo "::add-mask::$jwt"
+          echo "::add-mask::$totp"
+          echo "JWT_SECRET=$jwt" >> "$GITHUB_ENV"
+          echo "ADMIN_TOTP_ENCRYPTION_KEY=$totp" >> "$GITHUB_ENV"
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -48,8 +60,6 @@ jobs:
         run: npm audit --omit=dev --audit-level=high || true
 
       - name: Run unit & integration tests (PGlite embedded)
-        env:
-          JWT_SECRET: ci-test-jwt-secret-key-minimum-32-chars
         run: npm test -- --testTimeout=15000
 
       - name: Run SQL static checks, PGlite 40/40 & ordered migrations validation
@@ -81,5 +91,4 @@ jobs:
           DATABASE_TYPE: postgres
           DATABASE_ADMIN_URL: postgresql://restogest_admin:restogest_admin_pass@127.0.0.1:5432/restogest
           DATABASE_URL: postgresql://restogest_app:restogest_app_pass@127.0.0.1:5432/restogest
-          JWT_SECRET: ci-test-jwt-secret-key-minimum-32-chars
         run: npx vitest run tests/modules.integration.test.ts tests/security-hardening.integration.test.ts tests/persistence-and-rbac.integration.test.ts --testTimeout=15000
