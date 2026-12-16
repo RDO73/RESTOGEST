@@ -117,8 +117,10 @@ export function showToast(message, type = 'info', { force = false } = {}) {
   el.className = `toast toast-${type}`;
   el.textContent = message;
   container.appendChild(el);
+  // Étape 3B : sortie en fondu (durée --m-fast, nulle en mouvement réduit), puis retrait
   setTimeout(() => {
-    el.remove();
+    el.classList.add('is-leaving');
+    setTimeout(() => el.remove(), 180);
   }, 4500);
 }
 

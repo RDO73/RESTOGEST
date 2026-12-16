@@ -13,7 +13,10 @@
     "test:concurrency": "node tests/concurrency_pg.mjs",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
-    "test:vitrine": "node tests/e2e/vitrine-sans-survol.mjs"
+    "test:vitrine": "node tests/e2e/vitrine-sans-survol.mjs",
+    "test:animations": "node tests/e2e/animations-app.mjs",
+    "chrono:caisse": "node tests/e2e/chrono-caisse.mjs",
+    "test:parcours": "node tests/e2e/parcours-demo.mjs"
   },
   "keywords": [
     "restogest",

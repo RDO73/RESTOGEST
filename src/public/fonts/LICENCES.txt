@@ -1,0 +1,12 @@
+Polices hébergées par MyRestoGest (sous-ensemble latin, format woff2 variable)
+
+Toutes sont distribuées sous la licence SIL Open Font License, version 1.1
+(texte intégral : https://openfontlicense.org/open-font-license-official-text/).
+
+- Inter — Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+- Plus Jakarta Sans — Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)
+- JetBrains Mono — Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+- Space Grotesk — Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)
+
+Fichiers obtenus le 15/12/2026 depuis Google Fonts (version latine), renommés avec l'empreinte SHA-256
+de leur contenu (8 premiers caractères) pour permettre un cache long et immuable.

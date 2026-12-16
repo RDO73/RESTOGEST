@@ -404,6 +404,14 @@ html {
   padding: 76px 0;
 }
 
+/* Sections sous le premier écran : le navigateur ne calcule leur rendu qu’à l’approche (accueil plus rapide).
+   « auto » retient la vraie hauteur une fois la section affichée : pas de saut de la barre de défilement. */
+.lp-section,
+.lp-marquee-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 900px;
+}
+
 .lp-section-alt {
   background: #f8fafc;
 }
@@ -2056,6 +2064,109 @@ summary:focus-visible,
   .vt.is-overlay .vt-card--stock .vt-srow { flex: 1 1 auto; padding: 0.15em 0.7em; line-height: 1.2; gap: 0 0.4em; }
   .vt.is-overlay .vt-card--stock .vt-tag { padding: 0.15em 0.55em; }
   .vt.is-overlay .vt-card--stock .vt-bar { font-size: 0.88em; }
+}
+
+/* ---------------------------------------------------------------------
+   Téléphone et tablette (< 900 px) : la photo est recadrée sur l’écran dessiné
+   (4:3, ou carré sur téléphone quand le 4:3 couperait le visage du personnage
+   principal) et une carte SIMPLIFIÉE est posée en perspective sur chaque écran,
+   mains toujours devant. La carte détaillée reste sous l’image.
+   Le cadrage (taille et position de .vt-camera) est calculé par vitrine.js.
+   --------------------------------------------------------------------- */
+.vt-minis { display: none; }
+
+@media (max-width: 899.98px) {
+  .vt-frame { aspect-ratio: 4 / 3; }
+  .vt-img { object-position: var(--ox, 50%) var(--oy, 50%); }
+  .vt.has-minis .vt-camera { inset: auto; }
+  .vt.has-minis .vt-img { object-position: 50% 50%; }
+  /* Cadrage pré-calculé (mêmes proportions que vitrine.js) : la photo est déjà bien placée au premier affichage,
+     le script n'ajuste ensuite que d'un ou deux pixels (pas de décalage de mise en page, CLS) */
+  .vt:is(#vt-salle, #vt-caisse, #vt-menu-qr, #vt-cuisine, #vt-stocks, #vt-bilan) .vt-camera { inset: auto; width: var(--cw); height: var(--ch); left: var(--cl); top: var(--ct); }
+  .vt:is(#vt-salle, #vt-caisse, #vt-menu-qr, #vt-cuisine, #vt-stocks, #vt-bilan) .vt-img { object-position: 50% 50%; }
+  #vt-salle { --cw: 133.33%; --ch: 100%; --cl: -33.33%; --ct: 0%; }
+  #vt-caisse { --cw: 133.33%; --ch: 100%; --cl: -11.81%; --ct: 0%; }
+  #vt-menu-qr { --cw: 150%; --ch: 112.59%; --cl: -20.56%; --ct: -12.41%; }
+  #vt-cuisine { --cw: 180%; --ch: 135%; --cl: -14.58%; --ct: -35%; }
+  #vt-stocks { --cw: 133.33%; --ch: 100%; --cl: -17.22%; --ct: 0%; }
+  #vt-bilan { --cw: 133.33%; --ch: 100%; --cl: -22.22%; --ct: 0%; }
+  .vt.has-minis .vt-minis { display: block; position: absolute; inset: 0; pointer-events: none; }
+
+  .vt-mini {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    box-sizing: border-box;
+    contain: layout paint size; /* taille fixée par vitrine.js : chaque mesure du texte ne recalcule que la carte */
+    display: flex;
+    flex-direction: column;
+    gap: 0.25em;
+    padding: 0.45em 0.6em;
+    overflow: hidden;
+    border-radius: 2px;
+    background: #ffffff;
+    color: #0f172a;
+    font-family: var(--font-sans);
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+
+  .vt-m-k { font-weight: 700; color: #475569; }
+  .vt-m-big { font-family: var(--font-display, var(--font-sans)); font-size: 1.9em; font-weight: 800; letter-spacing: -0.02em; }
+  .vt-m-pill { align-self: flex-start; padding: 0.2em 0.6em; border-radius: 999px; font-weight: 800; }
+  .vt-m-ok { background: #ecfdf5; color: #047857; }
+  .vt-m-ready { background: #059669; color: #ffffff; }
+  .vt-m-ko { background: #fef2f2; color: #b91c1c; }
+  .vt-m-up { font-weight: 800; color: #059669; }
+  .vt-m-row { display: flex; align-items: center; gap: 0.4em; }
+
+  .vt-fg-m { position: absolute; display: block; max-width: none; pointer-events: none; user-select: none; }
+
+  /* Textes placés là où la main ne passe pas (zones vérifiées par npm run test:vitrine) */
+  .vt-mini--salle { padding-right: 24%; justify-content: center; }
+  .vt-mini--salle .vt-m-big { font-size: 1.5em; }
+  .vt-mini--caisse { padding: 0.45em 0.6em; }
+  .vt-mini--caisse { justify-content: flex-start; }
+  .vt-mini--caisse .vt-m-big { font-size: 1.5em; }
+  .vt-m-check { display: inline-grid; place-items: center; width: 1.5em; height: 1.5em; border-radius: 50%; background: #059669; color: #ffffff; font-weight: 800; }
+  .vt-mini--ticket { padding: 0; background: transparent; overflow: hidden; }
+  .vt-m-paper { display: flex; flex-direction: column; justify-content: flex-end; gap: 0.3em; height: 100%; box-sizing: border-box; padding: 0.4em 0.5em; background: #ffffff; }
+  .vt-m-paper i { display: block; height: 0.3em; border-radius: 2px; background: #cbd5e1; }
+  .vt-m-paper .vt-m-paper-total { width: 55%; align-self: flex-end; height: 0.45em; background: #64748b; }
+  .vt-mini--phone { align-items: center; justify-content: center; gap: 0.5em; border-radius: 6px; }
+  .vt-mini--phone .vt-m-big { font-size: 1.1em; }
+  .vt-m-sent { font-weight: 800; color: #047857; font-size: 1.1em; }
+  .vt-mini--phone .vt-m-check { width: 2em; height: 2em; font-size: 1.2em; }
+  .vt-mini--phone .vt-m-pill { align-self: center; }
+  .vt-mini--kds { justify-content: space-between; align-items: flex-end; padding: 0.4em 0.35em; }
+  .vt-mini--kds .vt-m-ready { align-self: stretch; justify-content: center; padding: 0.25em 0.3em; border-radius: 999px; font-size: 1.1em; }
+  .vt-mini--kds .vt-m-check { width: auto; height: auto; background: none; }
+  .vt-mini--stock { padding: 0.45em 0.7em; gap: 0.3em; }
+  .vt-mini--stock { flex-direction: row; align-items: flex-start; justify-content: space-between; }
+  .vt-mini--stock .vt-m-big { font-size: 1.3em; }
+  .vt-mini--dash { justify-content: center; }
+  .vt-mini--dash .vt-m-big { font-size: 1.25em; }
+  .vt-m-spark { width: 100%; height: 1.4em; margin-top: 0.2em; overflow: visible; }
+  .vt-m-spark polyline { fill: none; stroke: #ea580c; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+
+  /* Apparition : l’écran s’allume, puis l’état final (✓, ticket, alerte) */
+  .vt.vt-ready:not(.is-on) .vt-mini { opacity: 0; }
+  .vt.vt-ready:not(.is-on) .vt-m-paper { transform: translateY(104%); }
+  .vt.is-on .vt-mini { animation: vtIn 0.4s ease 0.35s both; }
+  .vt.is-on .vt-m-pill { animation: vtIn 0.3s ease 1.1s both; }
+  .vt.is-on .vt-m-ko { animation: vtIn 0.3s ease 1.1s both, vtPulse 1.2s ease-in-out 1.5s 3; }
+  .vt.is-on .vt-m-paper { animation: vtPrint 1.4s cubic-bezier(0.25, 1, 0.5, 1) 1.3s both; }
+}
+
+@media (max-width: 599.98px) {
+  .vt[data-square] .vt-frame { aspect-ratio: 1 / 1; }
+  #vt-salle { --cw: 150%; --ch: 112.63%; --cl: -50%; --ct: -12.63%; }
+  #vt-caisse { --cw: 165%; --ch: 123.86%; --cl: -26.32%; --ct: -11.58%; }
+  #vt-menu-qr { --cw: 270%; --ch: 151.84%; --cl: -52.11%; --ct: -22.63%; }
+  #vt-cuisine { --cw: 290%; --ch: 217.54%; --cl: -54.21%; --ct: -66.67%; }
+  #vt-stocks { --cw: 230%; --ch: 129.47%; --cl: -55.79%; --ct: -0.26%; }
+  #vt-bilan { --cw: 150%; --ch: 112.63%; --cl: -24.74%; --ct: -5.26%; }
 }
 
 @media (max-width: 640px) {

@@ -1,6 +1,7 @@
 import { apiFetch, esc, fmtDate, fmtMoney, getToken, showToast } from './api.js';
 import { renderIllustratedEmptyState, renderKdsWorkflowStripHtml } from './illustrations.js';
 import { describePlanOverages } from './plan-limits.js';
+import { orderAnimations } from './motion.js';
 
 function fmtKdsQty(qty) {
   const n = Number(qty || 0);
@@ -760,7 +761,7 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, refre
         openModal(
           `Historique • ${table.name} (${table.code})`,
           orders.length === 0
-            ? `<p class="muted-text">Aucune commande enregistrée sur cette table.</p>`
+            ? renderIllustratedEmptyState({ kind: 'tables_qr', title: 'Aucune commande sur cette table', compact: true })
             : `<div class="table-wrap">
                 <table class="responsive-table">
                   <thead><tr><th>N° Commande</th><th>Date</th><th>Montant</th><th>Statut</th><th>Paiement</th></tr></thead>
@@ -1000,6 +1001,8 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, refre
 export function renderQrOrdersAndKdsModule(state, { cur }) {
   const subtab = state.subtabs.qrOrders || 'live';
   const orders = state.qrOrders || [];
+  // Étape 3B : nouvelle commande = glisse + halo ; changement de statut = fondu (une seule fois)
+  const anim = orderAnimations(orders);
   const serviceRequests = state.qrServiceRequests || [];
   const analytics = state.qrAnalytics || null;
   const filterStatus = state.qrOrderStatusFilter || 'active';
@@ -1113,7 +1116,7 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
               .join('');
 
             return `
-                          <div class="card" style="margin:0;display:flex;flex-direction:column;justify-content:space-between;border-left:4px solid ${o.status === 'received' ? '#ef4444' : o.status === 'ready' ? '#10b981' : '#f97316'
+                          <div class="card ${anim[o.id] || ''}" style="margin:0;display:flex;flex-direction:column;justify-content:space-between;border-left:4px solid ${o.status === 'received' ? '#ef4444' : o.status === 'ready' ? '#10b981' : '#f97316'
               };">
                             <div>
                               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
@@ -1191,11 +1194,11 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
             <div class="card" style="border-top:4px solid #ef4444;">
               <div class="section-head"><h3>🔴 1. À Accepter (${receivedOrders.length})</h3></div>
               ${receivedOrders.length === 0
-        ? '<p class="muted-text">Aucune nouvelle commande en attente.</p>'
+        ? renderIllustratedEmptyState({ kind: 'orders_kds', title: 'Aucune nouvelle commande', subtitle: 'Les commandes passées depuis les QR des tables arrivent ici.', compact: true })
         : receivedOrders
           .map(
             (o) => `
-                          <div style="padding:12px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:var(--bg-elevated);">
+                          <div class="${anim[o.id] || ''}" style="padding:12px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:var(--bg-elevated);">
                             <div style="display:flex;justify-content:space-between;font-weight:700;">
                               <span>${esc(o.table_name_snapshot)} (${esc(o.table_code_snapshot)})</span>
                               <span class="mono">${minutesElapsed(o.created_at)}</span>
@@ -1214,11 +1217,11 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
             <div class="card" style="border-top:4px solid #f97316;">
               <div class="section-head"><h3>🟠 2. En Préparation (${preparingOrders.length})</h3></div>
               ${preparingOrders.length === 0
-        ? '<p class="muted-text">Aucune commande en préparation.</p>'
+        ? renderIllustratedEmptyState({ kind: 'orders_kds', title: 'Rien en préparation', compact: true })
         : preparingOrders
           .map(
             (o) => `
-                          <div style="padding:12px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:var(--bg-elevated);">
+                          <div class="${anim[o.id] || ''}" style="padding:12px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:var(--bg-elevated);">
                             <div style="display:flex;justify-content:space-between;font-weight:700;">
                               <span>${esc(o.table_name_snapshot)} (${esc(o.table_code_snapshot)})</span>
                               <span class="mono">${minutesElapsed(o.created_at)}</span>
@@ -1238,11 +1241,11 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
             <div class="card" style="border-top:4px solid #10b981;">
               <div class="section-head"><h3>🟢 3. Prêtes à Servir (${readyOrders.length})</h3></div>
               ${readyOrders.length === 0
-        ? '<p class="muted-text">Aucune commande en attente de service.</p>'
+        ? renderIllustratedEmptyState({ kind: 'orders_kds', title: 'Rien à servir pour l’instant', compact: true })
         : readyOrders
           .map(
             (o) => `
-                          <div style="padding:12px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:var(--bg-elevated);">
+                          <div class="${anim[o.id] || ''}" style="padding:12px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:var(--bg-elevated);">
                             <div style="display:flex;justify-content:space-between;font-weight:700;">
                               <span>${esc(o.table_name_snapshot)} (${esc(o.table_code_snapshot)})</span>
                               <span class="mono">${esc(o.order_number)}</span>
