@@ -398,6 +398,19 @@ async function desktopRun(browser) {
     await page.waitForSelector('[data-pa-back]');
     check('client actif : « Offrir des jours » et pas « Prolonger l’essai »', (await page.locator('[data-pa-act="offer-days"]').count()) === 1 && (await page.locator('[data-pa-act="extend-trial"]').count()) === 0);
     check('adresse #client=… ouverte directement après actualisation', (await page.textContent('#pa-page-title')) === 'Dibiterie du Plateau');
+
+    // Réponse lente d'une page quittée : elle ne doit jamais écraser la page ouverte ensuite
+    await page.route('**/api/admin/clients/*', async (route) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      await route.continue();
+    });
+    await page.goto(`${adminUrl}/#client=${seeded.awa}`);
+    await page.waitForSelector('#admin-app-view:not(.hidden)');
+    await page.click('.pa-tabs [data-pa-nav="journal"]');
+    await page.waitForSelector('#sa-journal-filter');
+    await page.waitForTimeout(2500);
+    check('réponse tardive de la fiche : le journal reste affiché', (await page.locator('#sa-journal-filter').count()) === 1 && (await page.locator('[data-pa-back]').count()) === 0);
+    await page.unroute('**/api/admin/clients/*');
   }
 
   // Tarifs et paiements, journal

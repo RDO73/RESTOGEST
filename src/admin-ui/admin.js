@@ -43,6 +43,7 @@ const state = {
   sheet: null,
   sheetId: null,
   overview: null,
+  view: null, // conteneur de la page ouverte
   lastCreatedDemo: null,
 };
 
@@ -227,8 +228,14 @@ async function go(page, id = null, { replace = false } = {}) {
 }
 
 async function openPage(page, id = null) {
-  const root = document.getElementById('admin-main-content');
-  if (!root || !state.authenticated) return;
+  const main = document.getElementById('admin-main-content');
+  if (!main || !state.authenticated) return;
+  // Chaque page a son propre conteneur : une réponse tardive de la page quittée s'affiche dans un
+  // conteneur détaché (invisible) au lieu d'écraser la page ouverte.
+  const root = document.createElement('div');
+  root.className = 'pa-main';
+  main.replaceChildren(root);
+  state.view = root;
   closeMore();
   if ((page === 'pending' && !canSeePending()) || (page === 'tarifs' && !canFinance())) page = 'home';
   state.page = page;
@@ -244,8 +251,10 @@ async function openPage(page, id = null) {
   return loadDashboard();
 }
 
+const isStale = (root) => root !== state.view;
+
 function loading(text) {
-  const root = document.getElementById('admin-main-content');
+  const root = state.view;
   if (root) root.innerHTML = `<div class="card"><p class="muted-text" role="status">${esc(text)}</p></div>`;
   return root;
 }
@@ -345,8 +354,11 @@ function wireClientLinks(root) {
 async function loadPending() {
   const root = loading('Chargement des paiements à valider…');
   try {
-    state.pending = (await saFetch('/api/admin/payments/pending')).data || [];
+    const list = (await saFetch('/api/admin/payments/pending')).data || [];
+    if (isStale(root)) return;
+    state.pending = list;
   } catch (err) {
+    if (isStale(root)) return;
     root.innerHTML = `<div class="card"><p>${esc(err.message)}</p></div>`;
     return;
   }
@@ -369,9 +381,11 @@ async function loadDashboard() {
   try {
     d = (await saFetch('/api/admin/dashboard')).data;
   } catch (err) {
+    if (isStale(root)) return;
     root.innerHTML = `<div class="card"><p>${esc(err.message)}</p></div>`;
     return;
   }
+  if (isStale(root)) return;
   state.dashboard = d;
   const pending = d.pendingPayments;
   if (pending) setPendingCount(pending.length);
@@ -479,7 +493,7 @@ async function loadDashboard() {
 let searchTimer = null;
 
 async function loadClients() {
-  const root = document.getElementById('admin-main-content');
+  const root = state.view;
   const s = state.search;
   if (!root.querySelector('#pa-search-form')) {
     root.innerHTML = `
@@ -681,11 +695,16 @@ function wireDemo(root) {
 // Fiche client
 // ---------------------------------------------------------------------------------------------
 async function loadSheet(companyId) {
+  // Rechargement après une action : seulement si la fiche est toujours ouverte
+  if (state.page !== 'client') return;
   state.sheetId = companyId;
   const root = loading('Chargement de la fiche…');
   try {
-    state.sheet = (await saFetch(`/api/admin/clients/${encodeURIComponent(companyId)}`)).data;
+    const sheet = (await saFetch(`/api/admin/clients/${encodeURIComponent(companyId)}`)).data;
+    if (isStale(root)) return;
+    state.sheet = sheet;
   } catch (err) {
+    if (isStale(root)) return;
     root.innerHTML = `<div class="card"><button type="button" class="pa-link" data-pa-back>‹ Clients</button><p>${esc(err.message)}</p></div>`;
     root.querySelector('[data-pa-back]')?.addEventListener('click', () => go('clients'));
     return;
@@ -944,8 +963,11 @@ function openAction(kind, d) {
 async function loadTarifs() {
   const root = loading('Chargement des tarifs et paiements…');
   try {
-    state.overview = (await saFetch('/api/admin/finance/overview')).data;
+    const ov = (await saFetch('/api/admin/finance/overview')).data;
+    if (isStale(root)) return;
+    state.overview = ov;
   } catch (err) {
+    if (isStale(root)) return;
     root.innerHTML = `<div class="card"><p>${esc(err.message)}</p></div>`;
     return;
   }
