@@ -2305,3 +2305,44 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 .motion-toggle { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
 .motion-toggle input { width: 18px; height: 18px; margin-top: 2px; flex-shrink: 0; }
 .motion-toggle input:disabled + span { opacity: 0.8; }
+
+/* En-tête sur téléphone et tablette portrait (≤ 768 px) : 1re ligne = bouton menu + boutons d'action,
+   2e ligne = NOM DE L'ÉCRAN sur toute la largeur, jamais coupé (il était écrasé entre ≡ et 🔑).
+   La pastille « Caisse » passe sur deux lignes au lieu d'être raccourcie ; boutons d'au moins 40 px. */
+@media (max-width: 768px) {
+  .topbar { flex-wrap: wrap; column-gap: 8px; row-gap: 4px; padding: 8px 12px 6px; }
+  .topbar-left { display: contents; }
+  #btn-mobile-menu { order: 0; }
+  .topbar-actions { order: 1; margin-left: auto; flex: 0 1 auto; min-width: 0; gap: 6px; }
+  .topbar-actions .btn-refresh { min-width: 44px; padding-left: 0; padding-right: 0; }
+  .topbar-titles { order: 2; flex: 1 0 100%; min-width: 0; }
+  .topbar h2 {
+    font-size: 15px;
+    line-height: 1.3;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+  .topbar-actions > #cash-status-pill {
+    display: inline-flex;
+    flex: 0 1 auto;
+    min-width: auto; /* jamais plus étroite que son mot le plus long : le texte passe à la ligne, il n'est pas coupé */
+    max-width: none;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
+    padding: 4px 9px;
+  }
+}
+@media (max-width: 400px) {
+  .topbar { padding: 6px 10px 6px; }
+  .topbar-actions { gap: 4px; }
+  #btn-mobile-menu,
+  .topbar-actions .btn-refresh { min-width: 40px; min-height: 40px; height: 40px; }
+  #btn-mobile-menu { width: 40px; }
+  .topbar-actions .btn-refresh { width: 40px; }
+  .topbar-actions > #cash-status-pill { padding: 3px 7px; font-size: 10.5px; }
+}
