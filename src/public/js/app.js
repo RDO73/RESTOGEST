@@ -2354,6 +2354,8 @@ function renderPos() {
     qtyByProduct.set(it.product_id, (qtyByProduct.get(it.product_id) || 0) + parseFloat(it.quantity || 0));
   }
   const totalCartItems = items.reduce((s, it) => s + parseFloat(it.quantity || 0), 0);
+  // Bouton « − » des cartes : seulement si le panier est modifiable (brouillon ou vente en attente)
+  const cartEditable = !sale || sale.status === 'pending';
   const denoms = getQuickCashDenominations(cur);
   const defaultTenderedVal =
     state.posTenderedOverride !== null && state.posTenderedOverride !== undefined
@@ -2400,7 +2402,10 @@ function renderPos() {
                 ? 'Recette'
                 : `${fmtQty(p.current_stock)} ${p.unit}`;
           const accentColor = getCategoryAccentColor(p.category_name, p.category_color);
-          return `<button class="product-tile ${tileCls}" type="button" data-pos-add="${esc(p.id)}" style="border-top:3px solid ${esc(accentColor)};">
+          // Carte = AJOUTER 1 (inchangé). Produit déjà au panier : bouton « − » voisin (un bouton ne peut pas
+          // en contenir un autre) qui retire 1 ; à 0 le produit sort du panier et le bouton disparaît.
+          return `<div class="product-tile-wrap${inCartQty > 0 && cartEditable ? ' in-cart' : ''}">
+                      <button class="product-tile ${tileCls}" type="button" data-pos-add="${esc(p.id)}" style="border-top:3px solid ${esc(accentColor)};">
                         ${inCartQty > 0 ? `<span class="product-tile-badge">${esc(fmtQty(inCartQty))}</span>` : ''}
                         ${p.image_url ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" style="width:100%;height:74px;object-fit:cover;border-radius:6px;margin-bottom:6px;" />` : ''}
                         <span class="product-tile-name">${esc(p.name)}</span>
@@ -2411,7 +2416,11 @@ function renderPos() {
                             <span>${esc(stockText)}</span>
                           </div>
                         </div>
-                      </button>`;
+                      </button>
+                      ${inCartQty > 0 && cartEditable
+            ? `<button type="button" class="product-tile-minus" data-cart-minus="${esc(p.id)}" aria-label="Retirer 1 ${esc(p.name)} du panier" title="Retirer 1">−</button>`
+            : ''}
+                    </div>`;
         })
         .join('')}
                 </div>`
@@ -3188,6 +3197,53 @@ function bindPos() {
         mark(existing ? `pos-qty:${prodId}` : `pos-line:${prodId}`);
         await refreshAllData();
       } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  });
+
+  // Bouton « − » d'une carte produit : retire 1 unité (à 0, le produit sort du panier). Aucune animation.
+  document.querySelectorAll('[data-cart-minus]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const prodId = btn.dataset.cartMinus;
+      state.posTenderedOverride = null;
+
+      if (!state.activeSale) {
+        const list = state.draftCart.items || [];
+        const idx = list.findIndex((it) => it.product_id === prodId);
+        if (idx < 0) return;
+        const line = list[idx];
+        const nextQty = Math.round((parseFloat(line.quantity) - 1) * 1000) / 1000;
+        if (nextQty <= 0) {
+          list.splice(idx, 1);
+        } else {
+          line.quantity = nextQty;
+          line.subtotal = Math.round(nextQty * parseFloat(line.unit_price || 0) * 100) / 100;
+        }
+        renderRoute();
+        return;
+      }
+      if (state.activeSale.status !== 'pending') return;
+
+      const lines = (state.activeSale.items || []).filter((it) => it.product_id === prodId);
+      const line = lines[lines.length - 1];
+      if (!line || !line.id || String(line.id).startsWith('draft-')) return; // ligne en cours d'enregistrement
+      btn.disabled = true; // un seul retrait par toucher, le temps de la réponse
+      try {
+        const nextQty = Math.round((parseFloat(line.quantity) - 1) * 1000) / 1000;
+        if (nextQty > 0) {
+          await apiFetch(`/api/sales/${state.activeSale.id}/items/${line.id}`, {
+            method: 'PUT',
+            body: { quantity: nextQty },
+          });
+        } else {
+          await apiFetch(`/api/sales/${state.activeSale.id}/items/${line.id}`, { method: 'DELETE' });
+        }
+        await refreshAllData();
+      } catch (err) {
+        btn.disabled = false;
         showToast(err.message, 'error');
       }
     });

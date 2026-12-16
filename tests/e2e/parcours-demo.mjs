@@ -76,13 +76,85 @@ try {
     await page.waitForTimeout(1500);
     check(`${mode.name} : connexion à la démo`, await page.locator('#app-view').isVisible(), await title());
 
-    // 2. Une vente encaissée, reçu affiché
+    // 2. Retirer un produit depuis sa carte : ajouter 2 fois, retirer 1, retirer 1 → panier vide
     await nav('pos');
     check(`${mode.name} : écran Caisse ouvert`, (await title()) === 'Caisse & POS', await title());
-    const adds = page.locator('[data-pos-add]');
-    await adds.nth(0).click();
+    const cartLines = () => page.locator('.ticket-item').count();
+    check(`${mode.name} : panier vide au départ`, (await cartLines()) === 0, `${await cartLines()} ligne(s)`);
+    const tileWrap = page.locator('.product-tile-wrap').nth(2);
+    const tileAdd = tileWrap.locator('[data-pos-add]');
+    const prodId = await tileAdd.getAttribute('data-pos-add');
+    const wrapOf = () => page.locator(`.product-tile-wrap:has([data-pos-add="${prodId}"])`);
+    const minusOf = () => wrapOf().locator('[data-cart-minus]');
+    const badgeOf = async () => ((await wrapOf().locator('.product-tile-badge').count()) ? (await wrapOf().locator('.product-tile-badge').innerText()).trim() : '');
+    check(`${mode.name} : pas de bouton « − » sur une carte absente du panier`, (await minusOf().count()) === 0);
+    await tileAdd.click();
+    await page.waitForTimeout(250);
+    await wrapOf().locator('[data-pos-add]').click();
+    await page.waitForTimeout(250);
+    const box = await minusOf().boundingBox();
+    check(`${mode.name} : 2 ajouts → quantité 2 sur la carte, bouton « − » affiché`, (await badgeOf()) === '2' && (await minusOf().count()) === 1, `badge « ${await badgeOf()} »`);
+    check(`${mode.name} : bouton « − » assez grand pour un doigt (≥ 40 px)`, !!box && box.width >= 40 && box.height >= 40, box ? `${Math.round(box.width)} × ${Math.round(box.height)} px` : 'absent');
+    const overlap = await wrapOf().evaluate((w) => {
+      const b = w.querySelector('[data-cart-minus]').getBoundingClientRect();
+      return [...w.querySelectorAll('.product-tile-name, .product-tile-price, .product-tile-meta > span')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.right > b.left + 1 && r.left < b.right - 1 && r.bottom > b.top + 1 && r.top < b.bottom - 1;
+      }).map((el) => el.textContent.trim());
+    });
+    check(`${mode.name} : aucun texte de la carte sous le bouton « − »`, overlap.length === 0, overlap.join(', '));
+    await wrapOf().scrollIntoViewIfNeeded();
+    if (SHOTS) await wrapOf().screenshot({ path: path.join(SHOTS, `${mode.name}-0-carte-bouton-moins.png`) });
+    await minusOf().click();
+    await page.waitForTimeout(250);
+    const runningAfterMinus = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.target?.closest?.('.product-tile-wrap, .ticket-item')).length);
+    check(`${mode.name} : retirer 1 → quantité 1 sur la carte`, (await badgeOf()) === '1' && (await minusOf().count()) === 1, `badge « ${await badgeOf()} »`);
+    check(`${mode.name} : retrait sans animation`, runningAfterMinus === 0, `${runningAfterMinus} animation(s)`);
+    await minusOf().click();
+    await page.waitForTimeout(250);
+    check(`${mode.name} : retirer 1 → produit sorti, bouton « − » disparu`, (await badgeOf()) === '' && (await minusOf().count()) === 0);
+    check(`${mode.name} : panier vide après 2 ajouts et 2 retraits`, (await cartLines()) === 0, `${await cartLines()} ligne(s)`);
+    // La carte ajoute toujours 1 après un retrait
+    await wrapOf().locator('[data-pos-add]').click();
+    await page.waitForTimeout(250);
+    check(`${mode.name} : toucher la carte ajoute toujours 1`, (await badgeOf()) === '1' && (await cartLines()) === 1, `badge « ${await badgeOf()} »`);
+    await minusOf().click();
+    await page.waitForTimeout(250);
+
+    // Même chose sur une vente EN ATTENTE enregistrée côté serveur (chemin des vrais établissements : retraits par l'API)
+    const waitBadge = async (expected) => {
+      try {
+        await page.waitForFunction(({ id, exp }) => {
+          const w = [...document.querySelectorAll('.product-tile-wrap')].find((x) => x.querySelector(`[data-pos-add="${id}"]`));
+          const b = w?.querySelector('.product-tile-badge');
+          return (b ? b.textContent.trim() : '') === exp;
+        }, { id: prodId, exp: expected }, { timeout: 15000 });
+        return true;
+      } catch { return false; }
+    };
+    await wrapOf().locator('[data-pos-add]').click();
+    await page.waitForTimeout(250);
+    await wrapOf().locator('[data-pos-add]').click();
+    await waitBadge('2');
+    await page.locator('#btn-save-pending-sale').scrollIntoViewIfNeeded();
+    await page.locator('#btn-save-pending-sale').click();
+    const saved = await page.waitForFunction(() => /enregistré en attente/i.test(document.body.innerText), null, { timeout: 20000 }).then(() => true, () => false);
+    await page.waitForTimeout(800);
+    check(`${mode.name} : vente en attente enregistrée (2 unités)`, saved && (await badgeOf()) === '2' && (await minusOf().count()) === 1, `badge « ${await badgeOf()} »`);
+    await minusOf().click();
+    check(`${mode.name} : vente en attente, retirer 1 → quantité 1`, await waitBadge('1'));
+    await minusOf().click();
+    const gone = await waitBadge('');
     await page.waitForTimeout(400);
+    check(`${mode.name} : vente en attente, retirer 1 → produit sorti, ticket vide`, gone && (await minusOf().count()) === 0 && (await cartLines()) === 0, `${await cartLines()} ligne(s)`);
+
+    // 3. Une vente encaissée, reçu affiché (sur la vente en attente : ajouts par l'API)
+    const adds = page.locator('[data-pos-add]');
+    const waitLines = (n) => page.waitForFunction((k) => document.querySelectorAll('.ticket-item').length >= k, n, { timeout: 15000 }).catch(() => {});
+    await adds.nth(0).click();
+    await waitLines(1);
     await adds.nth(1).click();
+    await waitLines(2);
     await page.waitForTimeout(400);
     const lines = await page.locator('.ticket-item').count();
     check(`${mode.name} : 2 produits au ticket`, lines >= 2, `${lines} ligne(s)`);
