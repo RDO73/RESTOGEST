@@ -331,5 +331,13 @@ export async function apiFetch(url, options = {}) {
     throw err;
   }
 
+  // Écriture acceptée : l'application libère le formulaire qui vient d'être enregistré (rafraîchissement repris).
+  if (method !== 'GET' && typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('restogest:write-ok'));
+    } catch {
+      // sans effet
+    }
+  }
   return payload;
 }

@@ -303,7 +303,58 @@ async function withFormSubmit(form, task) {
   }
 }
 
+// Saisie non enregistrée : une case d'un formulaire de l'écran, modifiée par la personne (événement réel,
+// pas une valeur posée par le code) et différente de sa valeur affichée au rendu. Le rafraîchissement
+// automatique ne redessine pas l'écran tant qu'il en reste une ; après un enregistrement (écran redessiné)
+// ou « Annuler » (formulaire remis à zéro ou masqué), il reprend normalement.
+const touchedFields = new WeakSet();
+document.addEventListener(
+  'input',
+  (e) => { if (e.isTrusted && e.target?.form) touchedFields.add(e.target); },
+  true
+);
+document.addEventListener(
+  'change',
+  (e) => { if (e.isTrusted && e.target?.form) touchedFields.add(e.target); },
+  true
+);
+// Formulaire envoyé puis accepté par le serveur : ses cases ne comptent plus comme saisie en cours.
+let lastSubmittedForm = null;
+document.addEventListener('submit', (e) => { lastSubmittedForm = e.target; }, true);
+window.addEventListener('restogest:write-ok', () => {
+  if (!lastSubmittedForm) return;
+  for (const el of lastSubmittedForm.elements || []) touchedFields.delete(el);
+  lastSubmittedForm = null;
+});
+function fieldDiffersFromRender(el) {
+  if (el.tagName === 'SELECT') {
+    const opts = [...el.options];
+    let def = opts.findIndex((o) => o.defaultSelected);
+    if (def === -1) def = el.multiple ? -1 : 0;
+    if (el.multiple) return opts.some((o) => o.selected !== o.defaultSelected);
+    return el.selectedIndex !== def;
+  }
+  if (el.type === 'checkbox' || el.type === 'radio') return el.checked !== el.defaultChecked;
+  if (el.type === 'file') return el.files && el.files.length > 0;
+  return el.value !== el.defaultValue;
+}
+function hasUnsavedFormInput() {
+  const main = document.getElementById('main-content');
+  if (!main) return false;
+  for (const form of main.querySelectorAll('form')) {
+    if (form.matches('.cc-filters, [data-refresh-ok]')) continue; // filtres : appliqués aussitôt
+    if (!form.getClientRects().length) continue; // formulaire masqué (« Annuler »)
+    for (const el of form.elements) {
+      if (!touchedFields.has(el) || el.disabled) continue;
+      if (el.type === 'search' || el.type === 'hidden') continue;
+      if (fieldDiffersFromRender(el)) return true;
+    }
+  }
+  return false;
+}
+
 function isUserActivelyEditingForm() {
+  if (hasUnsavedFormInput()) return true;
   const active = document.activeElement;
   if (!active) return false;
   const main = document.getElementById('main-content');
