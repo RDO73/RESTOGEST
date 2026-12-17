@@ -930,7 +930,24 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
     expect(delFinished.body.data.mode).toBe('deactivated');
     expect(delFinished.body.data.dependencies.recipes).toBe(1);
 
-    // 5e. Suppression de l'ingrédient lié UNIQUEMENT à recipe_ingredients -> désactivé logiquement (200), ingrédient préservé !
+    // 5e. Lot A (point 5) : un ingrédient d'une recette ACTIVE ne peut être ni supprimé ni archivé (409, nom du plat).
+    for (const id of [pIngId, pMultiId]) {
+      const refused = await api(`/api/catalog/products/${id}`, { method: 'DELETE', token: registeredToken });
+      expect(refused.status).toBe(409);
+      expect(refused.body.error.code).toBe('PRODUCT_USED_IN_RECIPE');
+      expect(refused.body.error.message).toBe(
+        'Cet ingrédient est utilisé dans : Gâteau Fondant Recette Seule. Remplacez-le dans la recette avant de le supprimer.'
+      );
+    }
+    // Une fois la fiche recette désactivée, l'archivage reprend comme avant (historiques préservés).
+    const recipeOff = await api(`/api/catalog/recipes/${recipeId}`, {
+      method: 'PUT',
+      token: registeredToken,
+      body: { isActive: false },
+    });
+    expect(recipeOff.status).toBe(200);
+
+    // Suppression de l'ingrédient lié UNIQUEMENT à recipe_ingredients -> désactivé logiquement (200), ingrédient préservé !
     const delIng = await api(`/api/catalog/products/${pIngId}`, {
       method: 'DELETE',
       token: registeredToken,

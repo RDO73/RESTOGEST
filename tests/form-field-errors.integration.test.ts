@@ -179,7 +179,8 @@ describe('Erreurs rattachées aux champs, en français', () => {
     expect(first.status).toBe(201);
     const dup = await api('/api/catalog/categories', { method: 'POST', token: owner.token, body: { name: 'Boissons Champs' } });
     expect(dup.status).toBe(409);
-    expect(fieldOf(dup.body, 'name')).toBe('Une catégorie porte déjà ce nom.');
+    // Lot A (point 8) : message nommant la catégorie existante.
+    expect(fieldOf(dup.body, 'name')).toBe('La catégorie Boissons Champs existe déjà.');
 
     const neg = await api('/api/catalog/products', {
       method: 'POST',
