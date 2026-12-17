@@ -3991,7 +3991,7 @@ function renderCatalog() {
                   <label>Produit fini</label>
                   <select id="rec-finished" data-field="finishedProductId" required>
                     <option value="">Choisir un produit...</option>
-                    ${state.products.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(fmtTrackingLabel(p.inventory_tracking))})</option>`).join('')}
+                    ${state.products.filter(isRecipeDishCandidate).map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(fmtTrackingLabel(p.inventory_tracking))})</option>`).join('')}
                   </select>
                 </div>
                 <div class="field-row">
@@ -4048,6 +4048,26 @@ function renderCatalog() {
   `;
 }
 
+// Listes du formulaire Recettes : « Produit fini » = plats vendus par recette ou produits finis / semi-finis
+// (jamais les matières premières) ; ingrédients = matières premières et semi-finis, jamais le plat lui-même.
+function isRecipeDishCandidate(p) {
+  if (p.is_active === false) return false;
+  if (p.inventory_tracking === 'recipe_on_sale') return true;
+  return p.product_type === 'finished_good' || p.product_type === 'semi_finished';
+}
+function isRecipeIngredientCandidate(p, dishId) {
+  if (p.is_active === false || (dishId && p.id === dishId)) return false;
+  return p.product_type === 'raw_material' || p.product_type === 'semi_finished';
+}
+function recipeIngredientOptions(dishId, selectedId = '') {
+  const list = state.products.filter((p) => isRecipeIngredientCandidate(p, dishId));
+  // Ingrédient déjà présent dans une recette existante mais hors de la liste (autre type) : conservé tel quel.
+  const extra = selectedId && !list.some((p) => p.id === selectedId) ? state.products.find((p) => p.id === selectedId && p.is_active !== false) : null;
+  return [...(extra ? [extra] : []), ...list]
+    .map((p) => `<option value="${esc(p.id)}" ${p.id === selectedId ? 'selected' : ''}>${esc(p.name)} (${esc(p.unit)})</option>`)
+    .join('');
+}
+
 function addRecipeIngredientRow() {
   const container = document.getElementById('recipe-ing-rows');
   if (!container) return;
@@ -4056,7 +4076,7 @@ function addRecipeIngredientRow() {
   row.innerHTML = `
     <select class="ing-select input-inline" required>
       <option value="">Ingrédient...</option>
-      ${state.products.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.unit)})</option>`).join('')}
+      ${recipeIngredientOptions(document.getElementById('rec-finished')?.value || '')}
     </select>
     <div style="display:flex;gap:6px;">
       <input class="ing-qty input-inline" type="number" step="0.0001" min="0.0001" required placeholder="Qté requise" />
@@ -4731,7 +4751,7 @@ function bindCatalog() {
           <select class="re-ing-select input-inline" required>
             <option value="">Ingrédient...</option>
             ${archived ? `<option value="${esc(ingId)}" selected>${esc(archived.name)} (archivé) — à remplacer</option>` : ''}
-            ${state.products.filter((p) => p.is_active !== false).map((p) => `<option value="${esc(p.id)}" ${p.id === ingId ? 'selected' : ''}>${esc(p.name)} (${esc(p.unit)})</option>`).join('')}
+            ${recipeIngredientOptions(rec.finished_product_id, archived ? '' : ingId)}
           </select>
           <div style="display:flex;gap:6px;">
             <input class="re-ing-qty input-inline" type="number" step="0.0001" min="0.0001" required value="${esc(qty)}" placeholder="Qté" />
@@ -4845,6 +4865,15 @@ function bindCatalog() {
   if (document.getElementById('recipe-ing-rows')) {
     addRecipeIngredientRow();
     document.getElementById('btn-add-ing-row')?.addEventListener('click', addRecipeIngredientRow);
+    // Plat choisi : il disparaît des listes d'ingrédients (les autres choix sont conservés).
+    document.getElementById('rec-finished')?.addEventListener('change', (e) => {
+      const dishId = e.target.value;
+      document.querySelectorAll('.recipe-ing-row .ing-select').forEach((sel) => {
+        const keep = sel.value === dishId ? '' : sel.value;
+        sel.innerHTML = `<option value="">Ingrédient...</option>${recipeIngredientOptions(dishId, keep)}`;
+        sel.value = keep;
+      });
+    });
     document.getElementById('recipe-create-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
@@ -4852,6 +4881,10 @@ function bindCatalog() {
           ingredientId: row.querySelector('.ing-select').value,
           quantityRequired: parseFloat(row.querySelector('.ing-qty').value),
         }));
+        if (ingredients.some((i) => i.ingredientId === document.getElementById('rec-finished').value)) {
+          showToast('Un plat ne peut pas être son propre ingrédient.', 'error');
+          return;
+        }
         await apiFetch('/api/catalog/recipes', {
           method: 'POST',
           body: {

@@ -24,7 +24,8 @@ const P0001_FIELD_PATTERNS: Array<{ pattern: RegExp; field: string; message?: st
   { pattern: /Quantité reçue invalide/i, field: 'quantity' },
   { pattern: /Remise supérieure au sous-total/i, field: 'discountAmount', message: 'La remise ne peut pas dépasser le sous-total des articles.' },
   { pattern: /Paiement insuffisant/i, field: 'amount' },
-  { pattern: /ne peut être son propre ingrédient|Cycle de recette interdit/i, field: 'ingredientId' },
+  { pattern: /ne peut être son propre ingrédient/i, field: 'ingredientId', message: 'Un plat ne peut pas être son propre ingrédient.' },
+  { pattern: /Cycle de recette interdit/i, field: 'ingredientId' },
 ];
 
 export function errorHandler(
@@ -172,7 +173,8 @@ export function errorHandler(
           res.status(422).json({
             success: false,
             error: 'Règle métier non satisfaite',
-            message: err.message,
+            // Message reformulé (sans identifiant technique) quand il existe, sinon celui de la base.
+            message: hit?.message || err.message,
             code: 'BUSINESS_RULE',
             ...(hit ? { fields: [{ field: hit.field, message: hit.message || err.message }] } : {}),
           });
