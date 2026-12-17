@@ -30,6 +30,7 @@ import {
   bindCustomersModule,
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
+import { valueLabel } from './labels.js';
 import { applyMotionPreference, mark, take, onEnter, setEntering, countUpAll, fadeIn, noteOrderChanges } from './motion.js';
 import {
   renderOverview,
@@ -368,23 +369,7 @@ function isUserActivelyEditingForm() {
 const CURRENCY = () => state.company?.currency || state.subscriptionData?.settings?.currency || state.subscriptionData?.company?.currency || 'XOF';
 
 function statusBadge(status) {
-  const labels = {
-    open: 'Ouverte',
-    closed: 'Clôturée',
-    pending: 'En attente',
-    pending_payment: 'Paiement en attente',
-    completed: 'Validée',
-    cancelled: 'Annulée',
-    ordered: 'Commandée',
-    received: 'Réceptionnée',
-    draft: 'Brouillon',
-    trial: 'Essai gratuit',
-    active: 'Actif',
-    past_due: 'Impayé',
-    expired: 'Expiré',
-    suspended: 'Suspendu',
-  };
-  return `<span class="status-pill status-${esc(status)}">${esc(labels[status] || status)}</span>`;
+  return `<span class="status-pill status-${esc(status)}">${esc(valueLabel(status))}</span>`;
 }
 
 function methodLabel(m, ref = '') {

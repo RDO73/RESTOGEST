@@ -14,6 +14,7 @@ const SHELL_ASSETS = [
   '/icon-512.png',
   '/js/api.js',
   '/js/illustrations.js',
+  '/js/labels.js',
   '/js/motion.js',
   `/js/back-nav.js?v=${ASSET_VERSION}`,
   `/js/app.js?v=${ASSET_VERSION}`,

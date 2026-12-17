@@ -2,6 +2,7 @@
 // et centre de contrôle de l'équipe. Toutes les décisions d'accès restent celles du serveur : ce module
 // n'affiche que ce que l'API renvoie (portée, groupes, établissements).
 import { apiFetch, esc, fmtDate, fmtMoney, roleLabel, showToast } from './api.js';
+import { fieldLabel, valueLabel } from './labels.js';
 import { skeletonHtml, reducedByDevice, reducedByUser, setReduceMotion } from './motion.js';
 
 // -------------------------------------------------------------
@@ -306,40 +307,7 @@ const ROLE_CODE_LABELS = {
   floor_manager: 'Chef de salle',
   custom: 'Personnalisé',
 };
-const DETAIL_LABELS = {
-  status: 'Statut',
-  reason: 'Motif',
-  role: 'Poste',
-  roleName: 'Poste',
-  role_name: 'Poste',
-  roleCode: 'Poste',
-  role_code: 'Poste',
-  is_primary: 'Poste principal',
-  subtotal: 'Sous-total',
-  tax_amount: 'Taxes',
-  change_amount: 'Monnaie rendue',
-  tendered_amount: 'Montant reçu',
-  payment_method: 'Moyen de paiement',
-  opening_amount: 'Fond de caisse',
-  closing_amount: 'Montant de clôture',
-  self: 'Son propre compte',
-  establishments: 'Établissements',
-  permissions: 'Droits',
-  grant: 'Droits ajoutés',
-  deny: 'Droits retirés',
-  max_discount_pct: 'Plafond de remise (%)',
-  maxDiscountPct: 'Plafond de remise (%)',
-  is_active: 'Actif',
-  scope: 'Portée',
-  count: 'Nombre',
-  wasTemporary: 'Mot de passe provisoire',
-  name: 'Nom',
-  full_name: 'Nom',
-  unit_price: 'Prix unitaire',
-  total_amount: 'Montant total',
-  amount: 'Montant',
-  discount_amount: 'Remise',
-};
+// Noms de champs et valeurs : table de traduction unique (js/labels.js).
 
 function auditQuery(filters, extra = {}) {
   const qs = new URLSearchParams();
@@ -372,7 +340,6 @@ async function loadAudit(state, h, { append = false } = {}) {
   }
 }
 
-const VALUE_LABELS = { establishment: 'établissement', organization: 'organisation', completed: 'validée', pending: 'en attente', cancelled: 'annulée', cash: 'espèces' };
 
 function fmtDetail(obj) {
   if (!obj) return '';
@@ -386,10 +353,10 @@ function fmtDetail(obj) {
       else if (v && typeof v === 'object') val = Object.keys(v).filter((x) => v[x] === true).join(', ') || JSON.stringify(v);
       else if (/^role(_?code)?$/i.test(k) && ROLE_CODE_LABELS[v]) val = ROLE_CODE_LABELS[v];
       else if (/role_?name/i.test(k) && typeof v === 'string') val = roleLabel(v);
-      else if (typeof v === 'string' && VALUE_LABELS[v]) val = VALUE_LABELS[v];
+      else if (typeof v === 'string') val = valueLabel(v);
       else if (v === true) val = 'oui';
       else if (v === false) val = 'non';
-      return `<span class="cc-detail"><em>${esc(DETAIL_LABELS[k] || k)}</em> ${esc(val ?? '—')}</span>`;
+      return `<span class="cc-detail"><em>${esc(fieldLabel(k))}</em> ${esc(val ?? '—')}</span>`;
     })
     .join(' ');
 }
