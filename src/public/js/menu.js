@@ -883,5 +883,17 @@
     }
   });
 
+  // Bouton « Retour » du téléphone : il ferme d'abord la fenêtre ouverte (options, panier, suivi), sans
+  // jamais vider le panier ni annuler une commande (voir js/back-nav.js).
+  const backNav = window.RgBackNav;
+  if (backNav) {
+    // Panier ou fenêtre fermé par sa croix : « Retour » ramène au menu, sans sortir du site.
+    backNav.configure({ keepEntryOnButtonClose: true });
+    if (!backNav.current()) backNav.replaceScreen({ rg: 'menu' });
+    ['modal-product-options', 'modal-cart-drawer', 'modal-order-tracker'].forEach((id) => {
+      backNav.overlay(id, { el: id, close: () => document.getElementById(id)?.classList.add('hidden') });
+    });
+  }
+
   loadPublicMenu();
 })();
