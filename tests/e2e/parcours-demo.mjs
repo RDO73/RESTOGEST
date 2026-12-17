@@ -396,6 +396,227 @@ try {
     await ctx.close();
   }
 
+  // 9. Bouton « Retour » du téléphone / navigateur (ordinateur et téléphone 360 px) :
+  //    - fenêtre de connexion ouverte : « Retour » la ferme, on reste sur l'accueil du site ;
+  //    - 3 écrans visités puis 3 « Retour » : retour dans l'ordre jusqu'au tableau de bord, panier conservé, session ouverte ;
+  //    - encore « Retour » : accueil du site (session toujours ouverte), « Avance » ramène dans l'application ;
+  //    - menu (téléphone) ou fenêtre (ordinateur et téléphone) ouvert : « Retour » le ferme, sans changer d'écran ;
+  //    - après « Déconnexion », « Retour » n'affiche ni l'application ni aucune donnée, jusqu'à la sortie du site.
+  for (const mode of MODES) {
+    const ctx = await browser.newContext({ ...mode.ctx, locale: 'fr-FR' });
+    const page = await ctx.newPage();
+    const jsErrors = [];
+    page.on('pageerror', (e) => jsErrors.push(e.message));
+    const demoCalls = [];
+    page.on('request', (r) => { try { if (/^\/api\/auth\/demo\/?$/.test(new URL(r.url()).pathname)) demoCalls.push(r.url()); } catch { /* adresse illisible */ } });
+    const title = () => page.locator('#page-title').innerText().catch(() => '');
+    const back = async () => { await page.goBack({ waitUntil: 'commit', timeout: 15000 }).catch(() => null); await page.waitForTimeout(1100); };
+    const forward = async () => { await page.goForward({ waitUntil: 'commit', timeout: 15000 }).catch(() => null); await page.waitForTimeout(1500); };
+    const view = () => page.evaluate(() => {
+      const shown = (id) => { const el = document.getElementById(id); return !!el && !el.classList.contains('hidden') && getComputedStyle(el).display !== 'none'; };
+      return {
+        onSite: location.origin === window.__base,
+        app: shown('app-view'),
+        vitrine: shown('auth-view'),
+        authModal: shown('auth-modal-backdrop'),
+        modal: shown('modal-backdrop'),
+        sidebar: !!document.getElementById('app-sidebar')?.classList.contains('open'),
+        mainText: (document.getElementById('main-content')?.innerText || '').trim().length,
+        title: document.getElementById('page-title')?.textContent.trim() || '',
+      };
+    }).catch(() => ({ onSite: false }));
+    const nav = async (route) => {
+      if (mode.mobile) {
+        await page.locator('#btn-mobile-menu').click();
+        await page.waitForTimeout(350);
+      }
+      await page.locator(`#app-sidebar [data-route="${route}"]`).first().click();
+      await page.waitForTimeout(1100);
+    };
+    await ctx.addInitScript((b) => { window.__base = b; }, new URL(BASE).origin);
+    if (BYPASS) await page.goto(`${BASE}/favicon.svg?x-vercel-protection-bypass=${encodeURIComponent(BYPASS)}&x-vercel-set-bypass-cookie=samesitenone`);
+    else await page.goto('data:text/html,<title>avant</title>');
+    await page.goto(`${BASE}/`, { waitUntil: 'load' });
+    await page.waitForTimeout(600);
+
+    // Fenêtre de connexion : « Retour » la ferme, la vitrine reste
+    await page.locator('[data-open-auth="login"]:visible').first().click();
+    await page.waitForTimeout(500);
+    const modalOpen = (await view()).authModal;
+    await back();
+    let v = await view();
+    check(`${mode.name} « Retour » : fenêtre de connexion fermée, accueil du site toujours affiché`, modalOpen && v.onSite && !v.authModal && v.vitrine, JSON.stringify(v));
+
+    // Démo, puis 3 écrans
+    await page.locator('#btn-demo-quickstart').click();
+    await page.waitForSelector('#app-view:not(.hidden) #main-content', { timeout: 90000 });
+    await page.waitForTimeout(1500);
+    const t0 = await title();
+    const demosAvant = demoCalls.length;
+    await nav('pos');
+    const tile = page.locator('.product-tile-wrap [data-pos-add]').first();
+    await tile.click();
+    await page.waitForTimeout(400);
+    const cartBefore = await page.locator('.ticket-item').count();
+    await nav('inventory');
+    await nav('catalog');
+    const titles = [t0];
+    titles.push('Caisse & POS');
+    const t3 = await title();
+    await back();
+    const r1 = await title();
+    await back();
+    const r2 = await title();
+    const cartAfter = await page.locator('.ticket-item').count();
+    await back();
+    const r3 = await title();
+    v = await view();
+    check(`${mode.name} « Retour » ×3 : écrans repris dans l'ordre jusqu'au tableau de bord`, r2 === 'Caisse & POS' && r3 === t0 && r1 !== t3 && r1 !== r2 && v.app, `${t0} → Caisse & POS → ${r1 && '…'} → ${t3} ; retour : ${r1} → ${r2} → ${r3}`);
+    check(`${mode.name} « Retour » : panier conservé, session ouverte`, cartBefore === 1 && cartAfter === cartBefore && v.app, `${cartBefore} → ${cartAfter} ligne(s)`);
+
+    // Encore « Retour » : accueil du site, session ouverte ; « Avance » : de retour dans l'application
+    await back();
+    v = await view();
+    const meOk = await page.evaluate(() => fetch('/api/auth/me', { credentials: 'include' }).then((r) => r.ok)).catch(() => false);
+    check(`${mode.name} « Retour » depuis le tableau de bord : accueil du site, sans déconnexion`, v.onSite && v.vitrine && !v.app && meOk, JSON.stringify({ ...v, meOk }));
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${mode.name}-retour-accueil.png`) });
+    // Actualisation sur cet accueil : il reste affiché (pas de saut dans l'application)
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1500);
+    v = await view();
+    check(`${mode.name} actualisation sur l'accueil atteint par « Retour » : l'accueil reste affiché`, v.onSite && v.vitrine && !v.app, JSON.stringify(v));
+    await forward();
+    v = await view();
+    check(`${mode.name} « Avance » : retour dans l'application, sans nouvelle démo`, v.app && v.title === t0 && demoCalls.length === demosAvant, `${v.title} ; ${demoCalls.length - demosAvant} démo(s) créée(s)`);
+
+    // Menu ouvert (téléphone) : « Retour » le ferme sans changer d'écran
+    if (mode.mobile) {
+      await page.locator('#btn-mobile-menu').click();
+      await page.waitForTimeout(400);
+      const opened = (await view()).sidebar;
+      await back();
+      v = await view();
+      check(`${mode.name} « Retour » avec le menu ouvert : menu fermé, même écran`, opened && !v.sidebar && v.app && v.title === t0, JSON.stringify(v));
+      if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${mode.name}-retour-menu-ferme.png`) });
+    }
+    // Fenêtre ouverte : « Retour » la ferme sans changer d'écran
+    await nav('catalog');
+    const tc = await title();
+    const opener = page.locator('#btn-catalog-starter-packs, #btn-catalog-csv-import').first();
+    if (await opener.count()) {
+      await opener.click();
+      await page.waitForTimeout(500);
+      const opened = (await view()).modal;
+      await back();
+      v = await view();
+      check(`${mode.name} « Retour » avec une fenêtre ouverte : fenêtre fermée, même écran`, opened && !v.modal && v.app && v.title === tc, JSON.stringify(v));
+      // Fenêtre fermée par son bouton : le « Retour » suivant change bien d'écran (aucun appui sans effet)
+      await opener.click();
+      await page.waitForTimeout(500);
+      await page.locator('#modal-close').click();
+      await page.waitForTimeout(500);
+      await back();
+      v = await view();
+      check(`${mode.name} fenêtre fermée par « × » puis « Retour » : écran précédent`, !v.modal && v.app && v.title === t0, JSON.stringify(v));
+    } else check(`${mode.name} « Retour » avec une fenêtre ouverte`, false, 'aucun bouton ouvrant une fenêtre dans Catalogue');
+
+    // Déconnexion : « Retour » ne réaffiche jamais l'application ni ses données
+    await nav('inventory');
+    if (mode.mobile) {
+      await page.locator('#btn-mobile-menu').click();
+      await page.waitForTimeout(400);
+    }
+    await page.locator('#btn-logout').click();
+    await page.waitForSelector('#auth-view:not(.hidden)', { timeout: 30000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    const fuites = [];
+    let sorti = false;
+    for (let i = 0; i < 10 && !sorti; i++) {
+      await back();
+      v = await view();
+      if (!v.onSite) { sorti = true; break; }
+      if (v.app || v.mainText > 0) fuites.push(`appui ${i + 1} : ${JSON.stringify(v)}`);
+    }
+    if (SHOTS && !sorti) await page.screenshot({ path: path.join(SHOTS, `${mode.name}-retour-apres-deconnexion.png`) });
+    check(`${mode.name} « Retour » après déconnexion : ni application ni donnée affichée, puis sortie du site`, fuites.length === 0 && sorti, fuites.join(' | ') || (sorti ? '' : 'toujours sur le site après 10 appuis'));
+    await forward();
+    v = await view();
+    check(`${mode.name} « Avance » après déconnexion : aucune donnée réaffichée`, !v.app && !(v.mainText > 0), JSON.stringify(v));
+    check(`${mode.name} « Retour » : aucune erreur JavaScript`, jsErrors.length === 0, jsErrors.join(' | '));
+    await ctx.close();
+  }
+
+  // 10. Menu QR de la démo (client à table), ordinateur et téléphone 360 px : « Retour » ferme d'abord la fenêtre
+  //     d'options ou le panier, sans vider le panier ; panier fermé par sa croix puis « Retour » : on reste sur le menu.
+  //     Lecture seule : un produit est mis au panier, aucune commande n'est envoyée.
+  for (const mode of MODES) {
+    const ctx = await browser.newContext({ ...mode.ctx, locale: 'fr-FR' });
+    const page = await ctx.newPage();
+    const jsErrors = [];
+    page.on('pageerror', (e) => jsErrors.push(e.message));
+    if (BYPASS) await page.goto(`${BASE}/favicon.svg?x-vercel-protection-bypass=${encodeURIComponent(BYPASS)}&x-vercel-set-bypass-cookie=samesitenone`);
+    else await page.goto('data:text/html,<title>avant</title>');
+    await page.goto(`${BASE}/`, { waitUntil: 'load' });
+    await page.locator('#btn-demo-quickstart').click();
+    await page.waitForSelector('#app-view:not(.hidden) #main-content', { timeout: 90000 });
+    const token = await page.evaluate(async () => {
+      const j = await fetch('/api/qr/tables', { credentials: 'include' }).then((r) => r.json()).catch(() => null);
+      const list = Array.isArray(j?.data) ? j.data : j?.data?.tables || [];
+      const t = list.find((x) => (x.is_active ?? x.isActive) !== false && (x.qr_token || x.qrToken));
+      return t ? t.qr_token || t.qrToken : null;
+    });
+    if (!token) { check(`${mode.name} menu QR : jeton de table de la démo trouvé`, false); await ctx.close(); continue; }
+    await page.goto(`${BASE}/menu/${encodeURIComponent(token)}`, { waitUntil: 'load' });
+    await page.waitForSelector('.add-btn:not([disabled])', { timeout: 30000 });
+    const menuPath = new URL(page.url()).pathname;
+    const st = () => page.evaluate(() => {
+      const open = (id) => !document.getElementById(id)?.classList.contains('hidden');
+      return { path: location.pathname, options: open('modal-product-options'), panier: open('modal-cart-drawer'), articles: (document.getElementById('btn-open-cart')?.innerText || '').replace(/\s+/g, ' ').trim() };
+    }).catch(() => ({ path: 'hors site' }));
+    const back = async () => { await page.goBack({ waitUntil: 'commit', timeout: 15000 }).catch(() => null); await page.waitForTimeout(800); };
+    const shotQr = async (n) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${mode.name}-menu-qr-${n}.png`) }); };
+    // Mise au panier (fenêtre d'options éventuelle : « Retour » la ferme d'abord)
+    await page.locator('.add-btn:not([disabled])').first().click();
+    await page.waitForTimeout(600);
+    let s = await st();
+    if (s.options) {
+      await back();
+      s = await st();
+      check(`${mode.name} menu QR : « Retour » ferme la fenêtre d'options, menu toujours affiché`, s.path === menuPath && !s.options, JSON.stringify(s));
+      await page.locator('.add-btn:not([disabled])').first().click();
+      await page.waitForTimeout(500);
+      await page.locator('#btn-confirm-add-item').click();
+      await page.waitForTimeout(600);
+    }
+    const panierAvant = (await st()).articles;
+    // Panier ouvert : « Retour » le ferme, le panier reste rempli
+    await page.locator('#btn-open-cart').click();
+    await page.waitForTimeout(500);
+    await shotQr('panier-ouvert');
+    const ouvert = (await st()).panier;
+    await back();
+    s = await st();
+    await shotQr('retour-panier-ferme');
+    check(`${mode.name} menu QR : « Retour » avec le panier ouvert le ferme, panier conservé`, ouvert && s.path === menuPath && !s.panier && /^1 article/.test(s.articles) && s.articles === panierAvant, JSON.stringify(s));
+    // Panier fermé par sa croix (2 fois), puis « Retour » : on reste sur le menu, panier conservé
+    for (let i = 0; i < 2; i++) {
+      await page.locator('#btn-open-cart').click();
+      await page.waitForTimeout(400);
+      await page.locator('#btn-close-cart-modal').click();
+      await page.waitForTimeout(400);
+    }
+    await back();
+    s = await st();
+    await shotQr('croix-puis-retour');
+    check(`${mode.name} menu QR : panier fermé par « × » puis « Retour » → toujours sur le menu, panier conservé`, s.path === menuPath && !s.panier && s.articles === panierAvant, JSON.stringify(s));
+    // Le « Retour » suivant quitte le menu (une seule entrée gardée, même après plusieurs ouvertures)
+    await back();
+    s = await st();
+    check(`${mode.name} menu QR : « Retour » suivant quitte le menu (pas d'appuis sans effet)`, s.path !== menuPath, JSON.stringify(s));
+    check(`${mode.name} menu QR : aucune erreur JavaScript`, jsErrors.length === 0, jsErrors.join(' | '));
+    await ctx.close();
+  }
+
   // 6. En-tête : toutes les largeurs de téléphone / tablette, chaque écran du menu (y compris « Plus »)
   const WIDTHS = [320, 360, 390, 412, 768];
   const headerPass = async (space, open) => {

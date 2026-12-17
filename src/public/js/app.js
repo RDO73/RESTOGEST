@@ -496,10 +496,61 @@ function savedRoute() {
   try { return sessionStorage.getItem(ROUTE_KEY); } catch { return null; }
 }
 
+// Historique de l'onglet (bouton « Retour ») : voir js/back-nav.js. Absent (script bloqué), tout fonctionne sans.
+const backNav = window.RgBackNav || null;
+
+// Déconnexion, session expirée ou visiteur : l'application et ses données quittent la page, et l'entrée
+// courante devient l'accueil du site : « Retour » ne peut plus réafficher l'application (téléphone partagé).
 function showAuthView() {
   setSessionHint(false);
+  appShown = false;
   document.getElementById('auth-view').classList.remove('hidden');
   document.getElementById('app-view').classList.add('hidden');
+  const main = document.getElementById('main-content');
+  if (main) main.innerHTML = '';
+  backNav?.replaceScreen({ rg: 'site' });
+}
+
+// « Retour » depuis l'application jusqu'à l'accueil du site : la session reste ouverte (aucune déconnexion,
+// panier et vente en cours conservés) ; « Avance », « Tester la démo » ou « Connexion » y ramènent.
+function showSiteKeepingSession() {
+  document.documentElement.classList.remove('rg-resume');
+  document.getElementById('auth-view').classList.remove('hidden');
+  document.getElementById('app-view').classList.add('hidden');
+}
+
+// Retour dans l'application ouverte depuis l'accueil du site (session toujours valide).
+async function resumeAppFromSite(route) {
+  if (!appDataLoaded) {
+    try {
+      await refreshAllData({ force: true });
+    } catch {
+      // l'écran affichera son propre message d'erreur
+    }
+  }
+  if (!getToken()) return;
+  if (route && canAccessRoute(route)) state.route = route;
+  showAppView();
+}
+
+function handleHistoryScreen(target) {
+  if (target.rg === 'app') {
+    if (!getToken()) return 'skip';
+    const route = target.route && canAccessRoute(target.route) ? target.route : null;
+    if (!appShown) {
+      resumeAppFromSite(route);
+      return 'shown';
+    }
+    if (route && route !== state.route) setRoute(route, { fromHistory: true });
+    return 'shown';
+  }
+  if (target.rg === 'site' && appShown) {
+    appShown = false;
+    showSiteKeepingSession();
+    // Repère de CETTE entrée : une actualisation ici garde l'accueil (et non une visite ordinaire du site).
+    backNav?.replaceScreen({ rg: 'site', keep: true });
+  }
+  return 'shown';
 }
 
 // Étape 3 : barre mobile = 4 rubriques de l'espace (accueil en premier) + « Plus » (menu complet).
@@ -568,7 +619,11 @@ function applyRoleNavigation() {
   if (cashPill) cashPill.classList.toggle('hidden', !can(['cash:read', 'cash:write', 'reports:read']));
 }
 
+let appShown = false;
+let appDataLoaded = false;
 function showAppView() {
+  appShown = true;
+  appDataLoaded = true;
   document.getElementById('auth-modal-backdrop')?.classList.add('hidden');
   document.body.style.overflow = '';
   document.getElementById('auth-view').classList.add('hidden');
@@ -578,20 +633,31 @@ function showAppView() {
   }
   setSessionHint(true);
   rememberRoute(state.route);
+  // Entrée dans l'application : une entrée d'historique au-dessus de l'accueil du site
+  // (sur une entrée déjà « application », après actualisation, elle est seulement mise à jour).
+  const here = backNav?.current();
+  if (backNav) {
+    if (here?.rg === 'app') backNav.replaceScreen({ rg: 'app', route: state.route });
+    else {
+      if (!here) backNav.replaceScreen({ rg: 'site' });
+      backNav.pushScreen({ rg: 'app', route: state.route });
+    }
+  }
   applyRoleNavigation();
   renderChrome();
   renderRoute();
 }
 
-function setRoute(route) {
+function setRoute(route, { fromHistory = false } = {}) {
   if (!canAccessRoute(route)) {
     showToast('Votre rôle ne dispose pas des autorisations pour accéder à cette rubrique.', 'warning');
     return;
   }
   state.route = route;
   rememberRoute(route);
+  toggleSidebar(false); // d'abord : l'entrée du menu ouvert est remplacée par celle du nouvel écran
+  if (!fromHistory) backNav?.pushScreen({ rg: 'app', route });
   applyRoleNavigation();
-  toggleSidebar(false);
   renderChrome();
   renderRoute();
   window.scrollTo({ top: 0, behavior: 'instant' });
@@ -5676,8 +5742,50 @@ async function runQuickDemo() {
 // -------------------------------------------------------------
 // INITIALISATION GLOBALE
 // -------------------------------------------------------------
+function initBackNavigation() {
+  if (!backNav) return;
+  backNav.overlay('app-sidebar', {
+    el: 'app-sidebar',
+    isOpen: () => document.getElementById('app-sidebar')?.classList.contains('open'),
+    close: () => toggleSidebar(false),
+  });
+  backNav.overlay('modal', { el: 'modal-backdrop', close: closeModal });
+  backNav.overlay('auth-modal', {
+    el: 'auth-modal-backdrop',
+    close: () => {
+      document.getElementById('auth-modal-backdrop')?.classList.add('hidden');
+      document.body.style.overflow = '';
+    },
+  });
+  backNav.overlay('lp-drawer', {
+    el: 'lp-mobile-drawer',
+    isOpen: () => document.getElementById('lp-mobile-drawer')?.classList.contains('is-open'),
+    close: () => {
+      document.getElementById('lp-mobile-drawer')?.classList.remove('is-open');
+      document.getElementById('lp-burger')?.setAttribute('aria-expanded', 'false');
+    },
+  });
+  backNav.onScreen(handleHistoryScreen);
+  // Sur l'accueil du site avec une session ouverte (après « Retour ») : « Tester la démo » et « Connexion »
+  // ramènent dans l'espace ouvert au lieu de créer une nouvelle démo ou de redemander le mot de passe.
+  document.addEventListener(
+    'click',
+    (e) => {
+      const trigger = e.target?.closest?.('[data-trigger-demo], #btn-demo-quickstart, [data-open-auth="login"]');
+      if (!trigger || appShown || !getToken()) return;
+      if (!document.getElementById('auth-view')?.contains(trigger)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      document.getElementById('lp-mobile-drawer')?.classList.remove('is-open');
+      resumeAppFromSite(null);
+    },
+    true
+  );
+}
+
 async function init() {
   applyMotionPreference(); // Étape 3B : réglage de l’appareil ou option « Réduire les animations »
+  initBackNavigation();
   setOnUnauthorized((reason) => {
     setToken(null);
     state.user = null;
@@ -6140,8 +6248,14 @@ async function init() {
       if (meRes.data.role) state.role = meRes.data.role;
       state.isDemo = Boolean(meRes.data.isDemo);
       applyMeProfile(meRes.data);
+      // Actualisation sur l'accueil du site atteint par « Retour » : on y reste, la session reste ouverte.
+      if (backNav?.current()?.rg === 'site' && backNav.current().keep === true) {
+        showSiteKeepingSession();
+        return;
+      }
       // Actualisation : retour sur l'écran où l'on était (s'il est toujours permis), sinon l'accueil de l'espace
-      const back = savedRoute();
+      const histRoute = backNav?.current()?.rg === 'app' ? backNav.current().route : null;
+      const back = histRoute || savedRoute();
       state.route = back && !state.mustChangePassword && canAccessRoute(back) ? back : getPreferredRoute();
       await refreshAllData({ force: true });
       showAppView();
