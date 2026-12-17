@@ -1,4 +1,4 @@
-import { withTenantContext } from '../db/tenant-context.js';
+// Base chargée à la demande : importer ce module ne doit pas ouvrir de connexion.
 
 /**
  * Messages des règles métier de la base (RAISE EXCEPTION) reformulés en français simple,
@@ -129,6 +129,7 @@ async function lookupProductNames(auth: any, raw: string): Promise<Names> {
   const names: Names = new Map();
   if (!ids.length || !auth?.companyId) return names;
   try {
+    const { withTenantContext } = await import('../db/tenant-context.js');
     await withTenantContext(auth, async (client) => {
       const r = await client.query(
         'SELECT id::text AS id, name FROM public.products WHERE id = ANY($1::uuid[]) AND company_id = $2',
