@@ -50,6 +50,21 @@ catalogRouter.get('/categories', guard.perm(['catalog:read', 'recipes:read']), a
   }
 });
 
+// Nom de catégorie comparé sans tenir compte des majuscules, des accents ni des espaces au début et à la fin
+// (« plats » = « Plats » = « Plâts  »). Contrôle dans le code : aucune contrainte en base.
+function categoryKey(name: string): string {
+  return name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+}
+async function findCategoryNamed(client: { query: (sql: string, params: unknown[]) => Promise<{ rows: any[] }> }, name: string, exceptId: string | null) {
+  const res = await client.query(`SELECT id, name FROM public.categories WHERE ($1::uuid IS NULL OR id <> $1::uuid)`, [exceptId]);
+  const key = categoryKey(name);
+  return res.rows.find((row) => categoryKey(String(row.name)) === key) || null;
+}
+function categoryExistsBody(existingName: string) {
+  const message = `La catégorie ${existingName.trim()} existe déjà.`;
+  return { success: false, error: { code: 'CATEGORY_NAME_TAKEN', message }, fields: [{ field: 'name', message }] };
+}
+
 catalogRouter.post('/categories', guard.perm('catalog:write'), async (req, res, next) => {
   try {
     const schema = z.object({
@@ -60,6 +75,8 @@ catalogRouter.post('/categories', guard.perm('catalog:write'), async (req, res, 
     const data = schema.parse(req.body);
 
     const category = await withTenantContext(req.auth!, async (client) => {
+      const twin = await findCategoryNamed(client, data.name, null);
+      if (twin) return { twin };
       const result = await client.query(
         `INSERT INTO public.categories (company_id, name, description, color)
          VALUES ($1, $2, $3, $4)
@@ -69,6 +86,10 @@ catalogRouter.post('/categories', guard.perm('catalog:write'), async (req, res, 
       return result.rows[0];
     });
 
+    if ('twin' in category && category.twin) {
+      res.status(409).json(categoryExistsBody(String(category.twin.name)));
+      return;
+    }
     res.status(201).json({ success: true, data: category });
   } catch (error) {
     next(error);
@@ -92,6 +113,10 @@ catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, re
       );
       if (curRes.rows.length === 0) return null;
       const cur = curRes.rows[0];
+      if (data.name !== undefined) {
+        const twin = await findCategoryNamed(client, data.name, categoryId);
+        if (twin) return { twin };
+      }
       const result = await client.query(
         `UPDATE public.categories
          SET name = $2, description = $3, color = $4
@@ -109,6 +134,10 @@ catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, re
 
     if (!updated) {
       res.status(404).json({ success: false, error: 'Catégorie introuvable' });
+      return;
+    }
+    if ('twin' in updated && updated.twin) {
+      res.status(409).json(categoryExistsBody(String(updated.twin.name)));
       return;
     }
 
@@ -151,7 +180,10 @@ catalogRouter.delete('/categories/:id', guard.perm('catalog:delete'), async (req
         success: false,
         error: {
           code: 'CATEGORY_IN_USE',
-          message: `Impossible de supprimer cette catégorie : ${outcome.blockedCount} produit(s) y sont rattaché(s). Déplacez ou archivez-les d’abord.`,
+          message:
+            outcome.blockedCount === 1
+              ? 'Déplacez ou supprimez d’abord le produit de cette catégorie.'
+              : `Déplacez ou supprimez d’abord les ${outcome.blockedCount} produits de cette catégorie.`,
         },
       });
       return;
@@ -871,14 +903,14 @@ catalogRouter.post('/import/commit', guard.perm('catalog:write'), async (req, re
         );
         const catMap = new Map<string, string>();
         for (const c of catRes.rows) {
-          catMap.set(String(c.name || '').trim().toLowerCase(), c.id);
+          catMap.set(categoryKey(String(c.name || '')), c.id);
         }
 
         let createdCategories = 0;
         for (const item of toCreate) {
           let categoryId: string | null = null;
           if (item.category) {
-            const key = item.category.trim().toLowerCase();
+            const key = categoryKey(item.category);
             if (catMap.has(key)) {
               categoryId = catMap.get(key)!;
             } else {
