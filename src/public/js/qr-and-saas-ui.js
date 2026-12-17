@@ -1,4 +1,4 @@
-import { apiFetch, esc, fmtDate, fmtMoney, getToken, showToast } from './api.js';
+import { apiFetch, esc, fmtDate, fmtMoney, getToken, phoneExample, showToast } from './api.js';
 import { renderIllustratedEmptyState, renderKdsWorkflowStripHtml } from './illustrations.js';
 import { describePlanOverages } from './plan-limits.js';
 import { orderAnimations } from './motion.js';
@@ -518,11 +518,11 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
                 <div class="field-row">
                   <div class="field">
                     <label>Téléphone / Contact</label>
-                    <input id="qms-phone" data-field="phone" value="${esc(qrSettings.phone || '')}" placeholder="+221 77 000 00 00" />
+                    <input id="qms-phone" data-field="phone" value="${esc(qrSettings.phone || '')}" placeholder="${esc(phoneExample(state.company))}" />
                   </div>
                   <div class="field">
                     <label>WhatsApp Commandes</label>
-                    <input id="qms-wa" data-field="whatsappPhone" value="${esc(qrSettings.whatsapp_phone || '')}" placeholder="+221 77 000 00 00" />
+                    <input id="qms-wa" data-field="whatsappPhone" value="${esc(qrSettings.whatsapp_phone || state.company?.whatsapp_phone || '')}" placeholder="${esc(phoneExample(state.company))}" />
                   </div>
                 </div>
                 <div class="field">

@@ -129,6 +129,24 @@ export function showToast(message, type = 'info', { force = false } = {}) {
   }, 4500);
 }
 
+// Indicatif et exemple de numéro selon le pays du restaurant (Guinée +224, Sénégal +221).
+const PHONE_FORMATS = {
+  GN: { dial: '+224', example: '+224 622 12 34 56' },
+  SN: { dial: '+221', example: '+221 77 123 45 67' },
+};
+/** Pays du restaurant : code pays s'il est connu, sinon déduit de la devise (GNF → Guinée), Sénégal par défaut. */
+export function countryOf(company) {
+  const code = String(company?.country_code || company?.countryCode || '').toUpperCase();
+  if (PHONE_FORMATS[code]) return code;
+  return String(company?.currency || '').toUpperCase() === 'GNF' ? 'GN' : 'SN';
+}
+export function phoneExample(company) {
+  return PHONE_FORMATS[countryOf(company)].example;
+}
+export function phoneDial(company) {
+  return PHONE_FORMATS[countryOf(company)].dial;
+}
+
 export function fmtMoney(val, currency = 'XOF') {
   const num = Number(val || 0);
   if (Number.isNaN(num)) return `0 ${currency}`;

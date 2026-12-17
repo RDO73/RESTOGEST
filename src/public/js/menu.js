@@ -112,6 +112,13 @@
       renderHeader();
       renderCategories();
       renderProducts();
+      // Exemple de téléphone avec l'indicatif du pays du restaurant (Guinée +224, Sénégal +221)
+      const phoneInput = document.getElementById('cart-customer-phone');
+      if (phoneInput) {
+        const est = state.establishment || {};
+        const guinea = String(est.countryCode || '').toUpperCase() === 'GN' || (!est.countryCode && est.currency === 'GNF');
+        phoneInput.placeholder = guinea ? 'Ex: +224 622 12 34 56' : 'Ex: +221 77 123 45 67';
+      }
       updateCartUI();
 
       const savedTrack = getSavedTrackingToken();

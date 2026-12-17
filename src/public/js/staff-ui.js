@@ -1,4 +1,4 @@
-import { apiFetch, esc, fmtDate, fmtMoney, showToast } from './api.js';
+import { apiFetch, esc, fmtDate, fmtMoney, phoneExample, showToast } from './api.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
 import { setPasswordVisibility } from './password-toggle.js';
 
@@ -938,7 +938,7 @@ export function renderCustomersModule(state, cur, canWrite) {
                 <div class="field-row">
                   <div class="field">
                     <label for="cust-phone">Téléphone</label>
-                    <input id="cust-phone" data-field="phone" placeholder="+221 77 ..." />
+                    <input id="cust-phone" data-field="phone" placeholder="${esc(phoneExample(state.company))}" />
                   </div>
                   <div class="field">
                     <label for="cust-email">E-mail (optionnel)</label>

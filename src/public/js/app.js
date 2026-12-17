@@ -5,6 +5,7 @@ import {
   fmtMoney,
   fmtQty,
   getToken,
+  phoneExample,
   probeServerConnection,
   setOnUnauthorized,
   setToken,
@@ -2713,8 +2714,8 @@ function renderPos() {
                           <input id="deliv-name" data-field="customerName" class="input-inline" placeholder="Nom client" value="${esc(meta.customerName)}" />
                         </div>
                         <div class="field">
-                          <label>Tél WhatsApp (+221 / +224)</label>
-                          <input id="deliv-phone" data-field="customerPhone" class="input-inline" placeholder="+221 77 000 00 00" value="${esc(meta.customerPhone)}" />
+                          <label>Tél WhatsApp</label>
+                          <input id="deliv-phone" data-field="customerPhone" class="input-inline" placeholder="${esc(phoneExample(state.company))}" value="${esc(meta.customerPhone)}" />
                         </div>
                       </div>
                       ${meta.serviceMode === 'delivery'
@@ -5240,7 +5241,7 @@ function renderPurchases() {
               <form id="supplier-create-form" class="form-stack">
                 <div class="field"><label>Nom</label><input id="sup-name" data-field="name" required placeholder="Grands Moulins" /></div>
                 <div class="field-row">
-                  <div class="field"><label>Téléphone</label><input id="sup-phone" data-field="phone" placeholder="+221..." /></div>
+                  <div class="field"><label>Téléphone</label><input id="sup-phone" data-field="phone" placeholder="${esc(phoneExample(state.company))}" /></div>
                   <div class="field"><label>E-mail</label><input id="sup-email" data-field="email" type="email" placeholder="contact@fournisseur.sn" /></div>
                 </div>
                 <div class="field"><label>Adresse</label><input id="sup-addr" data-field="address" placeholder="Zone industrielle" /></div>
@@ -6220,6 +6221,9 @@ async function init() {
     if (curInp && opt?.dataset?.currency) {
       curInp.value = opt.dataset.currency;
     }
+    // Exemple de numéro WhatsApp avec l'indicatif du pays choisi
+    const wa = document.getElementById('reg-whatsapp');
+    if (wa) wa.placeholder = phoneExample({ country_code: sel.value, currency: opt?.dataset?.currency });
   });
 
   document.getElementById('register-form')?.addEventListener('submit', async (e) => {

@@ -114,7 +114,7 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
 
     const payload = await withPublicTransaction(async (client) => {
       const tableRes = await client.query(
-        `SELECT dt.*, c.name AS company_name, c.is_active AS company_is_active, c.currency AS company_currency
+        `SELECT dt.*, c.name AS company_name, c.is_active AS company_is_active, c.currency AS company_currency, c.country_code AS company_country
          FROM public.dining_tables dt
          JOIN public.companies c ON c.id = dt.company_id
          WHERE dt.qr_token = $1`,
@@ -284,6 +284,7 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
           // Les prix sont enregistrés dans la devise de l'entreprise : elle passe avant le réglage du menu,
           // dont la valeur par défaut en base est 'XOF' (même pour un restaurant en GNF).
           currency: table.company_currency || settings.currency || 'XOF',
+          countryCode: table.company_country || null,
           phone: settings.phone || table.company_phone || null,
           whatsappPhone: settings.whatsapp_phone || table.company_phone || null,
           address: settings.address || table.company_address || null,
