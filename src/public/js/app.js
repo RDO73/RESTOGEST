@@ -5172,7 +5172,7 @@ function renderPurchases() {
                             <button type="submit" class="btn btn-outline">+ Ajouter ligne</button>
                           </form>
                           <div class="field-row">
-                            <button id="btn-receive-purch" type="button" class="btn btn-success" ${(ap.items || []).length === 0 ? 'disabled' : ''}>Réceptionner (PMP + Stock)</button>
+                            <button id="btn-receive-purch" type="button" class="btn btn-success" ${(ap.items || []).length === 0 ? 'disabled' : ''}>Réceptionner la marchandise</button>
                             <button id="btn-cancel-purch" type="button" class="btn btn-danger">Annuler</button>
                           </div>`
           : '<p class="muted-text">Commande clôturée — ses lignes sont verrouillées et immuables.</p>'
@@ -5382,16 +5382,24 @@ function bindPurchases() {
     });
   });
 
-  document.getElementById('btn-receive-purch')?.addEventListener('click', async () => {
-    try {
-      const receivedItems = state.activePurchase.items || [];
-      await apiFetch(`/api/purchases/${state.activePurchase.id}/receive`, { method: 'POST' });
-      receivedItems.forEach((it) => mark(`stock-fill:${it.product_id}`)); // jauges qui se remplissent (écran Stocks)
-      showToast('Achat réceptionné : stocks incrémentés et PMP recalculé !', 'success');
-      await refreshAllData();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
+  // Réception définitive (stock et coût moyen mis à jour) : confirmation d'abord. Le traitement lui-même est inchangé.
+  document.getElementById('btn-receive-purch')?.addEventListener('click', () => {
+    const purchase = state.activePurchase;
+    if (!purchase) return;
+    const count = (purchase.items || []).length;
+    confirmActionModal({
+      title: 'Réceptionner la marchandise',
+      message: `Réceptionner cette commande (${count} article${count > 1 ? 's' : ''}, total ${fmtMoney(purchase.total_amount, CURRENCY())}) ? Le stock et le coût moyen seront mis à jour. Cette action est définitive.`,
+      confirmLabel: 'Confirmer',
+      variant: 'success',
+      onConfirm: async () => {
+        const receivedItems = purchase.items || [];
+        await apiFetch(`/api/purchases/${purchase.id}/receive`, { method: 'POST' });
+        receivedItems.forEach((it) => mark(`stock-fill:${it.product_id}`)); // jauges qui se remplissent (écran Stocks)
+        showToast('Achat réceptionné : stocks incrémentés et PMP recalculé !', 'success');
+        await refreshAllData();
+      },
+    });
   });
 
   document.getElementById('btn-cancel-purch')?.addEventListener('click', async () => {
