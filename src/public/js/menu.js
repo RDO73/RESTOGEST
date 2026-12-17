@@ -32,7 +32,8 @@
     const cur = currency || state.establishment?.currency || 'XOF';
     const num = Math.round(Number(amount || 0));
     const formatted = num.toLocaleString('fr-FR');
-    return cur === 'GNF' ? `${formatted} FG` : `${formatted} FCFA`;
+    if (cur === 'GNF') return `${formatted} FG`;
+    return cur === 'XOF' ? `${formatted} FCFA` : `${formatted} ${cur}`;
   }
 
   /**

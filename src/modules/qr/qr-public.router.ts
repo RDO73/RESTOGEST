@@ -281,7 +281,9 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
           welcomeMessage:
             settings.welcome_message ||
             'Bienvenue ! Sélectionnez vos plats, boissons ou pâtisseries et envoyez votre commande en un clic.',
-          currency: settings.currency || 'XOF',
+          // Les prix sont enregistrés dans la devise de l'entreprise : elle passe avant le réglage du menu,
+          // dont la valeur par défaut en base est 'XOF' (même pour un restaurant en GNF).
+          currency: table.company_currency || settings.currency || 'XOF',
           phone: settings.phone || table.company_phone || null,
           whatsappPhone: settings.whatsapp_phone || table.company_phone || null,
           address: settings.address || table.company_address || null,
@@ -777,7 +779,7 @@ qrPublicRouter.get('/orders/:trackingToken', guard.public('suivi de commande QR,
                 qo.created_at, qo.accepted_at, qo.preparing_at, qo.ready_at,
                 qo.served_at, qo.rejected_at, qo.cancelled_at,
                 dt.qr_token AS table_qr_token,
-                c.name AS company_name
+                c.name AS company_name, c.currency AS company_currency
          FROM public.qr_orders qo
          JOIN public.companies c ON c.id = qo.company_id
          LEFT JOIN public.dining_tables dt ON dt.id = qo.table_id
@@ -860,7 +862,7 @@ qrPublicRouter.get('/orders/:trackingToken', guard.public('suivi de commande QR,
         },
         establishment: {
           displayName: settings.display_name || order.company_name,
-          currency: settings.currency || 'XOF',
+          currency: order.company_currency || settings.currency || 'XOF',
           whatsappPhone: settings.whatsapp_phone || null,
           allowCallWaiter: settings.allow_call_waiter !== false,
           allowRequestBill: settings.allow_request_bill !== false,
