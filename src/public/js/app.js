@@ -4716,11 +4716,22 @@ function bindCatalog() {
     btn.addEventListener('click', () => {
       const rec = state.recipes.find((r) => r.id === btn.dataset.editRecipe);
       if (!rec) return;
-      const buildIngRowHtml = (ingId = '', qty = '') => `
-        <div class="field-row rec-edit-ing-row">
+      // Ingrédient archivé (retiré du catalogue) : ligne « Nom (archivé) — à remplacer » au lieu d'une ligne vide.
+      const archivedIng = (ingId) => {
+        if (!ingId) return null;
+        const inList = state.products.find((p) => p.id === ingId);
+        if (inList && inList.is_active !== false) return null;
+        const ing = (rec.ingredients || []).find((i) => i.ingredientId === ingId);
+        return { name: inList?.name || ing?.ingredientName || 'Ingrédient' };
+      };
+      const buildIngRowHtml = (ingId = '', qty = '') => {
+        const archived = archivedIng(ingId);
+        return `
+        <div class="field-row rec-edit-ing-row${archived ? ' rec-ing-archived' : ''}">
           <select class="re-ing-select input-inline" required>
             <option value="">Ingrédient...</option>
-            ${state.products.map((p) => `<option value="${esc(p.id)}" ${p.id === ingId ? 'selected' : ''}>${esc(p.name)} (${esc(p.unit)})</option>`).join('')}
+            ${archived ? `<option value="${esc(ingId)}" selected>${esc(archived.name)} (archivé) — à remplacer</option>` : ''}
+            ${state.products.filter((p) => p.is_active !== false).map((p) => `<option value="${esc(p.id)}" ${p.id === ingId ? 'selected' : ''}>${esc(p.name)} (${esc(p.unit)})</option>`).join('')}
           </select>
           <div style="display:flex;gap:6px;">
             <input class="re-ing-qty input-inline" type="number" step="0.0001" min="0.0001" required value="${esc(qty)}" placeholder="Qté" />
@@ -4728,6 +4739,7 @@ function bindCatalog() {
           </div>
         </div>
       `;
+      };
       openModal(
         `Modifier la recette • ${rec.recipe_name}`,
         `<form id="recipe-edit-form" class="form-stack">
@@ -4808,6 +4820,14 @@ function bindCatalog() {
     btn.addEventListener('click', () => {
       const prodId = btn.dataset.deleteProduct;
       const prodName = btn.dataset.productName || 'ce produit';
+      // Ingrédient d'une recette active : refus avant même de demander (le serveur refuse aussi).
+      const dishes = [...new Set((state.recipes || [])
+        .filter((r) => r.is_active !== false && r.finished_product_id !== prodId && (r.ingredients || []).some((i) => i.ingredientId === prodId))
+        .map((r) => r.product_name || r.recipe_name))];
+      if (dishes.length) {
+        showToast(`Cet ingrédient est utilisé dans : ${dishes.join(', ')}. Remplacez-le dans la recette avant de le supprimer.`, 'warning');
+        return;
+      }
       confirmActionModal({
         title: `Supprimer ${prodName}`,
         message: `Voulez-vous supprimer « ${prodName} » du catalogue actif ? Si ce produit possède déjà un historique de ventes ou de stocks, il sera archivé sans perte d'historique et libérera une place dans votre quota.`,

@@ -319,6 +319,11 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
         const existing = await client.query(`SELECT * FROM public.products WHERE id = $1`, [productId]);
         if (existing.rows.length === 0) return null;
         const cur = existing.rows[0];
+        // Archiver (isActive: false) un ingrédient de recette active : même refus que la suppression.
+        if (data.isActive === false && cur.is_active !== false) {
+          const usedIn = await activeRecipesUsing(client, productId);
+          if (usedIn.length > 0) return { usedIn };
+        }
         const result = await client.query(
           `UPDATE public.products
            SET category_id = $2,
@@ -361,6 +366,10 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
       res.status(404).json({ success: false, error: 'Produit introuvable' });
       return;
     }
+    if (Array.isArray((updated as any).usedIn)) {
+      res.status(409).json(usedInRecipeBody((updated as any).usedIn));
+      return;
+    }
 
     res.json({
       success: true,
@@ -371,6 +380,30 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
     next(error);
   }
 });
+
+// Plats (recettes actives) dont ce produit est un ingrédient : lecture seule.
+async function activeRecipesUsing(client: { query: (sql: string, params: unknown[]) => Promise<{ rows: any[] }> }, productId: string): Promise<string[]> {
+  const res = await client.query(
+    `SELECT DISTINCT COALESCE(fp.name, r.name) AS dish
+     FROM public.recipe_ingredients ri
+     JOIN public.recipes r ON r.id = ri.recipe_id AND r.is_active = TRUE
+     LEFT JOIN public.products fp ON fp.id = r.finished_product_id
+     WHERE ri.ingredient_id = $1 AND r.finished_product_id <> $1
+     ORDER BY 1`,
+    [productId]
+  );
+  return res.rows.map((row) => String(row.dish));
+}
+
+function usedInRecipeBody(dishes: string[]) {
+  return {
+    success: false,
+    error: {
+      code: 'PRODUCT_USED_IN_RECIPE',
+      message: `Cet ingrédient est utilisé dans : ${dishes.join(', ')}. Remplacez-le dans la recette avant de le supprimer.`,
+    },
+  };
+}
 
 catalogRouter.delete('/products/:id', guard.perm('catalog:delete'), async (req, res, next) => {
   try {
@@ -384,6 +417,11 @@ catalogRouter.delete('/products/:id', guard.perm('catalog:delete'), async (req, 
       if (existing.rows.length === 0) {
         return { found: false };
       }
+
+      // Ingrédient d'une recette active : refus (lecture seule), sinon la recette pointerait vers un produit
+      // archivé et la vente du plat pourrait être bloquée. L'écran fait le même contrôle avant d'appeler.
+      const usedIn = await activeRecipesUsing(client, productId);
+      if (usedIn.length > 0) return { found: true, usedIn };
 
       const usageRes = await client.query(
         `SELECT
@@ -431,6 +469,10 @@ catalogRouter.delete('/products/:id', guard.perm('catalog:delete'), async (req, 
       res.status(404).json({ success: false, error: 'Produit introuvable' });
       return;
     }
+    if ('usedIn' in outcome && outcome.usedIn) {
+      res.status(409).json(usedInRecipeBody(outcome.usedIn));
+      return;
+    }
 
     res.json({
       success: true,
@@ -458,6 +500,7 @@ catalogRouter.get('/recipes', guard.perm(['recipes:read', 'catalog:read']), asyn
                   'id', ri.id,
                   'ingredientId', ri.ingredient_id,
                   'ingredientName', ing.name,
+                  'ingredientActive', ing.is_active,
                   'unit', ing.unit,
                   'costPrice', ing.cost_price,
                   'quantityRequired', ri.quantity_required
