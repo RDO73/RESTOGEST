@@ -113,7 +113,12 @@ export function showToast(message, type = 'info', { force = false } = {}) {
   if (!force && (type === 'error' || type === 'warning') && isAlreadyShownInline(message)) return;
   const container = document.getElementById('toast-container');
   if (!container) return;
+  // Un même message déjà à l'écran (double appel, double écouteur) n'est jamais affiché une seconde fois.
+  const text = String(message ?? '');
+  const twin = Array.from(container.children || []).find((t) => !t.classList?.contains('is-leaving') && t.textContent === text && t.dataset?.type === type);
+  if (twin) return;
   const el = document.createElement('div');
+  if (el.dataset) el.dataset.type = type;
   el.className = `toast toast-${type}`;
   el.textContent = message;
   container.appendChild(el);
@@ -122,6 +127,37 @@ export function showToast(message, type = 'info', { force = false } = {}) {
     el.classList.add('is-leaving');
     setTimeout(() => el.remove(), 180);
   }, 4500);
+}
+
+// Nom de poste affiché sans le code technique ajouté en base pour garder des noms uniques
+// (« Caissier (0e0ea7) », « Caissier #0e0ea7-123 » → « Caissier »).
+export function roleLabel(name) {
+  return String(name ?? '')
+    .replace(/\s*#[0-9a-f]{6}-\d{3}$/i, '')
+    .replace(/\s*\([0-9a-f]{6}\)$/i, '')
+    .trim();
+}
+/** Le nom en base portait-il un code (poste aux autorisations personnalisées) ? */
+export function roleIsPersonalized(name) {
+  return roleLabel(name) !== String(name ?? '').trim();
+}
+
+// Indicatif et exemple de numéro selon le pays du restaurant (Guinée +224, Sénégal +221).
+const PHONE_FORMATS = {
+  GN: { dial: '+224', example: '+224 622 12 34 56' },
+  SN: { dial: '+221', example: '+221 77 123 45 67' },
+};
+/** Pays du restaurant : code pays s'il est connu, sinon déduit de la devise (GNF → Guinée), Sénégal par défaut. */
+export function countryOf(company) {
+  const code = String(company?.country_code || company?.countryCode || '').toUpperCase();
+  if (PHONE_FORMATS[code]) return code;
+  return String(company?.currency || '').toUpperCase() === 'GNF' ? 'GN' : 'SN';
+}
+export function phoneExample(company) {
+  return PHONE_FORMATS[countryOf(company)].example;
+}
+export function phoneDial(company) {
+  return PHONE_FORMATS[countryOf(company)].dial;
 }
 
 export function fmtMoney(val, currency = 'XOF') {
@@ -331,5 +367,13 @@ export async function apiFetch(url, options = {}) {
     throw err;
   }
 
+  // Écriture acceptée : l'application libère le formulaire qui vient d'être enregistré (rafraîchissement repris).
+  if (method !== 'GET' && typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('restogest:write-ok'));
+    } catch {
+      // sans effet
+    }
+  }
   return payload;
 }

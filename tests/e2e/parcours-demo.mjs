@@ -486,6 +486,9 @@ try {
     v = await view();
     check(`${mode.name} actualisation sur l'accueil atteint par « Retour » : l'accueil reste affiché`, v.onSite && v.vitrine && !v.app, JSON.stringify(v));
     await forward();
+    // Après l'actualisation, les données de l'espace sont rechargées avant l'affichage (≈ 2,5 s en production)
+    await page.waitForSelector('#app-view:not(.hidden) #main-content', { timeout: 20000 }).catch(() => {});
+    await page.waitForTimeout(600);
     v = await view();
     check(`${mode.name} « Avance » : retour dans l'application, sans nouvelle démo`, v.app && v.title === t0 && demoCalls.length === demosAvant, `${v.title} ; ${demoCalls.length - demosAvant} démo(s) créée(s)`);
 

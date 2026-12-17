@@ -50,6 +50,21 @@ catalogRouter.get('/categories', guard.perm(['catalog:read', 'recipes:read']), a
   }
 });
 
+// Nom de catégorie comparé sans tenir compte des majuscules, des accents ni des espaces au début et à la fin
+// (« plats » = « Plats » = « Plâts  »). Contrôle dans le code : aucune contrainte en base.
+function categoryKey(name: string): string {
+  return name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+}
+async function findCategoryNamed(client: { query: (sql: string, params: unknown[]) => Promise<{ rows: any[] }> }, name: string, exceptId: string | null) {
+  const res = await client.query(`SELECT id, name FROM public.categories WHERE ($1::uuid IS NULL OR id <> $1::uuid)`, [exceptId]);
+  const key = categoryKey(name);
+  return res.rows.find((row) => categoryKey(String(row.name)) === key) || null;
+}
+function categoryExistsBody(existingName: string) {
+  const message = `La catégorie ${existingName.trim()} existe déjà.`;
+  return { success: false, error: { code: 'CATEGORY_NAME_TAKEN', message }, fields: [{ field: 'name', message }] };
+}
+
 catalogRouter.post('/categories', guard.perm('catalog:write'), async (req, res, next) => {
   try {
     const schema = z.object({
@@ -60,6 +75,8 @@ catalogRouter.post('/categories', guard.perm('catalog:write'), async (req, res, 
     const data = schema.parse(req.body);
 
     const category = await withTenantContext(req.auth!, async (client) => {
+      const twin = await findCategoryNamed(client, data.name, null);
+      if (twin) return { twin };
       const result = await client.query(
         `INSERT INTO public.categories (company_id, name, description, color)
          VALUES ($1, $2, $3, $4)
@@ -69,6 +86,10 @@ catalogRouter.post('/categories', guard.perm('catalog:write'), async (req, res, 
       return result.rows[0];
     });
 
+    if ('twin' in category && category.twin) {
+      res.status(409).json(categoryExistsBody(String(category.twin.name)));
+      return;
+    }
     res.status(201).json({ success: true, data: category });
   } catch (error) {
     next(error);
@@ -92,6 +113,10 @@ catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, re
       );
       if (curRes.rows.length === 0) return null;
       const cur = curRes.rows[0];
+      if (data.name !== undefined) {
+        const twin = await findCategoryNamed(client, data.name, categoryId);
+        if (twin) return { twin };
+      }
       const result = await client.query(
         `UPDATE public.categories
          SET name = $2, description = $3, color = $4
@@ -109,6 +134,10 @@ catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, re
 
     if (!updated) {
       res.status(404).json({ success: false, error: 'Catégorie introuvable' });
+      return;
+    }
+    if ('twin' in updated && updated.twin) {
+      res.status(409).json(categoryExistsBody(String(updated.twin.name)));
       return;
     }
 
@@ -151,7 +180,10 @@ catalogRouter.delete('/categories/:id', guard.perm('catalog:delete'), async (req
         success: false,
         error: {
           code: 'CATEGORY_IN_USE',
-          message: `Impossible de supprimer cette catégorie : ${outcome.blockedCount} produit(s) y sont rattaché(s). Déplacez ou archivez-les d’abord.`,
+          message:
+            outcome.blockedCount === 1
+              ? 'Déplacez ou supprimez d’abord le produit de cette catégorie.'
+              : `Déplacez ou supprimez d’abord les ${outcome.blockedCount} produits de cette catégorie.`,
         },
       });
       return;
@@ -319,6 +351,11 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
         const existing = await client.query(`SELECT * FROM public.products WHERE id = $1`, [productId]);
         if (existing.rows.length === 0) return null;
         const cur = existing.rows[0];
+        // Archiver (isActive: false) un ingrédient de recette active : même refus que la suppression.
+        if (data.isActive === false && cur.is_active !== false) {
+          const usedIn = await activeRecipesUsing(client, productId);
+          if (usedIn.length > 0) return { usedIn };
+        }
         const result = await client.query(
           `UPDATE public.products
            SET category_id = $2,
@@ -361,6 +398,10 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
       res.status(404).json({ success: false, error: 'Produit introuvable' });
       return;
     }
+    if (Array.isArray((updated as any).usedIn)) {
+      res.status(409).json(usedInRecipeBody((updated as any).usedIn));
+      return;
+    }
 
     res.json({
       success: true,
@@ -371,6 +412,30 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
     next(error);
   }
 });
+
+// Plats (recettes actives) dont ce produit est un ingrédient : lecture seule.
+async function activeRecipesUsing(client: { query: (sql: string, params: unknown[]) => Promise<{ rows: any[] }> }, productId: string): Promise<string[]> {
+  const res = await client.query(
+    `SELECT DISTINCT COALESCE(fp.name, r.name) AS dish
+     FROM public.recipe_ingredients ri
+     JOIN public.recipes r ON r.id = ri.recipe_id AND r.is_active = TRUE
+     LEFT JOIN public.products fp ON fp.id = r.finished_product_id
+     WHERE ri.ingredient_id = $1 AND r.finished_product_id <> $1
+     ORDER BY 1`,
+    [productId]
+  );
+  return res.rows.map((row) => String(row.dish));
+}
+
+function usedInRecipeBody(dishes: string[]) {
+  return {
+    success: false,
+    error: {
+      code: 'PRODUCT_USED_IN_RECIPE',
+      message: `Cet ingrédient est utilisé dans : ${dishes.join(', ')}. Remplacez-le dans la recette avant de le supprimer.`,
+    },
+  };
+}
 
 catalogRouter.delete('/products/:id', guard.perm('catalog:delete'), async (req, res, next) => {
   try {
@@ -384,6 +449,11 @@ catalogRouter.delete('/products/:id', guard.perm('catalog:delete'), async (req, 
       if (existing.rows.length === 0) {
         return { found: false };
       }
+
+      // Ingrédient d'une recette active : refus (lecture seule), sinon la recette pointerait vers un produit
+      // archivé et la vente du plat pourrait être bloquée. L'écran fait le même contrôle avant d'appeler.
+      const usedIn = await activeRecipesUsing(client, productId);
+      if (usedIn.length > 0) return { found: true, usedIn };
 
       const usageRes = await client.query(
         `SELECT
@@ -431,6 +501,10 @@ catalogRouter.delete('/products/:id', guard.perm('catalog:delete'), async (req, 
       res.status(404).json({ success: false, error: 'Produit introuvable' });
       return;
     }
+    if ('usedIn' in outcome && outcome.usedIn) {
+      res.status(409).json(usedInRecipeBody(outcome.usedIn));
+      return;
+    }
 
     res.json({
       success: true,
@@ -458,6 +532,7 @@ catalogRouter.get('/recipes', guard.perm(['recipes:read', 'catalog:read']), asyn
                   'id', ri.id,
                   'ingredientId', ri.ingredient_id,
                   'ingredientName', ing.name,
+                  'ingredientActive', ing.is_active,
                   'unit', ing.unit,
                   'costPrice', ing.cost_price,
                   'quantityRequired', ri.quantity_required
@@ -828,14 +903,14 @@ catalogRouter.post('/import/commit', guard.perm('catalog:write'), async (req, re
         );
         const catMap = new Map<string, string>();
         for (const c of catRes.rows) {
-          catMap.set(String(c.name || '').trim().toLowerCase(), c.id);
+          catMap.set(categoryKey(String(c.name || '')), c.id);
         }
 
         let createdCategories = 0;
         for (const item of toCreate) {
           let categoryId: string | null = null;
           if (item.category) {
-            const key = item.category.trim().toLowerCase();
+            const key = categoryKey(item.category);
             if (catMap.has(key)) {
               categoryId = catMap.get(key)!;
             } else {

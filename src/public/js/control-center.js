@@ -1,7 +1,8 @@
 // Étape 3, partie A — vue d'ensemble, finances, historique, « Mon compte », mot de passe obligatoire
 // et centre de contrôle de l'équipe. Toutes les décisions d'accès restent celles du serveur : ce module
 // n'affiche que ce que l'API renvoie (portée, groupes, établissements).
-import { apiFetch, esc, fmtDate, fmtMoney, showToast } from './api.js';
+import { apiFetch, esc, fmtDate, fmtMoney, roleLabel, showToast } from './api.js';
+import { fieldLabel, valueLabel } from './labels.js';
 import { skeletonHtml, reducedByDevice, reducedByUser, setReduceMotion } from './motion.js';
 
 // -------------------------------------------------------------
@@ -306,40 +307,7 @@ const ROLE_CODE_LABELS = {
   floor_manager: 'Chef de salle',
   custom: 'Personnalisé',
 };
-const DETAIL_LABELS = {
-  status: 'Statut',
-  reason: 'Motif',
-  role: 'Poste',
-  roleName: 'Poste',
-  role_name: 'Poste',
-  roleCode: 'Poste',
-  role_code: 'Poste',
-  is_primary: 'Poste principal',
-  subtotal: 'Sous-total',
-  tax_amount: 'Taxes',
-  change_amount: 'Monnaie rendue',
-  tendered_amount: 'Montant reçu',
-  payment_method: 'Moyen de paiement',
-  opening_amount: 'Fond de caisse',
-  closing_amount: 'Montant de clôture',
-  self: 'Son propre compte',
-  establishments: 'Établissements',
-  permissions: 'Droits',
-  grant: 'Droits ajoutés',
-  deny: 'Droits retirés',
-  max_discount_pct: 'Plafond de remise (%)',
-  maxDiscountPct: 'Plafond de remise (%)',
-  is_active: 'Actif',
-  scope: 'Portée',
-  count: 'Nombre',
-  wasTemporary: 'Mot de passe provisoire',
-  name: 'Nom',
-  full_name: 'Nom',
-  unit_price: 'Prix unitaire',
-  total_amount: 'Montant total',
-  amount: 'Montant',
-  discount_amount: 'Remise',
-};
+// Noms de champs et valeurs : table de traduction unique (js/labels.js).
 
 function auditQuery(filters, extra = {}) {
   const qs = new URLSearchParams();
@@ -372,7 +340,6 @@ async function loadAudit(state, h, { append = false } = {}) {
   }
 }
 
-const VALUE_LABELS = { establishment: 'établissement', organization: 'organisation', completed: 'validée', pending: 'en attente', cancelled: 'annulée', cash: 'espèces' };
 
 function fmtDetail(obj) {
   if (!obj) return '';
@@ -382,13 +349,14 @@ function fmtDetail(obj) {
     .filter(([k]) => !(hasRoleName && /^role_?code$/i.test(k)))
     .map(([k, v]) => {
       let val = v;
-      if (Array.isArray(v)) val = v.join(', ');
+      if (Array.isArray(v)) val = (/role/i.test(k) ? v.map((x) => roleLabel(x)) : v).join(', ');
       else if (v && typeof v === 'object') val = Object.keys(v).filter((x) => v[x] === true).join(', ') || JSON.stringify(v);
       else if (/^role(_?code)?$/i.test(k) && ROLE_CODE_LABELS[v]) val = ROLE_CODE_LABELS[v];
-      else if (typeof v === 'string' && VALUE_LABELS[v]) val = VALUE_LABELS[v];
+      else if (/role_?name/i.test(k) && typeof v === 'string') val = roleLabel(v);
+      else if (typeof v === 'string') val = valueLabel(v);
       else if (v === true) val = 'oui';
       else if (v === false) val = 'non';
-      return `<span class="cc-detail"><em>${esc(DETAIL_LABELS[k] || k)}</em> ${esc(val ?? '—')}</span>`;
+      return `<span class="cc-detail"><em>${esc(fieldLabel(k))}</em> ${esc(val ?? '—')}</span>`;
     })
     .join(' ');
 }
@@ -571,7 +539,7 @@ export function renderAccount(state) {
           <dt>Nom</dt><dd>${esc(state.user?.full_name || '—')}</dd>
           <dt>E-mail</dt><dd>${esc(state.user?.email || '—')}</dd>
           <dt>Espace</dt><dd>${esc(state.spaceLabel || '—')}</dd>
-          <dt>Poste${roles.length > 1 ? 's' : ''}</dt><dd>${roles.length ? roles.map((r) => `${esc(r.name)}${r.isPrimary && roles.length > 1 ? ' (principal)' : ''}`).join(', ') : esc(state.role?.name || '—')}</dd>
+          <dt>Poste${roles.length > 1 ? 's' : ''}</dt><dd>${roles.length ? roles.map((r) => `${esc(roleLabel(r.name))}${r.isPrimary && roles.length > 1 ? ' (principal)' : ''}`).join(', ') : esc(state.role?.name || '—')}</dd>
           <dt>Établissement</dt><dd>${esc(state.company?.name || '—')}</dd>
         </dl>
       </div>
@@ -671,7 +639,7 @@ function renderSecurityTab(state) {
             ${members
               .map(
                 (m) => `<tr>
-              <td data-label="Personne"><strong>${esc(m.fullName)}</strong><div class="muted-text" style="font-size:12px;">${esc(m.roleName || '')}</div></td>
+              <td data-label="Personne"><strong>${esc(m.fullName)}</strong><div class="muted-text" style="font-size:12px;">${esc(roleLabel(m.roleName || ''))}</div></td>
               <td data-label="Statut">${m.isActive ? '<span class="status-pill status-open">Actif</span>' : '<span class="status-pill status-closed">Suspendu</span>'}${m.mustChangePassword ? ' <span class="status-pill status-pending">Mot de passe provisoire</span>' : ''}</td>
               <td data-label="Code PIN">${m.hasPin ? `Défini${m.pinUpdatedAt ? ` le ${esc(fmtDate(m.pinUpdatedAt))}` : ''}` : '<span class="muted-text">Aucun</span>'}</td>
               <td data-label="Actions"><button type="button" class="btn btn-outline btn-sm" data-cc-sessions="${esc(m.id)}" data-cc-name="${esc(m.fullName)}">Sessions</button></td>
@@ -713,7 +681,7 @@ function renderAssignmentsTab(state) {
                     .map(
                       (m) => `<tr>
                   <td data-label="Personne"><strong>${esc(m.fullName)}</strong></td>
-                  <td data-label="Poste ici">${esc(m.roleName || '—')}</td>
+                  <td data-label="Poste ici">${esc(m.roleName ? roleLabel(m.roleName) : '—')}</td>
                   <td data-label="Actions"><button type="button" class="btn btn-outline btn-sm" data-cc-assign="${esc(m.id)}" data-cc-name="${esc(m.fullName)}">Gérer les établissements</button></td>
                 </tr>`
                     )

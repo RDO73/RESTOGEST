@@ -1,4 +1,5 @@
-import { apiFetch, esc, fmtDate, fmtMoney, getToken, showToast } from './api.js';
+import { apiFetch, esc, fmtDate, fmtMoney, getToken, phoneExample, showToast } from './api.js';
+import { valueLabel } from './labels.js';
 import { renderIllustratedEmptyState, renderKdsWorkflowStripHtml } from './illustrations.js';
 import { describePlanOverages } from './plan-limits.js';
 import { orderAnimations } from './motion.js';
@@ -518,11 +519,11 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
                 <div class="field-row">
                   <div class="field">
                     <label>Téléphone / Contact</label>
-                    <input id="qms-phone" data-field="phone" value="${esc(qrSettings.phone || '')}" placeholder="+221 77 000 00 00" />
+                    <input id="qms-phone" data-field="phone" value="${esc(qrSettings.phone || '')}" placeholder="${esc(phoneExample(state.company))}" />
                   </div>
                   <div class="field">
                     <label>WhatsApp Commandes</label>
-                    <input id="qms-wa" data-field="whatsappPhone" value="${esc(qrSettings.whatsapp_phone || '')}" placeholder="+221 77 000 00 00" />
+                    <input id="qms-wa" data-field="whatsappPhone" value="${esc(qrSettings.whatsapp_phone || state.company?.whatsapp_phone || '')}" placeholder="${esc(phoneExample(state.company))}" />
                   </div>
                 </div>
                 <div class="field">
@@ -1802,7 +1803,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
                 : 'status-closed';
           return `<tr>
                           <td class="mono"><strong>${esc(tx.transaction_ref)}</strong><div class="muted-text" style="font-size:10px;">${esc(fmtDate(tx.created_at))}</div></td>
-                          <td>${esc(tx.plan_code)} (${esc(tx.billing_period)})</td>
+                          <td>${esc(tx.plan_code)} (${esc(valueLabel(tx.billing_period))})</td>
                           <td class="mono">${esc(fmtMoney(tx.gross_amount, tx.currency))}</td>
                           <td><span class="status-pill ${txPillClass}">${esc(txStatusLabel)}</span></td>
                           <td>${inv ? `<button type="button" class="btn btn-outline btn-sm" data-print-saas-inv="${esc(inv.id)}">🖨️ Facture</button>` : '<span class="muted-text">—</span>'}</td>
@@ -2295,7 +2296,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
             (tx) => `<tr>
                               <td class="mono"><strong>${esc(tx.transaction_ref)}</strong><div class="muted-text" style="font-size:10px;">${esc(fmtDate(tx.created_at))}</div></td>
                               <td><strong>${esc(tx.company_name)}</strong><div class="muted-text" style="font-size:11px;">${esc(tx.country_code || 'SN')} • ${esc(tx.payer_phone || '')}</div></td>
-                              <td>${esc(tx.plan_code)} (${esc(tx.billing_period)})</td>
+                              <td>${esc(tx.plan_code)} (${esc(valueLabel(tx.billing_period))})</td>
                               <td class="mono">
                                 <strong>${esc(fmtMoney(tx.gross_amount, tx.currency))}</strong>
                                 <div class="muted-text" style="font-size:10px;">Net: ${esc(fmtMoney(tx.net_expected_amount, tx.currency))}</div>

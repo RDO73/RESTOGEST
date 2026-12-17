@@ -5,7 +5,9 @@ import {
   fmtMoney,
   fmtQty,
   getToken,
+  phoneExample,
   probeServerConnection,
+  roleLabel,
   setOnUnauthorized,
   setToken,
   showToast,
@@ -28,6 +30,7 @@ import {
   bindCustomersModule,
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
+import { valueLabel } from './labels.js';
 import { applyMotionPreference, mark, take, onEnter, setEntering, countUpAll, fadeIn, noteOrderChanges } from './motion.js';
 import {
   renderOverview,
@@ -303,7 +306,58 @@ async function withFormSubmit(form, task) {
   }
 }
 
+// Saisie non enregistrée : une case d'un formulaire de l'écran, modifiée par la personne (événement réel,
+// pas une valeur posée par le code) et différente de sa valeur affichée au rendu. Le rafraîchissement
+// automatique ne redessine pas l'écran tant qu'il en reste une ; après un enregistrement (écran redessiné)
+// ou « Annuler » (formulaire remis à zéro ou masqué), il reprend normalement.
+const touchedFields = new WeakSet();
+document.addEventListener(
+  'input',
+  (e) => { if (e.isTrusted && e.target?.form) touchedFields.add(e.target); },
+  true
+);
+document.addEventListener(
+  'change',
+  (e) => { if (e.isTrusted && e.target?.form) touchedFields.add(e.target); },
+  true
+);
+// Formulaire envoyé puis accepté par le serveur : ses cases ne comptent plus comme saisie en cours.
+let lastSubmittedForm = null;
+document.addEventListener('submit', (e) => { lastSubmittedForm = e.target; }, true);
+window.addEventListener('restogest:write-ok', () => {
+  if (!lastSubmittedForm) return;
+  for (const el of lastSubmittedForm.elements || []) touchedFields.delete(el);
+  lastSubmittedForm = null;
+});
+function fieldDiffersFromRender(el) {
+  if (el.tagName === 'SELECT') {
+    const opts = [...el.options];
+    let def = opts.findIndex((o) => o.defaultSelected);
+    if (def === -1) def = el.multiple ? -1 : 0;
+    if (el.multiple) return opts.some((o) => o.selected !== o.defaultSelected);
+    return el.selectedIndex !== def;
+  }
+  if (el.type === 'checkbox' || el.type === 'radio') return el.checked !== el.defaultChecked;
+  if (el.type === 'file') return el.files && el.files.length > 0;
+  return el.value !== el.defaultValue;
+}
+function hasUnsavedFormInput() {
+  const main = document.getElementById('main-content');
+  if (!main) return false;
+  for (const form of main.querySelectorAll('form')) {
+    if (form.matches('.cc-filters, [data-refresh-ok]')) continue; // filtres : appliqués aussitôt
+    if (!form.getClientRects().length) continue; // formulaire masqué (« Annuler »)
+    for (const el of form.elements) {
+      if (!touchedFields.has(el) || el.disabled) continue;
+      if (el.type === 'search' || el.type === 'hidden') continue;
+      if (fieldDiffersFromRender(el)) return true;
+    }
+  }
+  return false;
+}
+
 function isUserActivelyEditingForm() {
+  if (hasUnsavedFormInput()) return true;
   const active = document.activeElement;
   if (!active) return false;
   const main = document.getElementById('main-content');
@@ -315,23 +369,7 @@ function isUserActivelyEditingForm() {
 const CURRENCY = () => state.company?.currency || state.subscriptionData?.settings?.currency || state.subscriptionData?.company?.currency || 'XOF';
 
 function statusBadge(status) {
-  const labels = {
-    open: 'Ouverte',
-    closed: 'Clôturée',
-    pending: 'En attente',
-    pending_payment: 'Paiement en attente',
-    completed: 'Validée',
-    cancelled: 'Annulée',
-    ordered: 'Commandée',
-    received: 'Réceptionnée',
-    draft: 'Brouillon',
-    trial: 'Essai gratuit',
-    active: 'Actif',
-    past_due: 'Impayé',
-    expired: 'Expiré',
-    suspended: 'Suspendu',
-  };
-  return `<span class="status-pill status-${esc(status)}">${esc(labels[status] || status)}</span>`;
+  return `<span class="status-pill status-${esc(status)}">${esc(valueLabel(status))}</span>`;
 }
 
 function methodLabel(m, ref = '') {
@@ -759,7 +797,7 @@ function renderChrome() {
     document.getElementById('user-email').textContent = state.user.email;
     const roleBadgeEl = document.getElementById('user-role-badge');
     if (roleBadgeEl) {
-      const roleName = state.role?.name || 'Propriétaire';
+      const roleName = roleLabel(state.role?.name) || 'Propriétaire';
       roleBadgeEl.textContent = state.spaceLabel && state.spaceLabel !== roleName ? `Espace ${state.spaceLabel} · ${roleName}` : roleName;
     }
     const initials = (state.user.full_name || 'RG')
@@ -2662,8 +2700,8 @@ function renderPos() {
                           <input id="deliv-name" data-field="customerName" class="input-inline" placeholder="Nom client" value="${esc(meta.customerName)}" />
                         </div>
                         <div class="field">
-                          <label>Tél WhatsApp (+221 / +224)</label>
-                          <input id="deliv-phone" data-field="customerPhone" class="input-inline" placeholder="+221 77 000 00 00" value="${esc(meta.customerPhone)}" />
+                          <label>Tél WhatsApp</label>
+                          <input id="deliv-phone" data-field="customerPhone" class="input-inline" placeholder="${esc(phoneExample(state.company))}" value="${esc(meta.customerPhone)}" />
                         </div>
                       </div>
                       ${meta.serviceMode === 'delivery'
@@ -3940,7 +3978,7 @@ function renderCatalog() {
                   <label>Produit fini</label>
                   <select id="rec-finished" data-field="finishedProductId" required>
                     <option value="">Choisir un produit...</option>
-                    ${state.products.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(fmtTrackingLabel(p.inventory_tracking))})</option>`).join('')}
+                    ${state.products.filter(isRecipeDishCandidate).map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(fmtTrackingLabel(p.inventory_tracking))})</option>`).join('')}
                   </select>
                 </div>
                 <div class="field-row">
@@ -3997,6 +4035,26 @@ function renderCatalog() {
   `;
 }
 
+// Listes du formulaire Recettes : « Produit fini » = plats vendus par recette ou produits finis / semi-finis
+// (jamais les matières premières) ; ingrédients = matières premières et semi-finis, jamais le plat lui-même.
+function isRecipeDishCandidate(p) {
+  if (p.is_active === false) return false;
+  if (p.inventory_tracking === 'recipe_on_sale') return true;
+  return p.product_type === 'finished_good' || p.product_type === 'semi_finished';
+}
+function isRecipeIngredientCandidate(p, dishId) {
+  if (p.is_active === false || (dishId && p.id === dishId)) return false;
+  return p.product_type === 'raw_material' || p.product_type === 'semi_finished';
+}
+function recipeIngredientOptions(dishId, selectedId = '') {
+  const list = state.products.filter((p) => isRecipeIngredientCandidate(p, dishId));
+  // Ingrédient déjà présent dans une recette existante mais hors de la liste (autre type) : conservé tel quel.
+  const extra = selectedId && !list.some((p) => p.id === selectedId) ? state.products.find((p) => p.id === selectedId && p.is_active !== false) : null;
+  return [...(extra ? [extra] : []), ...list]
+    .map((p) => `<option value="${esc(p.id)}" ${p.id === selectedId ? 'selected' : ''}>${esc(p.name)} (${esc(p.unit)})</option>`)
+    .join('');
+}
+
 function addRecipeIngredientRow() {
   const container = document.getElementById('recipe-ing-rows');
   if (!container) return;
@@ -4005,7 +4063,7 @@ function addRecipeIngredientRow() {
   row.innerHTML = `
     <select class="ing-select input-inline" required>
       <option value="">Ingrédient...</option>
-      ${state.products.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.unit)})</option>`).join('')}
+      ${recipeIngredientOptions(document.getElementById('rec-finished')?.value || '')}
     </select>
     <div style="display:flex;gap:6px;">
       <input class="ing-qty input-inline" type="number" step="0.0001" min="0.0001" required placeholder="Qté requise" />
@@ -4665,11 +4723,22 @@ function bindCatalog() {
     btn.addEventListener('click', () => {
       const rec = state.recipes.find((r) => r.id === btn.dataset.editRecipe);
       if (!rec) return;
-      const buildIngRowHtml = (ingId = '', qty = '') => `
-        <div class="field-row rec-edit-ing-row">
+      // Ingrédient archivé (retiré du catalogue) : ligne « Nom (archivé) — à remplacer » au lieu d'une ligne vide.
+      const archivedIng = (ingId) => {
+        if (!ingId) return null;
+        const inList = state.products.find((p) => p.id === ingId);
+        if (inList && inList.is_active !== false) return null;
+        const ing = (rec.ingredients || []).find((i) => i.ingredientId === ingId);
+        return { name: inList?.name || ing?.ingredientName || 'Ingrédient' };
+      };
+      const buildIngRowHtml = (ingId = '', qty = '') => {
+        const archived = archivedIng(ingId);
+        return `
+        <div class="field-row rec-edit-ing-row${archived ? ' rec-ing-archived' : ''}">
           <select class="re-ing-select input-inline" required>
             <option value="">Ingrédient...</option>
-            ${state.products.map((p) => `<option value="${esc(p.id)}" ${p.id === ingId ? 'selected' : ''}>${esc(p.name)} (${esc(p.unit)})</option>`).join('')}
+            ${archived ? `<option value="${esc(ingId)}" selected>${esc(archived.name)} (archivé) — à remplacer</option>` : ''}
+            ${recipeIngredientOptions(rec.finished_product_id, archived ? '' : ingId)}
           </select>
           <div style="display:flex;gap:6px;">
             <input class="re-ing-qty input-inline" type="number" step="0.0001" min="0.0001" required value="${esc(qty)}" placeholder="Qté" />
@@ -4677,6 +4746,7 @@ function bindCatalog() {
           </div>
         </div>
       `;
+      };
       openModal(
         `Modifier la recette • ${rec.recipe_name}`,
         `<form id="recipe-edit-form" class="form-stack">
@@ -4757,6 +4827,14 @@ function bindCatalog() {
     btn.addEventListener('click', () => {
       const prodId = btn.dataset.deleteProduct;
       const prodName = btn.dataset.productName || 'ce produit';
+      // Ingrédient d'une recette active : refus avant même de demander (le serveur refuse aussi).
+      const dishes = [...new Set((state.recipes || [])
+        .filter((r) => r.is_active !== false && r.finished_product_id !== prodId && (r.ingredients || []).some((i) => i.ingredientId === prodId))
+        .map((r) => r.product_name || r.recipe_name))];
+      if (dishes.length) {
+        showToast(`Cet ingrédient est utilisé dans : ${dishes.join(', ')}. Remplacez-le dans la recette avant de le supprimer.`, 'warning');
+        return;
+      }
       confirmActionModal({
         title: `Supprimer ${prodName}`,
         message: `Voulez-vous supprimer « ${prodName} » du catalogue actif ? Si ce produit possède déjà un historique de ventes ou de stocks, il sera archivé sans perte d'historique et libérera une place dans votre quota.`,
@@ -4774,6 +4852,15 @@ function bindCatalog() {
   if (document.getElementById('recipe-ing-rows')) {
     addRecipeIngredientRow();
     document.getElementById('btn-add-ing-row')?.addEventListener('click', addRecipeIngredientRow);
+    // Plat choisi : il disparaît des listes d'ingrédients (les autres choix sont conservés).
+    document.getElementById('rec-finished')?.addEventListener('change', (e) => {
+      const dishId = e.target.value;
+      document.querySelectorAll('.recipe-ing-row .ing-select').forEach((sel) => {
+        const keep = sel.value === dishId ? '' : sel.value;
+        sel.innerHTML = `<option value="">Ingrédient...</option>${recipeIngredientOptions(dishId, keep)}`;
+        sel.value = keep;
+      });
+    });
     document.getElementById('recipe-create-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
@@ -4781,6 +4868,10 @@ function bindCatalog() {
           ingredientId: row.querySelector('.ing-select').value,
           quantityRequired: parseFloat(row.querySelector('.ing-qty').value),
         }));
+        if (ingredients.some((i) => i.ingredientId === document.getElementById('rec-finished').value)) {
+          showToast('Un plat ne peut pas être son propre ingrédient.', 'error');
+          return;
+        }
         await apiFetch('/api/catalog/recipes', {
           method: 'POST',
           body: {
@@ -5121,7 +5212,7 @@ function renderPurchases() {
                             <button type="submit" class="btn btn-outline">+ Ajouter ligne</button>
                           </form>
                           <div class="field-row">
-                            <button id="btn-receive-purch" type="button" class="btn btn-success" ${(ap.items || []).length === 0 ? 'disabled' : ''}>Réceptionner (PMP + Stock)</button>
+                            <button id="btn-receive-purch" type="button" class="btn btn-success" ${(ap.items || []).length === 0 ? 'disabled' : ''}>Réceptionner la marchandise</button>
                             <button id="btn-cancel-purch" type="button" class="btn btn-danger">Annuler</button>
                           </div>`
           : '<p class="muted-text">Commande clôturée — ses lignes sont verrouillées et immuables.</p>'
@@ -5136,7 +5227,7 @@ function renderPurchases() {
               <form id="supplier-create-form" class="form-stack">
                 <div class="field"><label>Nom</label><input id="sup-name" data-field="name" required placeholder="Grands Moulins" /></div>
                 <div class="field-row">
-                  <div class="field"><label>Téléphone</label><input id="sup-phone" data-field="phone" placeholder="+221..." /></div>
+                  <div class="field"><label>Téléphone</label><input id="sup-phone" data-field="phone" placeholder="${esc(phoneExample(state.company))}" /></div>
                   <div class="field"><label>E-mail</label><input id="sup-email" data-field="email" type="email" placeholder="contact@fournisseur.sn" /></div>
                 </div>
                 <div class="field"><label>Adresse</label><input id="sup-addr" data-field="address" placeholder="Zone industrielle" /></div>
@@ -5331,16 +5422,24 @@ function bindPurchases() {
     });
   });
 
-  document.getElementById('btn-receive-purch')?.addEventListener('click', async () => {
-    try {
-      const receivedItems = state.activePurchase.items || [];
-      await apiFetch(`/api/purchases/${state.activePurchase.id}/receive`, { method: 'POST' });
-      receivedItems.forEach((it) => mark(`stock-fill:${it.product_id}`)); // jauges qui se remplissent (écran Stocks)
-      showToast('Achat réceptionné : stocks incrémentés et PMP recalculé !', 'success');
-      await refreshAllData();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
+  // Réception définitive (stock et coût moyen mis à jour) : confirmation d'abord. Le traitement lui-même est inchangé.
+  document.getElementById('btn-receive-purch')?.addEventListener('click', () => {
+    const purchase = state.activePurchase;
+    if (!purchase) return;
+    const count = (purchase.items || []).length;
+    confirmActionModal({
+      title: 'Réceptionner la marchandise',
+      message: `Réceptionner cette commande (${count} article${count > 1 ? 's' : ''}, total ${fmtMoney(purchase.total_amount, CURRENCY())}) ? Le stock et le coût moyen seront mis à jour. Cette action est définitive.`,
+      confirmLabel: 'Confirmer',
+      variant: 'success',
+      onConfirm: async () => {
+        const receivedItems = purchase.items || [];
+        await apiFetch(`/api/purchases/${purchase.id}/receive`, { method: 'POST' });
+        receivedItems.forEach((it) => mark(`stock-fill:${it.product_id}`)); // jauges qui se remplissent (écran Stocks)
+        showToast('Achat réceptionné : stocks incrémentés et PMP recalculé !', 'success');
+        await refreshAllData();
+      },
+    });
   });
 
   document.getElementById('btn-cancel-purch')?.addEventListener('click', async () => {
@@ -5897,7 +5996,7 @@ async function init() {
               ${members
                 .map(
                   (m) =>
-                    `<option value="${esc(m.id)}" ${m.isLocked ? 'disabled' : ''}>${esc(m.fullName)} — ${esc(m.roleName)}${m.isLocked ? ' (Bloqué 5 min)' : ''}</option>`
+                    `<option value="${esc(m.id)}" ${m.isLocked ? 'disabled' : ''}>${esc(m.fullName)} — ${esc(roleLabel(m.roleName))}${m.isLocked ? ' (Bloqué 5 min)' : ''}</option>`
                 )
                 .join('')}
             </select>
@@ -6108,6 +6207,9 @@ async function init() {
     if (curInp && opt?.dataset?.currency) {
       curInp.value = opt.dataset.currency;
     }
+    // Exemple de numéro WhatsApp avec l'indicatif du pays choisi
+    const wa = document.getElementById('reg-whatsapp');
+    if (wa) wa.placeholder = phoneExample({ country_code: sel.value, currency: opt?.dataset?.currency });
   });
 
   document.getElementById('register-form')?.addEventListener('submit', async (e) => {

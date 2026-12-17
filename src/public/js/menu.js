@@ -32,7 +32,8 @@
     const cur = currency || state.establishment?.currency || 'XOF';
     const num = Math.round(Number(amount || 0));
     const formatted = num.toLocaleString('fr-FR');
-    return cur === 'GNF' ? `${formatted} FG` : `${formatted} FCFA`;
+    if (cur === 'GNF') return `${formatted} FG`;
+    return cur === 'XOF' ? `${formatted} FCFA` : `${formatted} ${cur}`;
   }
 
   /**
@@ -111,6 +112,13 @@
       renderHeader();
       renderCategories();
       renderProducts();
+      // Exemple de téléphone avec l'indicatif du pays du restaurant (Guinée +224, Sénégal +221)
+      const phoneInput = document.getElementById('cart-customer-phone');
+      if (phoneInput) {
+        const est = state.establishment || {};
+        const guinea = String(est.countryCode || '').toUpperCase() === 'GN' || (!est.countryCode && est.currency === 'GNF');
+        phoneInput.placeholder = guinea ? 'Ex: +224 622 12 34 56' : 'Ex: +221 77 123 45 67';
+      }
       updateCartUI();
 
       const savedTrack = getSavedTrackingToken();

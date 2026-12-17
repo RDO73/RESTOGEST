@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 import { describeErrorForLog, isConnectionLossError } from '../db/pg-resilience.js';
+import { friendlyBusinessMessage, isRewritableBusinessMessage, rewriteBusinessMessage } from './business-messages.js';
 
 /** Contraintes d'unicité de la base → champ du formulaire concerné et message en français clair. */
 const UNIQUE_CONSTRAINT_FIELDS: Record<string, { field: string; message: string }> = {
@@ -24,7 +25,8 @@ const P0001_FIELD_PATTERNS: Array<{ pattern: RegExp; field: string; message?: st
   { pattern: /Quantité reçue invalide/i, field: 'quantity' },
   { pattern: /Remise supérieure au sous-total/i, field: 'discountAmount', message: 'La remise ne peut pas dépasser le sous-total des articles.' },
   { pattern: /Paiement insuffisant/i, field: 'amount' },
-  { pattern: /ne peut être son propre ingrédient|Cycle de recette interdit/i, field: 'ingredientId' },
+  { pattern: /ne peut être son propre ingrédient/i, field: 'ingredientId', message: 'Un plat ne peut pas être son propre ingrédient.' },
+  { pattern: /Cycle de recette interdit/i, field: 'ingredientId' },
 ];
 
 export function errorHandler(
@@ -168,14 +170,25 @@ export function errorHandler(
         }
         {
           // Règle métier liée à une saisie précise → rattachée au champ (ajout ; forme historique conservée).
-          const hit = P0001_FIELD_PATTERNS.find((p) => p.pattern.test(err.message || ''));
-          res.status(422).json({
-            success: false,
-            error: 'Règle métier non satisfaite',
-            message: err.message,
-            code: 'BUSINESS_RULE',
-            ...(hit ? { fields: [{ field: hit.field, message: hit.message || err.message }] } : {}),
-          });
+          const raw = String(err.message || '');
+          const hit = P0001_FIELD_PATTERNS.find((p) => p.pattern.test(raw));
+          const send = (friendly: string | null) => {
+            if (res.headersSent) return;
+            // Message reformulé (sans identifiant technique, nom du produit à la place) quand il existe.
+            const message = hit?.message || friendly || raw;
+            res.status(422).json({
+              success: false,
+              error: 'Règle métier non satisfaite',
+              message,
+              code: 'BUSINESS_RULE',
+              ...(hit ? { fields: [{ field: hit.field, message }] } : {}),
+            });
+          };
+          if (hit?.message || !isRewritableBusinessMessage(raw)) {
+            send(null);
+          } else {
+            friendlyBusinessMessage((_req as any).auth, raw).then(send, () => send(rewriteBusinessMessage(raw)));
+          }
         }
         return;
     }
