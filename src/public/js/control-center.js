@@ -1,7 +1,7 @@
 // Étape 3, partie A — vue d'ensemble, finances, historique, « Mon compte », mot de passe obligatoire
 // et centre de contrôle de l'équipe. Toutes les décisions d'accès restent celles du serveur : ce module
 // n'affiche que ce que l'API renvoie (portée, groupes, établissements).
-import { apiFetch, esc, fmtDate, fmtMoney, showToast } from './api.js';
+import { apiFetch, esc, fmtDate, fmtMoney, roleLabel, showToast } from './api.js';
 import { skeletonHtml, reducedByDevice, reducedByUser, setReduceMotion } from './motion.js';
 
 // -------------------------------------------------------------
@@ -382,9 +382,10 @@ function fmtDetail(obj) {
     .filter(([k]) => !(hasRoleName && /^role_?code$/i.test(k)))
     .map(([k, v]) => {
       let val = v;
-      if (Array.isArray(v)) val = v.join(', ');
+      if (Array.isArray(v)) val = (/role/i.test(k) ? v.map((x) => roleLabel(x)) : v).join(', ');
       else if (v && typeof v === 'object') val = Object.keys(v).filter((x) => v[x] === true).join(', ') || JSON.stringify(v);
       else if (/^role(_?code)?$/i.test(k) && ROLE_CODE_LABELS[v]) val = ROLE_CODE_LABELS[v];
+      else if (/role_?name/i.test(k) && typeof v === 'string') val = roleLabel(v);
       else if (typeof v === 'string' && VALUE_LABELS[v]) val = VALUE_LABELS[v];
       else if (v === true) val = 'oui';
       else if (v === false) val = 'non';
@@ -571,7 +572,7 @@ export function renderAccount(state) {
           <dt>Nom</dt><dd>${esc(state.user?.full_name || '—')}</dd>
           <dt>E-mail</dt><dd>${esc(state.user?.email || '—')}</dd>
           <dt>Espace</dt><dd>${esc(state.spaceLabel || '—')}</dd>
-          <dt>Poste${roles.length > 1 ? 's' : ''}</dt><dd>${roles.length ? roles.map((r) => `${esc(r.name)}${r.isPrimary && roles.length > 1 ? ' (principal)' : ''}`).join(', ') : esc(state.role?.name || '—')}</dd>
+          <dt>Poste${roles.length > 1 ? 's' : ''}</dt><dd>${roles.length ? roles.map((r) => `${esc(roleLabel(r.name))}${r.isPrimary && roles.length > 1 ? ' (principal)' : ''}`).join(', ') : esc(state.role?.name || '—')}</dd>
           <dt>Établissement</dt><dd>${esc(state.company?.name || '—')}</dd>
         </dl>
       </div>
@@ -671,7 +672,7 @@ function renderSecurityTab(state) {
             ${members
               .map(
                 (m) => `<tr>
-              <td data-label="Personne"><strong>${esc(m.fullName)}</strong><div class="muted-text" style="font-size:12px;">${esc(m.roleName || '')}</div></td>
+              <td data-label="Personne"><strong>${esc(m.fullName)}</strong><div class="muted-text" style="font-size:12px;">${esc(roleLabel(m.roleName || ''))}</div></td>
               <td data-label="Statut">${m.isActive ? '<span class="status-pill status-open">Actif</span>' : '<span class="status-pill status-closed">Suspendu</span>'}${m.mustChangePassword ? ' <span class="status-pill status-pending">Mot de passe provisoire</span>' : ''}</td>
               <td data-label="Code PIN">${m.hasPin ? `Défini${m.pinUpdatedAt ? ` le ${esc(fmtDate(m.pinUpdatedAt))}` : ''}` : '<span class="muted-text">Aucun</span>'}</td>
               <td data-label="Actions"><button type="button" class="btn btn-outline btn-sm" data-cc-sessions="${esc(m.id)}" data-cc-name="${esc(m.fullName)}">Sessions</button></td>
@@ -713,7 +714,7 @@ function renderAssignmentsTab(state) {
                     .map(
                       (m) => `<tr>
                   <td data-label="Personne"><strong>${esc(m.fullName)}</strong></td>
-                  <td data-label="Poste ici">${esc(m.roleName || '—')}</td>
+                  <td data-label="Poste ici">${esc(m.roleName ? roleLabel(m.roleName) : '—')}</td>
                   <td data-label="Actions"><button type="button" class="btn btn-outline btn-sm" data-cc-assign="${esc(m.id)}" data-cc-name="${esc(m.fullName)}">Gérer les établissements</button></td>
                 </tr>`
                     )

@@ -7,6 +7,7 @@ import {
   getToken,
   phoneExample,
   probeServerConnection,
+  roleLabel,
   setOnUnauthorized,
   setToken,
   showToast,
@@ -811,7 +812,7 @@ function renderChrome() {
     document.getElementById('user-email').textContent = state.user.email;
     const roleBadgeEl = document.getElementById('user-role-badge');
     if (roleBadgeEl) {
-      const roleName = state.role?.name || 'Propriétaire';
+      const roleName = roleLabel(state.role?.name) || 'Propriétaire';
       roleBadgeEl.textContent = state.spaceLabel && state.spaceLabel !== roleName ? `Espace ${state.spaceLabel} · ${roleName}` : roleName;
     }
     const initials = (state.user.full_name || 'RG')
@@ -6010,7 +6011,7 @@ async function init() {
               ${members
                 .map(
                   (m) =>
-                    `<option value="${esc(m.id)}" ${m.isLocked ? 'disabled' : ''}>${esc(m.fullName)} — ${esc(m.roleName)}${m.isLocked ? ' (Bloqué 5 min)' : ''}</option>`
+                    `<option value="${esc(m.id)}" ${m.isLocked ? 'disabled' : ''}>${esc(m.fullName)} — ${esc(roleLabel(m.roleName))}${m.isLocked ? ' (Bloqué 5 min)' : ''}</option>`
                 )
                 .join('')}
             </select>

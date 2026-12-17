@@ -129,6 +129,19 @@ export function showToast(message, type = 'info', { force = false } = {}) {
   }, 4500);
 }
 
+// Nom de poste affiché sans le code technique ajouté en base pour garder des noms uniques
+// (« Caissier (0e0ea7) », « Caissier #0e0ea7-123 » → « Caissier »).
+export function roleLabel(name) {
+  return String(name ?? '')
+    .replace(/\s*#[0-9a-f]{6}-\d{3}$/i, '')
+    .replace(/\s*\([0-9a-f]{6}\)$/i, '')
+    .trim();
+}
+/** Le nom en base portait-il un code (poste aux autorisations personnalisées) ? */
+export function roleIsPersonalized(name) {
+  return roleLabel(name) !== String(name ?? '').trim();
+}
+
 // Indicatif et exemple de numéro selon le pays du restaurant (Guinée +224, Sénégal +221).
 const PHONE_FORMATS = {
   GN: { dial: '+224', example: '+224 622 12 34 56' },

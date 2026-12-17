@@ -1,4 +1,4 @@
-import { apiFetch, esc, fmtDate, fmtMoney, phoneExample, showToast } from './api.js';
+import { apiFetch, esc, fmtDate, fmtMoney, phoneExample, roleIsPersonalized, roleLabel, showToast } from './api.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
 import { setPasswordVisibility } from './password-toggle.js';
 
@@ -354,6 +354,13 @@ function collectCheckedPermissions(container, preset) {
   return { perms, isCustomized: !matchesPreset };
 }
 
+// Deux postes au même nom affiché (l'un aux autorisations personnalisées) : distingués sans code.
+function staffRoleLabel(rawName, members) {
+  const label = roleLabel(rawName);
+  const sameLabel = new Set((members || []).map((x) => x.roleName).filter((n) => roleLabel(n) === label));
+  return sameLabel.size > 1 && roleIsPersonalized(rawName) ? `${label} (autorisations personnalisées)` : label;
+}
+
 export function renderStaffModule(state) {
   const staff = state.staffMembers || [];
   const { presets, permDefs } = resolveCatalog(state);
@@ -449,7 +456,7 @@ export function renderStaffModule(state) {
           state.lastCreatedStaff
             ? `<div style="margin-top:14px;padding:12px 14px;border-radius:10px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.4);font-size:13px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <strong>Compte créé : ${esc(state.lastCreatedStaff.fullName)} (${esc(state.lastCreatedStaff.roleName)})</strong>
+                  <strong>Compte créé : ${esc(state.lastCreatedStaff.fullName)} (${esc(roleLabel(state.lastCreatedStaff.roleName))})</strong>
                   <button type="button" id="btn-copy-staff-creds" class="btn btn-success btn-sm">Copier les accès</button>
                 </div>
                 <div class="mono" style="margin-top:6px;font-size:12px;">
@@ -489,7 +496,7 @@ export function renderStaffModule(state) {
                             ${m.lastActivityAt ? `<div class="muted-text" style="font-size:10px;">Dernière activité : ${esc(fmtDate(m.lastActivityAt))}</div>` : ''}
                           </td>
                           <td data-label="Rôle">
-                            <strong>${esc(m.roleName)}</strong>
+                            <strong>${esc(staffRoleLabel(m.roleName, state.staffMembers))}</strong>
                             <div class="muted-text" style="font-size:11px;">${esc(permCount)} • ${m.hasPin ? '<span style="color:#059669;font-weight:600;">PIN 4 chiffres actif</span>' : 'Sans PIN rapide'}</div>
                           </td>
                           <td data-label="Statut">
@@ -529,7 +536,7 @@ export function renderStaffModule(state) {
           ${staff
             .map(
               (m) =>
-                `<option value="${esc(m.id)}" ${filterUserId === m.id ? 'selected' : ''}>${esc(m.fullName)} (${esc(m.roleName)})</option>`
+                `<option value="${esc(m.id)}" ${filterUserId === m.id ? 'selected' : ''}>${esc(m.fullName)} (${esc(roleLabel(m.roleName))})</option>`
             )
             .join('')}
         </select>
@@ -635,7 +642,7 @@ export function bindStaffModule(state, { openModal, closeModal, confirmActionMod
 
   document.getElementById('btn-copy-staff-creds')?.addEventListener('click', async () => {
     if (!state.lastCreatedStaff) return;
-    const txt = `Accès MyRestoGest (${state.company?.name || ''})\nURL : ${window.location.origin}/\nNom : ${state.lastCreatedStaff.fullName}\nRôle : ${state.lastCreatedStaff.roleName}\nE-mail : ${state.lastCreatedStaff.email}\nMot de passe : ${state.lastCreatedStaff.password}`;
+    const txt = `Accès MyRestoGest (${state.company?.name || ''})\nURL : ${window.location.origin}/\nNom : ${state.lastCreatedStaff.fullName}\nRôle : ${roleLabel(state.lastCreatedStaff.roleName)}\nE-mail : ${state.lastCreatedStaff.email}\nMot de passe : ${state.lastCreatedStaff.password}`;
     try {
       await navigator.clipboard.writeText(txt);
       showToast('Identifiants copiés dans le presse-papiers', 'success');
@@ -690,7 +697,7 @@ export function bindStaffModule(state, { openModal, closeModal, confirmActionMod
               </div>
               <div class="field">
                 <label for="ste-rolename">Intitulé du poste</label>
-                <input id="ste-rolename" data-field="roleName" required minlength="2" value="${esc(member.roleName.replace(/\s*\([0-9a-f]{6}\)$/i, ''))}" />
+                <input id="ste-rolename" data-field="roleName" required minlength="2" value="${esc(roleLabel(member.roleName))}" />
               </div>
             </div>
             <div class="field-row">
@@ -869,7 +876,7 @@ export function bindStaffModule(state, { openModal, closeModal, confirmActionMod
         `Code PIN rapide • ${member.fullName}`,
         `<form id="staff-pin-form" class="form-stack">
           <p class="muted-text" style="font-size:12.5px;margin:0;">
-            Ce code PIN à 4 chiffres permet à <strong>${esc(member.fullName)}</strong> (${esc(member.roleName)}) de basculer rapidement sur une caisse ou un terminal partagé, tout en conservant ses propres droits et sa traçabilité.
+            Ce code PIN à 4 chiffres permet à <strong>${esc(member.fullName)}</strong> (${esc(roleLabel(member.roleName))}) de basculer rapidement sur une caisse ou un terminal partagé, tout en conservant ses propres droits et sa traçabilité.
           </p>
           <div class="field">
             <label for="st-pin-val">Nouveau code PIN (4 chiffres)</label>
