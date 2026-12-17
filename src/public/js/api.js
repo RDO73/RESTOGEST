@@ -115,10 +115,10 @@ export function showToast(message, type = 'info', { force = false } = {}) {
   if (!container) return;
   // Un même message déjà à l'écran (double appel, double écouteur) n'est jamais affiché une seconde fois.
   const text = String(message ?? '');
-  const twin = [...container.children].find((t) => !t.classList.contains('is-leaving') && t.textContent === text && t.dataset.type === type);
+  const twin = Array.from(container.children || []).find((t) => !t.classList?.contains('is-leaving') && t.textContent === text && t.dataset?.type === type);
   if (twin) return;
   const el = document.createElement('div');
-  el.dataset.type = type;
+  if (el.dataset) el.dataset.type = type;
   el.className = `toast toast-${type}`;
   el.textContent = message;
   container.appendChild(el);
