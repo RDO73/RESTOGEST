@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 import { describeErrorForLog, isConnectionLossError } from '../db/pg-resilience.js';
+import { friendlyBusinessMessage, isRewritableBusinessMessage, rewriteBusinessMessage } from './business-messages.js';
 
 /** Contraintes d'unicité de la base → champ du formulaire concerné et message en français clair. */
 const UNIQUE_CONSTRAINT_FIELDS: Record<string, { field: string; message: string }> = {
@@ -169,15 +170,25 @@ export function errorHandler(
         }
         {
           // Règle métier liée à une saisie précise → rattachée au champ (ajout ; forme historique conservée).
-          const hit = P0001_FIELD_PATTERNS.find((p) => p.pattern.test(err.message || ''));
-          res.status(422).json({
-            success: false,
-            error: 'Règle métier non satisfaite',
-            // Message reformulé (sans identifiant technique) quand il existe, sinon celui de la base.
-            message: hit?.message || err.message,
-            code: 'BUSINESS_RULE',
-            ...(hit ? { fields: [{ field: hit.field, message: hit.message || err.message }] } : {}),
-          });
+          const raw = String(err.message || '');
+          const hit = P0001_FIELD_PATTERNS.find((p) => p.pattern.test(raw));
+          const send = (friendly: string | null) => {
+            if (res.headersSent) return;
+            // Message reformulé (sans identifiant technique, nom du produit à la place) quand il existe.
+            const message = hit?.message || friendly || raw;
+            res.status(422).json({
+              success: false,
+              error: 'Règle métier non satisfaite',
+              message,
+              code: 'BUSINESS_RULE',
+              ...(hit ? { fields: [{ field: hit.field, message }] } : {}),
+            });
+          };
+          if (hit?.message || !isRewritableBusinessMessage(raw)) {
+            send(null);
+          } else {
+            friendlyBusinessMessage((_req as any).auth, raw).then(send, () => send(rewriteBusinessMessage(raw)));
+          }
         }
         return;
     }
