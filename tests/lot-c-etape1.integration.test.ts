@@ -174,6 +174,27 @@ describe.each(['SN', 'GN'] as const)('TIROIR — espèces attendues pour le prop
       expect(cur.body.data.zReport.expectedCashInDrawer).toBeNull();
     }
   });
+
+  it('gérant comme caissier : espèces, total encaissé et ventes masqués avant la clôture ; le propriétaire garde tout', async () => {
+    const t = tenants[country];
+    const own = (await api('/api/cash/sessions/current', { token: t.owner })).body.data;
+    expect(own.blindCount).toBeUndefined();
+    expect(own.zReport.totalCollected).toBe(2 * t.price);
+    expect(own.zReport.paymentBreakdown.especes).toBe(2 * t.price);
+    for (const token of [t.manager, t.cashier]) {
+      const cur = (await api('/api/cash/sessions/current', { token })).body.data;
+      expect(cur.blindCount).toBe(true);
+      expect(cur.zReport.totalCollected).toBeNull();
+      expect(cur.zReport.netSales).toBeNull();
+      expect(cur.zReport.grossSales).toBeNull();
+      expect(cur.zReport.paymentBreakdown.especes).toBeNull();
+      expect(cur.metrics.cashIn).toBeNull();
+      const list = await api('/api/cash/sessions', { token });
+      const open = list.body.data.find((s: any) => s.status === 'open');
+      expect(open.zReport?.totalCollected ?? null).toBeNull();
+      expect(JSON.stringify(open)).not.toContain(`"especes":${2 * t.price}`);
+    }
+  });
 });
 
 describe.each(['SN', 'GN'] as const)('DEP — dépense plafonnée par les espèces du tiroir (%s)', (country) => {
@@ -618,5 +639,62 @@ describe.each(['SN', 'GN'] as const)('COMPTEURS — produit jamais approvisionn�
     expect(none.status).toBe(201);
     const last = await api('/api/inventory/summary', { token: t.manager });
     expect(last.body.data.out_of_stock_count).toBe(after.body.data.out_of_stock_count);
+  });
+});
+
+describe.each(['SN', 'GN'] as const)('REMB-PLAFOND — on ne rend pas plus d’espèces qu’il n’y en a dans la caisse (%s)', (country) => {
+  it('refus : chiffres pour le propriétaire, aucun chiffre pour le gérant ; refus écrit dans l’Historique', async () => {
+    const currency = country === 'SN' ? 'XOF' : 'GNF';
+    const reg = await api('/api/auth/register', {
+      method: 'POST',
+      body: { companyName: `Plafond remb ${country}`, businessType: 'restaurant', currency, countryCode: country, email: `lotc_plaf_${country}_${Date.now()}@teranga.sn`, password: PASSWORD, fullName: 'Propriétaire plafond', acceptTerms: true },
+    });
+    expect(reg.status).toBe(201);
+    const owner = reg.body.data.token as string;
+    const companyId = reg.body.data.companyId as string;
+    const price = country === 'SN' ? 3000 : 60000;
+    const open1 = await api('/api/cash/sessions/open', { method: 'POST', token: owner, body: { openingAmount: 0 } });
+    const p = await api('/api/catalog/products', {
+      method: 'POST',
+      token: owner,
+      body: { name: 'Yassa', productType: 'finished_good', unit: 'portion', sellingPrice: price, costPrice: 0, inventoryTracking: 'none' },
+    });
+    const sale = await api('/api/sales/express', {
+      method: 'POST',
+      token: owner,
+      body: { items: [{ productId: p.body.data.id, quantity: 1 }], paymentMethod: 'cash', amount: price, tenderedAmount: price },
+    });
+    const saleId = sale.body.data.sale?.id || sale.body.data.id || sale.body.data.saleId;
+    expect((await api(`/api/cash/sessions/${open1.body.data.id}/close`, { method: 'POST', token: owner, body: { actualAmount: price } })).status).toBe(200);
+    // Nouvelle caisse avec un petit fond : pas assez pour rendre la vente
+    const small = price / 3;
+    expect((await api('/api/cash/sessions/open', { method: 'POST', token: owner, body: { openingAmount: small } })).status).toBe(201);
+    await adminPoolRef!.query(`UPDATE public.company_subscriptions SET custom_max_users = 500`);
+    const manager = await createEmployee(owner, 'manager', `plaf-gerant-${country}`);
+
+    const byManager = await api(`/api/sales/${saleId}/cancel`, { method: 'POST', token: manager, body: { reason: 'Plat froid' } });
+    expect(byManager.status).toBe(400);
+    expect(byManager.body.error.code).toBe('INSUFFICIENT_CASH_IN_DRAWER');
+    expect(byManager.body.error.message).toBe('Il n’y a pas assez d’espèces en caisse pour ce remboursement.');
+    expect(byManager.body.error.message).not.toMatch(/\d/);
+
+    const byOwner = await api(`/api/sales/${saleId}/cancel`, { method: 'POST', token: owner, body: { reason: 'Plat froid' } });
+    expect(byOwner.status).toBe(400);
+    expect(byOwner.body.error.message).toBe(
+      `Il y a ${formatMoneyText(small, currency)} dans la caisse. Ce remboursement de ${formatMoneyText(price, currency)} ne peut pas être payé par la caisse.`
+    );
+    // Rien n'a bougé : vente toujours encaissée, aucun remboursement
+    expect((await adminPoolRef!.query(`SELECT status FROM public.sales WHERE id = $1`, [saleId])).rows[0].status).toBe('completed');
+    expect((await adminPoolRef!.query(`SELECT COUNT(*)::INT AS n FROM public.refunds WHERE sale_id = $1`, [saleId])).rows[0].n).toBe(0);
+    const audit = await adminPoolRef!.query(
+      `SELECT new_values, user_id FROM public.audit_logs WHERE company_id = $1 AND action = 'cash.refund_refused' ORDER BY created_at`,
+      [companyId]
+    );
+    expect(audit.rows.length).toBe(2);
+    expect(Number(audit.rows[0].new_values.amount)).toBe(price);
+    expect(audit.rows[0].new_values.reason).toBe('Pas assez d’espèces en caisse');
+    // Le refus apparaît dans l'Historique, avec son libellé
+    const hist = await api('/api/audit?group=caisse', { token: owner });
+    expect(hist.text).toContain('Remboursement refusé : pas assez d’espèces');
   });
 });

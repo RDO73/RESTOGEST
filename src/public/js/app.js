@@ -4040,21 +4040,25 @@ function bindPos() {
             <p class="muted-text" style="margin:0;">Vente d’origine : <strong class="mono">${esc(sale?.invoice_number || '')}</strong>${saleTotal !== null ? ` · ${esc(fmtMoney(saleTotal, CURRENCY()))}` : ''}. Motif : « ${esc(reason)} ».</p>
             <div class="field">
               <label for="refund-opening">Fond de caisse à l’ouverture (${esc(currencyLabel(CURRENCY()))})</label>
-              <input id="refund-opening" data-field="openingAmount" type="number" min="0" step="1" required inputmode="numeric" />
+              <input id="refund-opening" data-field="openingAmount reason" type="number" min="0" step="1" required inputmode="numeric" />
             </div>
             <p class="muted-text" style="margin:0;font-size:12.5px;">Le remboursement sera noté sur cette nouvelle caisse et apparaîtra dans son rapport Z.</p>
             <button type="submit" class="btn btn-danger">Ouvrir la caisse et rembourser</button>
           </form>`
         );
         const f = document.getElementById('modal-open-refund-form');
+        // Caisse déjà ouverte par ce formulaire (remboursement refusé faute d'espèces) : ne pas la rouvrir.
+        let opened = false;
         f?.addEventListener('submit', async (ev) => {
           ev.preventDefault();
           await withFormSubmit(f, async () => {
-            if (!state.cashCurrent) {
+            if (!state.cashCurrent && !opened) {
               await apiFetch('/api/cash/sessions/open', {
                 method: 'POST',
                 body: { openingAmount: parseFloat(document.getElementById('refund-opening').value || '0') },
               });
+              opened = true;
+              document.getElementById('refund-opening').readOnly = true;
             }
             await apiFetch(`/api/sales/${saleId}/cancel`, { method: 'POST', body: { reason } });
             await finish();

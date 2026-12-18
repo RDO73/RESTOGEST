@@ -16,6 +16,9 @@ import {
   resolveOpenCashSessionId,
   roundMoney,
 } from './payment-calc.js';
+import { canSeeDrawerAmount, lockDrawerAndReadCash } from '../cash/cash.router.js';
+import { writeAppAudit } from '../shared/app-audit.js';
+import { formatMoneyText } from '../shared/money.js';
 
 export const salesRouter = Router();
 
@@ -1328,6 +1331,7 @@ salesRouter.post('/:id/cancel', guard.perm(['pos:pay', 'cash:write']), async (re
     });
     const data = schema.parse(req.body);
 
+    let refused: { available: number; currency: string; amount: number; invoice: string } | null = null;
     const cancelled = await withTenantContext(req.auth!, async (client) => {
       // Lot 1 / étape 1 (M4) : une vente non encaissée s'annule avec sales:cancel ;
       // une vente déjà encaissée (remboursement) exige sales:refund (propriétaire / gérant).
@@ -1352,17 +1356,25 @@ salesRouter.post('/:id/cancel', guard.perm(['pos:pay', 'cash:write']), async (re
       // « Ouvrir la caisse et rembourser » (le remboursement est alors noté sur la nouvelle caisse).
       if (currentStatus === 'completed') {
         const cashPaid = await client.query(
-          `SELECT 1 FROM public.payments WHERE sale_id = $1 AND payment_method = 'cash' LIMIT 1`,
+          `SELECT COUNT(*)::INT AS n, COALESCE(SUM(amount), 0) AS total
+           FROM public.payments WHERE sale_id = $1 AND payment_method = 'cash'`,
           [saleId]
         );
-        if (cashPaid.rows.length > 0) {
-          const open = await client.query(`SELECT 1 FROM public.cash_sessions WHERE status = 'open' LIMIT 1`);
+        if (Number(cashPaid.rows[0]?.n || 0) > 0) {
+          const open = await client.query(`SELECT id FROM public.cash_sessions WHERE status = 'open' LIMIT 1`);
           if (open.rows.length === 0) {
             throw createHttpError(
               409,
               `La caisse est fermée : ouvrez la caisse pour rendre les espèces de la vente ${cur.rows[0].invoice_number}.`,
               'CASH_SESSION_REQUIRED_FOR_REFUND'
             );
+          }
+          // Lot C : même règle que les dépenses — on ne rend pas plus d'espèces qu'il n'y en a dans la caisse.
+          const cashBack = roundMoney(Number(cashPaid.rows[0].total) || 0);
+          const drawer = await lockDrawerAndReadCash(client, req.auth!.companyId, open.rows[0].id);
+          if (drawer && cashBack > drawer.available + 1e-9) {
+            refused = { ...drawer, amount: cashBack, invoice: String(cur.rows[0].invoice_number || '') };
+            return null;
           }
         }
       }
@@ -1378,6 +1390,27 @@ salesRouter.post('/:id/cancel', guard.perm(['pos:pay', 'cash:write']), async (re
       );
       return sRes.rows[0];
     });
+
+    if (refused) {
+      const r = refused as { available: number; currency: string; amount: number; invoice: string };
+      // Historique : qui, quel montant, quand (comme une dépense refusée).
+      await writeAppAudit(req, 'cash.refund_refused', 'sales', saleId, null, {
+        invoice_number: r.invoice,
+        amount: r.amount,
+        reason: 'Pas assez d’espèces en caisse',
+        cancel_reason: data.reason,
+      });
+      // Propriétaire seul : les chiffres. Gérant : aucun montant (comptage à l'aveugle).
+      const message = canSeeDrawerAmount(req.auth)
+        ? `Il y a ${formatMoneyText(Math.max(0, r.available), r.currency)} dans la caisse. Ce remboursement de ${formatMoneyText(r.amount, r.currency)} ne peut pas être payé par la caisse.`
+        : 'Il n’y a pas assez d’espèces en caisse pour ce remboursement.';
+      res.status(400).json({
+        success: false,
+        error: { code: 'INSUFFICIENT_CASH_IN_DRAWER', message },
+        fields: [{ field: 'reason', message }],
+      });
+      return;
+    }
 
     res.json({
       success: true,

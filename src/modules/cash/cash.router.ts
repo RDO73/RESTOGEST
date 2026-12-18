@@ -115,6 +115,29 @@ export function applyBlindCount<T extends Record<string, any> | null>(
   return copy as T;
 }
 
+/**
+ * Lot C : espèces qui doivent être dans le tiroir, pour plafonner une sortie d'espèces (dépense,
+ * remboursement). Verrou de transaction sur la caisse (libéré au COMMIT / ROLLBACK), sans droit
+ * d'écriture sur la table des caisses : les sorties d'une même caisse sont contrôlées l'une après
+ * l'autre, deux sorties simultanées ne passent pas toutes les deux. Même calcul que le rapport Z.
+ * Renvoie null si la caisse n'est pas ouverte.
+ */
+export async function lockDrawerAndReadCash(
+  client: IDbClient,
+  companyId: string,
+  sessionId: string
+): Promise<{ available: number; currency: string } | null> {
+  await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT, 0))`, [`cash-drawer:${sessionId}`]);
+  const locked = await client.query(
+    `SELECT * FROM public.cash_sessions WHERE id = $1 AND company_id = $2 AND status = 'open'`,
+    [sessionId, companyId]
+  );
+  if (locked.rows.length === 0) return null;
+  const computed = await buildZReportForSession(client, locked.rows[0]);
+  const cur = await client.query(`SELECT currency FROM public.companies WHERE id = $1`, [companyId]);
+  return { available: Number(computed.metrics.theoreticalCashInDrawer) || 0, currency: cur.rows[0]?.currency || 'XOF' };
+}
+
 async function buildZReportForSession(client: IDbClient, sessionRow: any) {
   const paymentsRes = await client.query(
     `SELECT p.payment_method,
@@ -646,24 +669,11 @@ cashRouter.post('/expenses', guard.perm('expenses:write'), async (req, res, next
       }
 
       // Lot C : une dépense payée par la caisse ne peut pas dépasser les espèces du tiroir.
-      // La caisse est verrouillée le temps du contrôle : deux dépenses simultanées ne passent pas
-      // toutes les deux. Même calcul que le solde théorique du rapport Z.
       if (sessionId) {
-        // Verrou de transaction sur cette caisse (libéré au COMMIT / ROLLBACK), sans droit d'écriture
-        // sur la table des caisses : les dépenses d'une même caisse sont contrôlées l'une après l'autre.
-        await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT, 0))`, [`cash-expense:${sessionId}`]);
-        const locked = await client.query(
-          `SELECT * FROM public.cash_sessions WHERE id = $1 AND company_id = $2 AND status = 'open'`,
-          [sessionId, req.auth!.companyId]
-        );
-        if (locked.rows.length > 0) {
-          const computed = await buildZReportForSession(client, locked.rows[0]);
-          const available = Number(computed.metrics.theoreticalCashInDrawer) || 0;
-          if (data.amount > available + 1e-9) {
-            const cur = await client.query(`SELECT currency FROM public.companies WHERE id = $1`, [req.auth!.companyId]);
-            refused = { available, currency: cur.rows[0]?.currency || 'XOF', sessionId };
-            return null;
-          }
+        const drawer = await lockDrawerAndReadCash(client, req.auth!.companyId, sessionId);
+        if (drawer && data.amount > drawer.available + 1e-9) {
+          refused = { ...drawer, sessionId };
+          return null;
         }
       }
 
