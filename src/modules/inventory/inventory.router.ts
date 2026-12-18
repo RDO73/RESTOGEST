@@ -126,19 +126,21 @@ inventoryRouter.get('/alerts', guard.perm(['inventory:read', 'reports:read']), a
   try {
     const alerts = await withTenantContext(req.auth!, async (client) => {
       const result = await client.query(
-        `SELECT sl.product_id, p.name as product_name, p.product_type,
-                p.unit, p.min_stock_alert, sl.current_quantity,
+        // Lot C : un produit suivi en direct sans aucun stock enregistré compte aussi (stock 0).
+        `SELECT p.id as product_id, p.name as product_name, p.product_type,
+                p.unit, p.min_stock_alert, COALESCE(sl.current_quantity, 0) as current_quantity,
                 p.cost_price as pmp,
                 CASE 
-                  WHEN sl.current_quantity <= 0 THEN 'critical_out_of_stock'
+                  WHEN COALESCE(sl.current_quantity, 0) <= 0 THEN 'critical_out_of_stock'
                   ELSE 'low_stock'
                 END as alert_level
-         FROM public.stock_levels sl
-         JOIN public.products p ON p.id = sl.product_id
-         WHERE sl.current_quantity <= p.min_stock_alert
+         FROM public.products p
+         LEFT JOIN public.stock_levels sl ON sl.product_id = p.id AND sl.company_id = p.company_id
+         WHERE COALESCE(sl.current_quantity, 0) <= p.min_stock_alert
            AND p.inventory_tracking <> 'none'
            AND p.is_active = TRUE
-         ORDER BY sl.current_quantity ASC, p.name ASC`
+           AND (sl.product_id IS NOT NULL OR p.inventory_tracking = 'direct')
+         ORDER BY COALESCE(sl.current_quantity, 0) ASC, p.name ASC`
       );
       return result.rows;
     });
@@ -160,19 +162,18 @@ inventoryRouter.get('/summary', guard.perm(['inventory:read', 'reports:read']), 
   try {
     const summary = await withTenantContext(req.auth!, async (client) => {
       const result = await client.query(
-        `SELECT 
-          -- Lot B : les produits suivis en direct encore sans mouvement comptent aussi comme « suivis ».
-          ((SELECT COUNT(*) FROM public.products pd
-              WHERE pd.is_active = TRUE AND pd.inventory_tracking = 'direct'
-                AND NOT EXISTS (SELECT 1 FROM public.stock_levels s2 WHERE s2.product_id = pd.id))
-           + COUNT(DISTINCT sl.product_id))::INT as tracked_products_count,
-          COALESCE(SUM(sl.current_quantity * p.cost_price), 0) as total_inventory_valuation,
-          COUNT(CASE WHEN sl.current_quantity <= p.min_stock_alert THEN 1 END)::INT as low_stock_count,
-          COUNT(CASE WHEN sl.current_quantity <= 0 THEN 1 END)::INT as out_of_stock_count
-         FROM public.stock_levels sl
-         JOIN public.products p ON p.id = sl.product_id
+        // Lot B : les produits suivis en direct encore sans mouvement comptent comme « suivis » (stock 0).
+        // Lot C : ils comptent aussi dans « Stocks bas » et « Ruptures » (même liste que l'écran Stocks).
+        `SELECT
+          COUNT(*)::INT as tracked_products_count,
+          COALESCE(SUM(COALESCE(sl.current_quantity, 0) * p.cost_price), 0) as total_inventory_valuation,
+          COUNT(CASE WHEN COALESCE(sl.current_quantity, 0) <= p.min_stock_alert THEN 1 END)::INT as low_stock_count,
+          COUNT(CASE WHEN COALESCE(sl.current_quantity, 0) <= 0 THEN 1 END)::INT as out_of_stock_count
+         FROM public.products p
+         LEFT JOIN public.stock_levels sl ON sl.product_id = p.id AND sl.company_id = p.company_id
          WHERE p.inventory_tracking <> 'none'
-           AND p.is_active = TRUE`
+           AND p.is_active = TRUE
+           AND (sl.product_id IS NOT NULL OR p.inventory_tracking = 'direct')`
       );
       return result.rows[0];
     });

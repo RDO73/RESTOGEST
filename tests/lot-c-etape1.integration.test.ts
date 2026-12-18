@@ -589,3 +589,34 @@ describe.each(['SN', 'GN'] as const)('REMB — vente en espèces à rembourser, 
     expect(Number(z.zReport?.cashRefunds ?? z.metrics?.cashRefunds)).toBe(price);
   });
 });
+
+describe.each(['SN', 'GN'] as const)('COMPTEURS — produit jamais approvisionné compté en rupture / stock bas (%s)', (country) => {
+  it('un produit suivi sans aucun stock enregistré compte dans « Stocks bas » et « Ruptures »', async () => {
+    const t = tenants[country];
+    const before = await api('/api/inventory/summary', { token: t.manager });
+    expect(before.status).toBe(200);
+    const p = await api('/api/catalog/products', {
+      method: 'POST',
+      token: t.owner,
+      body: { name: `Bissap ${country}`, productType: 'finished_good', unit: 'unit', sellingPrice: 500, costPrice: 0, inventoryTracking: 'direct', minStockAlert: 5 },
+    });
+    expect(p.status, JSON.stringify(p.body)).toBe(201);
+    const after = await api('/api/inventory/summary', { token: t.manager });
+    expect(after.body.data.tracked_products_count).toBe(before.body.data.tracked_products_count + 1);
+    expect(after.body.data.low_stock_count).toBe(before.body.data.low_stock_count + 1);
+    expect(after.body.data.out_of_stock_count).toBe(before.body.data.out_of_stock_count + 1);
+    const alerts = await api('/api/inventory/alerts', { token: t.manager });
+    const row = alerts.body.data.find((a: any) => a.product_id === p.body.data.id);
+    expect(row.alert_level).toBe('critical_out_of_stock');
+    expect(Number(row.current_quantity)).toBe(0);
+    // Un produit non suivi ne compte jamais
+    const none = await api('/api/catalog/products', {
+      method: 'POST',
+      token: t.owner,
+      body: { name: `Eau ${country}`, productType: 'finished_good', unit: 'unit', sellingPrice: 300, costPrice: 0, inventoryTracking: 'none', minStockAlert: 5 },
+    });
+    expect(none.status).toBe(201);
+    const last = await api('/api/inventory/summary', { token: t.manager });
+    expect(last.body.data.out_of_stock_count).toBe(after.body.data.out_of_stock_count);
+  });
+});
