@@ -56,6 +56,7 @@ describe('lot B : règles d’affichage du catalogue', () => {
   it('unités en français et type de catégorie déduit des produits', () => {
     expect(h.unitLabel('unit')).toBe('pièce');
     expect(h.unitLabel('kg')).toBe('kg');
+    expect(h.UNIT_OPTIONS).toContain('sac'); // riz, oignon, farine… très utilisé en Guinée et au Sénégal
     const list = [poulet, oignon, { ...yassa, category_id: 'plats' }].map((x, i) => (i < 2 ? { ...x, category_id: 'ing' } : x));
     expect(h.categoryKind('ing', list)).toBe('stock');
     expect(h.categoryKind('plats', list)).toBe('sale');
