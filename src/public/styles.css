@@ -2515,3 +2515,7 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 .pos-customer-results { display: flex; flex-direction: column; gap: 4px; }
 .pos-customer-hit { text-align: left; background: #f8fafc; border: 1px solid var(--border, #e2e8f0); border-radius: 8px; padding: 8px 10px; min-height: 44px; cursor: pointer; font: inherit; font-size: 13px; }
 .pos-customer-hit:hover { background: #eef2ff; }
+
+/* Lot C : liste des produits archivés */
+.archived-list { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow: auto; }
+.archived-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--border, #e2e8f0); border-radius: 8px; }

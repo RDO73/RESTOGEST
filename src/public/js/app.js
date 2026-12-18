@@ -4081,6 +4081,81 @@ function catalogCostCell(p, cur) {
   return `<span class="nowrap">${esc(fmtCost(c.perPortion, cur))}</span> <span class="muted-text nowrap">(recette)</span>`;
 }
 
+/** Lot C : restaurer un produit archivé (place reprise dans le quota de la formule). */
+async function restoreArchivedProduct(id) {
+  await apiFetch(`/api/catalog/products/${id}`, { method: 'PUT', body: { isActive: true } });
+  showToast('Produit restauré dans le catalogue.', 'success');
+  await refreshAllData({ force: true });
+}
+
+function openArchivedTwinModal(twin, createBody) {
+  openModal(
+    'Produit déjà archivé',
+    `<div class="form-stack">
+      <p style="margin:0;line-height:1.55;">« <strong>${esc(twin.name)}</strong> » existe déjà dans les produits archivés, avec son historique de ventes et de stock.</p>
+      <p style="margin:0;line-height:1.55;">Restaurez-le plutôt que de créer un doublon.</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+        <button type="button" class="btn btn-outline" id="twin-create-anyway">Créer un nouveau produit</button>
+        <button type="button" class="btn btn-primary" id="twin-restore">Restaurer « ${esc(twin.name)} »</button>
+      </div>
+    </div>`
+  );
+  document.getElementById('twin-restore')?.addEventListener('click', async () => {
+    try {
+      await restoreArchivedProduct(twin.id);
+      closeModal();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+  document.getElementById('twin-create-anyway')?.addEventListener('click', async () => {
+    try {
+      await apiFetch('/api/catalog/products', { method: 'POST', body: { ...createBody, ignoreArchived: true } });
+      state.prodDraftImageUrl = null;
+      closeModal();
+      showToast('Produit ajouté au catalogue', 'success');
+      await refreshAllData({ force: true });
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+}
+
+async function openArchivedProductsModal() {
+  const canWrite = can('catalog:write');
+  try {
+    const res = await apiFetch('/api/catalog/products?includeInactive=true');
+    const archived = (res?.data || []).filter((p) => p.is_active === false);
+    openModal(
+      `Produits archivés (${archived.length})`,
+      archived.length === 0
+        ? '<p class="muted-text" style="margin:0;">Aucun produit archivé.</p>'
+        : `<div class="archived-list">${archived
+          .map(
+            (p) => `<div class="archived-row">
+              <div><strong>${esc(p.name)}</strong><div class="muted-text" style="font-size:12px;">${esc(productTypeLabel(p.product_type))}</div></div>
+              ${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-restore-product="${esc(p.id)}">Restaurer</button>` : ''}
+            </div>`
+          )
+          .join('')}</div>`
+    );
+    document.querySelectorAll('[data-restore-product]').forEach((b) =>
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        try {
+          await restoreArchivedProduct(b.dataset.restoreProduct);
+          closeModal();
+        } catch (err) {
+          b.disabled = false;
+          showToast(err.message, 'error');
+        }
+      })
+    );
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
 function renderCatalogProductList({ cur, canWrite, canDelete }) {
   const kind = state.catalogKind || 'sale';
   const active = state.products;
@@ -4095,10 +4170,11 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
   return `<div class="card">
     <div class="section-head">
       <h3>Catalogue produits</h3>
-      ${canWrite ? `<div class="toolbar" style="margin:0;gap:6px;">
-        <button id="btn-catalog-csv-import" type="button" class="btn btn-outline btn-sm">Import CSV / Excel</button>
-        <button id="btn-catalog-starter-packs" type="button" class="btn btn-outline btn-sm">Packs Catalogue</button>
-      </div>` : ''}
+      <div class="toolbar" style="margin:0;gap:6px;">
+        ${canWrite ? `<button id="btn-catalog-csv-import" type="button" class="btn btn-outline btn-sm">Import CSV / Excel</button>
+        <button id="btn-catalog-starter-packs" type="button" class="btn btn-outline btn-sm">Packs Catalogue</button>` : ''}
+        <button id="btn-catalog-archived" type="button" class="btn btn-outline btn-sm">Produits archivés</button>
+      </div>
     </div>
     <div class="subtabs catalog-kind-tabs" role="group" aria-label="Type de produits">
       ${tab('sale', 'À vendre')}${tab('stock', 'Matières premières')}${tab('all', 'Tout')}
@@ -5003,14 +5079,14 @@ function bindCatalog() {
     if (wrap) wrap.innerHTML = '';
   });
 
+  document.getElementById('btn-catalog-archived')?.addEventListener('click', () => openArchivedProductsModal());
+
   const prodForm = document.getElementById('product-create-form');
   prodForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     await withFormSubmit(prodForm, async () => {
       const catId = document.getElementById('prod-cat').value;
-      const res = await apiFetch('/api/catalog/products', {
-        method: 'POST',
-        body: {
+      const createBody = {
           categoryId: catId || undefined,
           name: document.getElementById('prod-name').value.trim(),
           productType: document.getElementById('prod-type').value,
@@ -5024,8 +5100,18 @@ function bindCatalog() {
           minStockAlert: parseFloat(document.getElementById('prod-alert').value || '0'),
           description: document.getElementById('prod-desc')?.value?.trim() || null,
           imageUrl: state.prodDraftImageUrl || null,
-        },
-      });
+      };
+      let res;
+      try {
+        res = await apiFetch('/api/catalog/products', { method: 'POST', body: createBody });
+      } catch (err) {
+        // Lot C : un produit archivé porte ce nom → proposer de le restaurer plutôt qu'un doublon.
+        if (err?.code === 'ARCHIVED_PRODUCT_EXISTS' && err.details?.id) {
+          openArchivedTwinModal(err.details, createBody);
+          return;
+        }
+        throw err;
+      }
       state.prodDraftImageUrl = null;
       if (res?.data) state.products = [...state.products, res.data];
       // Le nouveau produit reste visible : la liste passe sur son onglet (À vendre / Matières premières).

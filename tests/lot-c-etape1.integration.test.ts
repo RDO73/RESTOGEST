@@ -443,3 +443,46 @@ describe.each(['SN', 'GN'] as const)('CLIENT — client de la vente dans la cais
     expect(list.body.data.find((c: any) => c.id === created.body.data.id).orders_count).toBe(1);
   });
 });
+
+describe.each(['SN', 'GN'] as const)('ARCHIVE — produits archivés : liste, restaurer, pas de doublon (%s)', (country) => {
+  it('créer un produit du même nom qu’un archivé propose de le restaurer ; restauration tracée', async () => {
+    const t = tenants[country];
+    const name = `Jus de gingembre ${country}`;
+    const p = await api('/api/catalog/products', {
+      method: 'POST',
+      token: t.owner,
+      body: { name, productType: 'finished_good', unit: 'unit', sellingPrice: 700, costPrice: 0, inventoryTracking: 'none' },
+    });
+    expect(p.status).toBe(201);
+    expect((await api(`/api/catalog/products/${p.body.data.id}`, { method: 'PUT', token: t.owner, body: { isActive: false } })).status).toBe(200);
+    const listed = await api('/api/catalog/products?includeInactive=true', { token: t.manager });
+    expect(listed.body.data.find((x: any) => x.id === p.body.data.id).is_active).toBe(false);
+
+    const twin = await api('/api/catalog/products', {
+      method: 'POST',
+      token: t.manager,
+      body: { name: `  ${name.toUpperCase()} `, productType: 'finished_good', unit: 'unit', sellingPrice: 700, costPrice: 0, inventoryTracking: 'none' },
+    });
+    expect(twin.status).toBe(409);
+    expect(twin.body.error.code).toBe('ARCHIVED_PRODUCT_EXISTS');
+    expect(twin.body.error.details).toEqual({ id: p.body.data.id, name });
+
+    const restored = await api(`/api/catalog/products/${p.body.data.id}`, { method: 'PUT', token: t.manager, body: { isActive: true } });
+    expect(restored.status).toBe(200);
+    expect(restored.body.data.is_active).toBe(true);
+    const audit = await adminPoolRef!.query(
+      `SELECT action FROM public.audit_logs WHERE company_id = $1 AND record_id = $2 AND action LIKE 'catalog.product_%' ORDER BY created_at`,
+      [t.companyId, p.body.data.id]
+    );
+    expect(audit.rows.map((r: any) => r.action)).toEqual(['catalog.product_created', 'catalog.product_archived', 'catalog.product_restored']);
+
+    // « Créer un nouveau produit » reste possible, en connaissance de cause
+    await api(`/api/catalog/products/${p.body.data.id}`, { method: 'PUT', token: t.owner, body: { isActive: false } });
+    const anyway = await api('/api/catalog/products', {
+      method: 'POST',
+      token: t.owner,
+      body: { name, productType: 'finished_good', unit: 'unit', sellingPrice: 800, costPrice: 0, inventoryTracking: 'none', ignoreArchived: true },
+    });
+    expect(anyway.status).toBe(201);
+  });
+});

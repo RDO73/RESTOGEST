@@ -170,6 +170,7 @@ const ACTION_LABELS: Record<string, string> = {
   'catalog.product_created': 'Produit créé',
   'catalog.product_updated': 'Produit modifié',
   'catalog.product_archived': 'Produit archivé',
+  'catalog.product_restored': 'Produit restauré',
   'catalog.product_deleted': 'Produit supprimé',
   'catalog.products_imported': 'Produits importés',
   'demo.cash_auto_closed': 'Clôture automatique de la démo',

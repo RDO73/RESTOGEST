@@ -253,8 +253,29 @@ catalogRouter.post('/products', guard.perm('catalog:write'), async (req, res, ne
       minStockAlert: z.number().min(0).default(0),
       description: z.string().max(600).optional().nullable(),
       imageUrl: z.string().optional().nullable(),
+      // Lot C : la personne a vu le produit archivé du même nom et choisit d'en créer un nouveau.
+      ignoreArchived: z.boolean().optional(),
     });
     const data = schema.parse(req.body);
+    // Lot C : un produit archivé porte déjà ce nom → proposer de le restaurer plutôt qu'un doublon.
+    if (!data.ignoreArchived) {
+      const twin = await withTenantContext(req.auth!, (client) =>
+        client.query(
+          `SELECT id, name FROM public.products
+           WHERE is_active = FALSE AND lower(btrim(name)) = lower(btrim($1))
+           ORDER BY updated_at DESC NULLS LAST LIMIT 1`,
+          [data.name]
+        )
+      );
+      if (twin.rows.length > 0) {
+        const message = `« ${twin.rows[0].name} » existe déjà dans les produits archivés. Vous pouvez le restaurer.`;
+        res.status(409).json({
+          success: false,
+          error: { code: 'ARCHIVED_PRODUCT_EXISTS', message, details: { id: twin.rows[0].id, name: twin.rows[0].name } },
+        });
+        return;
+      }
+    }
     // Étape 3 (décision du 14/12/2026) : sans catalog:cost (gérant…), aucun coût ne peut être fixé ;
     // il vient du propriétaire ou des réceptions d'achats.
     if (!canSeeCostData(req.auth) && data.costPrice !== 0) {
@@ -420,7 +441,8 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
     ]);
     if (prodDiff) {
       const archived = prodDiff.after.is_active === false;
-      await writeCatalogAudit(req, archived ? 'catalog.product_archived' : 'catalog.product_updated', 'products', productId,
+      const restored = prodDiff.before.is_active === false && prodDiff.after.is_active === true;
+      await writeCatalogAudit(req, archived ? 'catalog.product_archived' : restored ? 'catalog.product_restored' : 'catalog.product_updated', 'products', productId,
         { name: prevProduct?.name, ...prodDiff.before }, { name: productRow.name, ...prodDiff.after });
     }
 
