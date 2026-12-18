@@ -5476,7 +5476,7 @@ function renderPurchases() {
                 <div class="field"><label>Nom</label><input id="sup-name" data-field="name" required placeholder="Grands Moulins" /></div>
                 <div class="field-row">
                   <div class="field"><label>Téléphone</label><input id="sup-phone" data-field="phone" placeholder="${esc(phoneExample(state.company))}" /></div>
-                  <div class="field"><label>E-mail</label><input id="sup-email" data-field="email" type="email" placeholder="contact@fournisseur.sn" /></div>
+                  <div class="field"><label>E-mail</label><input id="sup-email" data-field="email" type="email" placeholder="contact@fournisseur.com" /></div>
                 </div>
                 <div class="field"><label>Adresse</label><input id="sup-addr" data-field="address" placeholder="Zone industrielle" /></div>
                 <button type="submit" class="btn btn-primary">Enregistrer fournisseur</button>
@@ -6367,7 +6367,7 @@ async function init() {
           <p class="muted-text">Saisissez l'adresse e-mail de votre compte gérant pour recevoir un lien sécurisé de réinitialisation.</p>
           <div class="field">
             <label>Adresse e-mail professionnelle</label>
-            <input id="forgot-email" data-field="email" type="email" required placeholder="chef@monresto.sn" />
+            <input id="forgot-email" data-field="email" type="email" required placeholder="nom@exemple.com" />
           </div>
           <button type="submit" class="btn btn-primary btn-full">Envoyer les instructions</button>
         </form>
