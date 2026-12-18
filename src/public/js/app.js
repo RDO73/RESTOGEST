@@ -3883,6 +3883,86 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
   </div>`;
 }
 
+// Lot B : vraie fiche recette (ingrédients, étapes, coût par portion et marge, impression).
+function recipeSteps(text) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\s*(\d+[.)-]|[-•*])\s*/, '').trim())
+    .filter(Boolean);
+}
+
+function recipeCostHtml(r, cur) {
+  if (!canSeeCosts()) return '';
+  const c = recipeCost(r, new Map(state.products.map((x) => [x.id, x])));
+  if (c.status === 'hidden') return '';
+  if (c.status === 'incomplete') {
+    const names = c.missing.join(', ');
+    return `<p class="recipe-cost recipe-cost-incomplete">Coût incomplet : ${esc(names)} sans prix d’achat.</p>`;
+  }
+  const parts = [`Coût par portion : <strong class="mono">${esc(fmtCost(c.perPortion, cur))}</strong>`];
+  if (c.price !== null) {
+    parts.push(`Prix de vente : <strong class="mono">${esc(fmtMoney(c.price, cur))}</strong>`);
+    parts.push(`Marge : <strong class="mono ${c.margin < 0 ? 'text-danger' : ''}">${esc(fmtMoney(c.margin, cur))} (${Math.round(c.marginRate * 100)} %)</strong>`);
+  }
+  return `<p class="recipe-cost">${parts.join(' · ')}</p>`;
+}
+
+function recipeSheetHtml(r, cur) {
+  const steps = recipeSteps(r.instructions);
+  const portions = Number(r.output_quantity || 1);
+  return `
+    <div class="recipe-sheet">
+      <h4 class="recipe-sheet-title">${esc(r.product_name)}</h4>
+      <p class="muted-text">${esc(r.recipe_name)} — pour ${esc(fmtQty(portions))} ${portions > 1 ? 'portions' : 'portion'}</p>
+      <h5>Ingrédients</h5>
+      <ul class="recipe-ing-list">
+        ${(r.ingredients || [])
+    .map((ing) => `<li><span>${esc(ing.ingredientName)}${ing.ingredientActive === false ? ' <em class="muted-text">(archivé)</em>' : ''}</span> <span class="mono">${esc(fmtQty(ing.quantityRequired))} ${esc(unitLabel(ing.unit))}</span></li>`)
+    .join('')}
+      </ul>
+      <h5>Étapes de préparation</h5>
+      ${steps.length
+    ? `<ol class="recipe-steps">${steps.map((st) => `<li>${esc(st)}</li>`).join('')}</ol>`
+    : '<p class="muted-text">Aucune étape saisie. Ajoutez-les avec « Modifier ».</p>'}
+      ${recipeCostHtml(r, cur)}
+    </div>`;
+}
+
+function renderRecipeCard(r, { canWriteRecipes, cur }) {
+  return `<div class="recipe-card" style="padding:12px 0;border-bottom:1px solid var(--border);">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+      <div>${r.is_active === false ? '<span class="status-pill status-closed">Désactivée</span>' : ''}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-outline btn-sm" data-print-recipe="${esc(r.id)}">Imprimer / PDF</button>
+        ${canWriteRecipes ? `<button type="button" class="btn btn-outline btn-sm" data-edit-recipe="${esc(r.id)}">Modifier</button><button type="button" class="btn btn-danger btn-sm" data-delete-recipe="${esc(r.id)}" data-rec-name="${esc(r.recipe_name)}">${r.is_active === false ? 'Supprimer' : 'Archiver / Suppr.'}</button>` : ''}
+      </div>
+    </div>
+    ${recipeSheetHtml(r, cur)}
+  </div>`;
+}
+
+/** Impression de la seule fiche (ou « Enregistrer en PDF » du navigateur). */
+function printRecipe(recipeId) {
+  const r = state.recipes.find((x) => x.id === recipeId);
+  if (!r) return;
+  let area = document.getElementById('recipe-print-area');
+  if (!area) {
+    area = document.createElement('div');
+    area.id = 'recipe-print-area';
+    document.body.appendChild(area);
+  }
+  area.innerHTML = `<p class="recipe-print-brand">${esc(state.company?.name || '')} — Fiche recette</p>${recipeSheetHtml(r, CURRENCY())}`;
+  document.body.classList.add('printing-recipe');
+  const done = () => {
+    document.body.classList.remove('printing-recipe');
+    window.removeEventListener('afterprint', done);
+  };
+  window.addEventListener('afterprint', done);
+  // La classe n'agit qu'à l'impression (règles @media print) : la laisser en place sur un téléphone
+  // sans « afterprint » fiable n'a aucun effet à l'écran.
+  window.print();
+}
+
 function renderCatalog() {
   const cur = CURRENCY();
   const sub = state.subtabs.catalog;
@@ -4026,9 +4106,9 @@ function renderCatalog() {
               <div class="section-head"><h3>Nouvelle fiche recette</h3></div>
               <form id="recipe-create-form" class="form-stack">
                 <div class="field">
-                  <label>Produit fini</label>
+                  <label for="rec-finished">Produit fini (plat ou préparation)</label>
                   <select id="rec-finished" data-field="finishedProductId" required>
-                    <option value="">Choisir un produit...</option>
+                    <option value="">Choisir un plat ou une préparation...</option>
                     ${state.products.filter(isRecipeDishCandidate).map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(fmtTrackingLabel(p.inventory_tracking))})</option>`).join('')}
                   </select>
                 </div>
@@ -4038,7 +4118,7 @@ function renderCatalog() {
                     <input id="rec-name" data-field="name" required placeholder="Recette standard" />
                   </div>
                   <div class="field">
-                    <label>Quantité produite</label>
+                    <label for="rec-output">Nombre de portions produites</label>
                     <input id="rec-output" data-field="outputQuantity" type="number" step="0.001" min="0.001" value="1" />
                   </div>
                 </div>
@@ -4046,6 +4126,10 @@ function renderCatalog() {
                   <label>Ingrédients</label>
                   <div id="recipe-ing-rows" class="form-stack"></div>
                   <button id="btn-add-ing-row" type="button" class="btn btn-outline btn-sm" style="align-self:flex-start;margin-top:6px;">+ Ajouter un ingrédient</button>
+                </div>
+                <div class="field">
+                  <label for="rec-steps">Étapes de préparation</label>
+                  <textarea id="rec-steps" data-field="instructions" rows="5" placeholder="Une étape par ligne :&#10;Mariner le poulet avec le citron.&#10;Faire revenir les oignons.&#10;Laisser mijoter 30 minutes."></textarea>
                 </div>
                 <button type="submit" class="btn btn-primary">Enregistrer la recette</button>
               </form>
@@ -4061,22 +4145,7 @@ function renderCatalog() {
             compact: true,
           })
         : state.recipes
-          .map(
-            (r) => `<div style="padding:12px 0;border-bottom:1px solid var(--border);">
-                          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
-                            <div>
-                              <strong>${esc(r.product_name)}</strong> — <span class="muted-text">${esc(r.recipe_name)} (pour ${esc(fmtQty(r.output_quantity))})</span>
-                              ${r.is_active === false ? '<span class="status-pill status-closed" style="margin-left:6px;">Désactivée</span>' : ''}
-                            </div>
-                            ${canWriteRecipes ? `<div style="display:flex;gap:6px;"><button type="button" class="btn btn-outline btn-sm" data-edit-recipe="${esc(r.id)}">Modifier</button><button type="button" class="btn btn-danger btn-sm" data-delete-recipe="${esc(r.id)}" data-rec-name="${esc(r.recipe_name)}">${r.is_active === false ? 'Supprimer' : 'Archiver / Suppr.'}</button></div>` : ''}
-                          </div>
-                          <ul style="margin:6px 0 0;padding-left:18px;font-size:12px;color:var(--text-secondary);">
-                            ${(r.ingredients || [])
-                .map((ing) => `<li>${esc(ing.ingredientName)} : <span class="mono">${esc(fmtQty(ing.quantityRequired))} ${esc(ing.unit)}</span></li>`)
-                .join('')}
-                          </ul>
-                        </div>`
-          )
+          .map((r) => renderRecipeCard(r, { canWriteRecipes, cur }))
           .join('')
       }
             </div>
@@ -4086,12 +4155,12 @@ function renderCatalog() {
   `;
 }
 
-// Listes du formulaire Recettes : « Produit fini » = plats vendus par recette ou produits finis / semi-finis
-// (jamais les matières premières) ; ingrédients = matières premières et semi-finis, jamais le plat lui-même.
+// Listes du formulaire Recettes : « Produit fini » = plats par recette et préparations intermédiaires ;
+// ingrédients = matières premières et préparations, jamais le plat lui-même.
 function isRecipeDishCandidate(p) {
-  if (p.is_active === false) return false;
-  if (p.inventory_tracking === 'recipe_on_sale') return true;
-  return p.product_type === 'finished_good' || p.product_type === 'semi_finished';
+  // Lot B : plats « par recette » et préparations intermédiaires ; jamais un produit vendu en direct
+  // (Coca-Cola), un service ni une matière première.
+  return isRecipeDish(p);
 }
 function isRecipeIngredientCandidate(p, dishId) {
   if (p.is_active === false || (dishId && p.id === dishId)) return false;
@@ -4843,6 +4912,10 @@ function bindCatalog() {
     });
   });
 
+  document.querySelectorAll('[data-print-recipe]').forEach((btn) => {
+    btn.addEventListener('click', () => printRecipe(btn.dataset.printRecipe));
+  });
+
   document.querySelectorAll('[data-edit-recipe]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const rec = state.recipes.find((r) => r.id === btn.dataset.editRecipe);
@@ -4878,7 +4951,7 @@ function bindCatalog() {
             <div class="field"><label>Nom de la fiche</label><input id="re-name" data-field="name" required value="${esc(rec.recipe_name)}" /></div>
             <div class="field"><label>Quantité produite</label><input id="re-output" data-field="outputQuantity" type="number" step="0.001" min="0.001" required value="${Number(rec.output_quantity || 1)}" /></div>
           </div>
-          <div class="field"><label>Instructions</label><input id="re-inst" data-field="instructions" value="${esc(rec.instructions || '')}" placeholder="Optionnel" /></div>
+          <div class="field"><label for="re-inst">Étapes de préparation</label><textarea id="re-inst" data-field="instructions" rows="5" placeholder="Une étape par ligne">${esc(rec.instructions || '')}</textarea></div>
           <div class="field">
             <label>Ingrédients</label>
             <div id="re-ing-rows" class="form-stack">
@@ -5002,6 +5075,7 @@ function bindCatalog() {
             finishedProductId: document.getElementById('rec-finished').value,
             name: document.getElementById('rec-name').value,
             outputQuantity: parseFloat(document.getElementById('rec-output').value || '1'),
+            instructions: document.getElementById('rec-steps')?.value.trim() || undefined,
             ingredients,
           },
         });
