@@ -901,6 +901,11 @@ html, body {
 .status-pending, .status-ordered, .status-draft { background: var(--warning-bg); color: var(--warning); }
 .status-closed, .status-cancelled, .status-critical { background: var(--danger-bg); color: var(--danger); }
 .status-neutral { background: var(--bg-muted); color: var(--text-secondary); }
+/* Lot B : lignes filtrées par la recherche du catalogue, champ prix masqué pour une matière première */
+#catalog-products-table tr[hidden],
+#product-create-form .field[hidden] {
+  display: none !important;
+}
 /* Lot B : titres de groupe dans les tableaux (stocks par nature, catalogue) */
 tr.stock-group-row th {
   text-align: left;
