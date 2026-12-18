@@ -3856,6 +3856,20 @@ function catalogStockCell(p) {
   return esc(fmtQty(p.current_stock) + ' ' + unitLabel(p.unit));
 }
 
+/**
+ * Colonne PMP du catalogue : un plat « par recette » n'a pas de PMP propre (il n'est jamais acheté) ;
+ * on montre le coût par portion de sa fiche (« 12 150 GNF (recette) »), ou « — » si ce coût est
+ * incomplet ou sans fiche. Affichage seulement : rien n'est enregistré.
+ */
+function catalogCostCell(p, cur) {
+  if (p.inventory_tracking !== 'recipe_on_sale') return esc(fmtCost(p.cost_price, cur));
+  const rec = (state.recipes || []).find((r) => r.finished_product_id === p.id && r.is_active !== false);
+  if (!rec) return '<span class="muted-text" title="Aucune fiche recette">—</span>';
+  const c = recipeCost(rec, new Map(state.products.map((x) => [x.id, x])));
+  if (c.status !== 'ok') return `<span class="muted-text" title="${c.status === 'incomplete' ? esc(`Coût incomplet : ${c.missing.join(', ')} sans prix d’achat`) : ''}">—</span>`;
+  return `${esc(fmtCost(c.perPortion, cur))} <span class="muted-text">(recette)</span>`;
+}
+
 function renderCatalogProductList({ cur, canWrite, canDelete }) {
   const kind = state.catalogKind || 'sale';
   const active = state.products;
@@ -3909,7 +3923,7 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
               </td>
               <td data-label="Type"><span class="status-pill ${isStockItem(p) ? 'status-info' : 'status-neutral'}">${esc(productTypeLabel(p.product_type))}</span><div class="muted-text catalog-tracking">${esc(fmtTrackingLabel(p.inventory_tracking))}</div></td>
               <td data-label="Prix vente" class="mono">${isStockItem(p) ? '<span class="muted-text">— (non vendu)</span>' : esc(fmtMoney(p.selling_price, cur))}</td>
-              ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(p.cost_price, cur))}</td>` : ''}
+              ${canSeeCosts() ? `<td data-label="PMP" class="mono">${catalogCostCell(p, cur)}</td>` : ''}
               <td data-label="Stock" class="mono">${catalogStockCell(p)}</td>
               ${canWrite || canDelete ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
             </tr>`
