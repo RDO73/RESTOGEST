@@ -233,7 +233,7 @@ authRouter.post('/register', guard.public('inscription d’un nouvel établissem
         });
         return;
       }
-      if (countryCheck) normalizedWhatsapp = countryCheck.value;
+      // Le format stocké reste celui d'avant (+221774445566) : seule la vérification est ajoutée.
     }
 
     const passwordHash = await hashPassword(data.password);
