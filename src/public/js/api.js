@@ -182,10 +182,19 @@ export function fmtNumber(num, { min = 0, max = 2 } = {}) {
   return groupDigits(Number(num).toLocaleString('fr-FR', { minimumFractionDigits: min, maximumFractionDigits: max }));
 }
 
+/** Monnaies sans centimes : l'affichage est arrondi au franc près (le calcul en base ne change pas). */
+const WHOLE_UNIT_CURRENCIES = new Set(['XOF', 'GNF']);
+
 export function fmtMoney(val, currency = 'XOF') {
   const num = Number(val || 0);
   const label = currencyLabel(currency);
   if (Number.isNaN(num)) return `0\u00A0${label}`;
+  const code = String(currency || 'XOF').trim().toUpperCase();
+  if (WHOLE_UNIT_CURRENCIES.has(code)) {
+    // 212,5 → 213 ; -587,5 → -588 (arrondi symétrique) ; -0,4 → 0 (jamais « -0 »)
+    const rounded = Math.sign(num) * Math.round(Math.abs(num)) || 0;
+    return `${fmtNumber(rounded, { max: 0 })}\u00A0${label}`;
+  }
   return `${fmtNumber(num)}\u00A0${label}`;
 }
 

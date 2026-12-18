@@ -36,3 +36,18 @@ describe('Inscription : pays affichés avec « FCFA », jamais « XOF »', () =>
     expect(app).toMatch(/\$\{esc\(c\.name\)\} \(\$\{esc\(currencyLabel\(c\.currency_code\)\)\} • \$\{esc\(c\.dial_code\)\}\)/);
   });
 });
+
+describe('FCFA et GNF sans centimes : affichage arrondi au franc près', () => {
+  it('application : 212,5 → 213 ; 587,5 → 588 ; -587,5 → -588 ; -0,4 → 0', () => {
+    expect(api.fmtMoney(212.5, 'XOF')).toBe(`213${NB}FCFA`);
+    expect(api.fmtMoney('587.5', 'XOF')).toBe(`588${NB}FCFA`);
+    expect(api.fmtMoney(-587.5, 'GNF')).toBe(`-588${NB}GNF`);
+    expect(api.fmtMoney(-0.4, 'XOF')).toBe(`0${NB}FCFA`);
+    expect(api.fmtMoney(12150.49, 'GNF')).toBe(`12${NB}150${NB}GNF`);
+    expect(api.fmtMoney(1234.56, 'XOF')).not.toMatch(/,/);
+  });
+  it('serveur : même arrondi dans les textes envoyés', () => {
+    expect(formatMoneyText(212.5, 'XOF')).toBe(`213${NB}FCFA`);
+    expect(formatMoneyText(-0.2, 'GNF')).toBe(`0${NB}GNF`);
+  });
+});
