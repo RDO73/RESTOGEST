@@ -2505,3 +2505,13 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 
 /* Lot C : message d’information dans un formulaire */
 .form-hint-box { margin: 0; padding: 10px 12px; border-radius: 10px; background: #f8fafc; border: 1px solid var(--border, #e2e8f0); font-size: 13px; line-height: 1.5; color: var(--text-secondary, #475569); }
+
+/* Lot C : client de la vente dans la caisse */
+.pos-customer { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; }
+#pos-customer-box:has(.pos-customer-chip) { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pos-customer-search { display: flex; gap: 8px; align-items: center; }
+.pos-customer-search input { flex: 1; min-width: 0; min-height: 44px; }
+.pos-customer-chip { font-size: 13.5px; overflow-wrap: anywhere; }
+.pos-customer-results { display: flex; flex-direction: column; gap: 4px; }
+.pos-customer-hit { text-align: left; background: #f8fafc; border: 1px solid var(--border, #e2e8f0); border-radius: 8px; padding: 8px 10px; min-height: 44px; cursor: pointer; font: inherit; font-size: 13px; }
+.pos-customer-hit:hover { background: #eef2ff; }

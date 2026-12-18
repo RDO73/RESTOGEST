@@ -18,7 +18,14 @@ customersRouter.get('/', guard.perm('customers:read'), async (req, res, next) =>
       let where = '1=1';
       if (search) {
         params.push(`%${search}%`);
-        where += ` AND (c.full_name ILIKE $${params.length} OR c.phone ILIKE $${params.length} OR c.email ILIKE $${params.length})`;
+        where += ` AND (c.full_name ILIKE $${params.length} OR c.phone ILIKE $${params.length} OR c.email ILIKE $${params.length}`;
+        // Lot C : recherche par téléphone sans tenir compte des espaces ni de l'indicatif (« 771234567 »).
+        const digits = search.replace(/\D/g, '');
+        if (digits.length >= 3) {
+          params.push(`%${digits}%`);
+          where += ` OR regexp_replace(COALESCE(c.phone, ''), '[^0-9]', '', 'g') LIKE $${params.length}`;
+        }
+        where += ')';
       }
       const resDb = await client.query(
         `SELECT c.id, c.full_name, c.phone, c.email, c.loyalty_points, c.created_at,

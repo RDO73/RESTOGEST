@@ -417,3 +417,29 @@ describe.each(['SN', 'GN'] as const)('ABO — demande de paiement d’abonnement
     expect(m.text).not.toMatch(/mot de passe\s*:|password|secret/i);
   });
 });
+
+describe.each(['SN', 'GN'] as const)('CLIENT — client de la vente dans la caisse (%s)', (country) => {
+  it('le caissier crée un client, le retrouve par son numéro sans espaces, et la vente lui est rattachée', async () => {
+    const t = tenants[country];
+    const typed = country === 'SN' ? '77 555 44 33' : '622 55 44 33';
+    const digits = typed.replace(/\s/g, '');
+    const created = await api('/api/customers', { method: 'POST', token: t.cashier, body: { fullName: `Awa ${country}`, phone: typed } });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.data.phone).toBe(country === 'SN' ? '+221 77 555 44 33' : '+224 622 55 44 33');
+    for (const q of [digits, digits.slice(-4), country === 'SN' ? `221${digits}` : `224${digits}`, `Awa ${country}`]) {
+      const found = await api(`/api/customers?search=${encodeURIComponent(q)}`, { token: t.cashier });
+      expect(found.status).toBe(200);
+      expect(found.body.data.map((c: any) => c.id), q).toContain(created.body.data.id);
+    }
+    const sale = await api('/api/sales/express', {
+      method: 'POST',
+      token: t.cashier,
+      body: { customerId: created.body.data.id, items: [{ productId: t.productId, quantity: 1 }], paymentMethod: 'card', amount: t.price, tenderedAmount: t.price },
+    });
+    expect(sale.status, JSON.stringify(sale.body)).toBe(201);
+    const row = await adminPoolRef!.query(`SELECT customer_id FROM public.sales WHERE company_id = $1 AND customer_id IS NOT NULL`, [t.companyId]);
+    expect(row.rows.map((r: any) => r.customer_id)).toContain(created.body.data.id);
+    const list = await api(`/api/customers?search=${digits}`, { token: t.owner });
+    expect(list.body.data.find((c: any) => c.id === created.body.data.id).orders_count).toBe(1);
+  });
+});

@@ -104,6 +104,8 @@ function createEmptyDraftCart() {
     deliveryFee: 0,
     courierName: '',
     discountAmount: 0,
+    // Lot C : client fidèle rattaché à la vente (facultatif), choisi par son téléphone ou son nom.
+    customer: null,
     items: [],
   };
 }
@@ -2818,6 +2820,8 @@ function renderPos() {
       : ''
     }
 
+        ${ctx.status === 'pending' ? posCustomerHtml(sale) : ''}
+
         ${ctx.status === 'pending'
       ? `<div class="delivery-box">
               <div class="service-mode-pills">
@@ -3204,8 +3208,115 @@ async function openQuickReceipt(saleId) {
   }
 }
 
+/** Lot C : client de la vente (facultatif) : recherche par téléphone ou nom, création rapide. */
+function posSelectedCustomer(sale) {
+  if (state.draftCart?.customer) return state.draftCart.customer;
+  if (sale?.customer_id) return { id: sale.customer_id, full_name: sale.customer_name || 'Client', phone: sale.customer_phone || '' };
+  return null;
+}
+
+function posCustomerHtml(sale) {
+  if (!can('customers:read')) return '';
+  const c = posSelectedCustomer(sale);
+  if (c) {
+    return `<div class="pos-customer" id="pos-customer-box">
+      <span class="pos-customer-chip">👤 <strong>${esc(c.full_name)}</strong>${c.phone ? ` · <span class="mono">${esc(c.phone)}</span>` : ''}</span>
+      ${state.draftCart?.customer ? '<button type="button" class="btn btn-outline btn-sm" id="pos-customer-clear">Retirer</button>' : ''}
+    </div>`;
+  }
+  return `<div class="pos-customer" id="pos-customer-box">
+    <div class="pos-customer-search">
+      <input id="pos-customer-search" class="input-inline" type="search" inputmode="search" autocomplete="off"
+        placeholder="Client (facultatif) : téléphone ou nom" aria-label="Rechercher un client par téléphone ou nom" />
+      ${can('customers:write') ? '<button type="button" class="btn btn-outline btn-sm" id="pos-customer-new">Nouveau client</button>' : ''}
+    </div>
+    <div id="pos-customer-results" class="pos-customer-results"></div>
+  </div>`;
+}
+
+function bindPosCustomer() {
+  const select = (c) => {
+    state.draftCart = { ...state.draftCart, customer: { id: c.id, full_name: c.full_name, phone: c.phone || '' } };
+    // Vente à emporter ou livraison : nom et téléphone repris dans les infos de la commande s'ils sont vides.
+    if (!state.draftCart.customerName) state.draftCart.customerName = c.full_name;
+    if (!state.draftCart.customerPhone && c.phone) state.draftCart.customerPhone = c.phone;
+    renderRoute();
+  };
+  document.getElementById('pos-customer-clear')?.addEventListener('click', () => {
+    state.draftCart = { ...state.draftCart, customer: null };
+    renderRoute();
+  });
+  const input = document.getElementById('pos-customer-search');
+  const results = document.getElementById('pos-customer-results');
+  let timer = null;
+  let lastQuery = '';
+  input?.addEventListener('input', () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 3) {
+      results.innerHTML = '';
+      return;
+    }
+    timer = setTimeout(async () => {
+      lastQuery = q;
+      try {
+        const res = await apiFetch(`/api/customers?search=${encodeURIComponent(q)}`);
+        if (lastQuery !== q || !document.body.contains(results)) return;
+        const list = (res?.data || []).slice(0, 5);
+        results.innerHTML = list.length
+          ? list
+            .map(
+              (c) => `<button type="button" class="pos-customer-hit" data-customer-id="${esc(c.id)}">
+                <strong>${esc(c.full_name)}</strong>${c.phone ? ` <span class="mono muted-text">${esc(c.phone)}</span>` : ''}
+                ${Number(c.orders_count) > 0 ? `<span class="muted-text"> · ${esc(c.orders_count)} vente${Number(c.orders_count) > 1 ? 's' : ''}</span>` : ''}
+              </button>`
+            )
+            .join('')
+          : '<p class="muted-text" style="margin:4px 0;font-size:12.5px;">Aucun client trouvé.</p>';
+        results.querySelectorAll('[data-customer-id]').forEach((b) =>
+          b.addEventListener('click', () => select(list.find((c) => c.id === b.dataset.customerId)))
+        );
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }, 300);
+  });
+  document.getElementById('pos-customer-new')?.addEventListener('click', () => {
+    const typed = input?.value.trim() || '';
+    const looksLikePhone = /^[+\d\s]{6,}$/.test(typed);
+    openModal(
+      'Nouveau client',
+      `<form id="pos-customer-form" class="form-stack">
+        <div class="field">
+          <label for="pc-name">Nom du client</label>
+          <input id="pc-name" data-field="fullName" required minlength="2" value="${looksLikePhone ? '' : esc(typed)}" />
+        </div>
+        <div class="field">
+          <label for="pc-phone">Téléphone</label>
+          <input id="pc-phone" data-field="phone" type="tel" inputmode="tel" placeholder="${esc(phoneExample(state.company))}" value="${looksLikePhone ? esc(typed) : ''}" />
+        </div>
+        <button type="submit" class="btn btn-primary">Enregistrer et choisir ce client</button>
+      </form>`
+    );
+    const form = document.getElementById('pos-customer-form');
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await withFormSubmit(form, async () => {
+        const res = await apiFetch('/api/customers', {
+          method: 'POST',
+          body: { fullName: document.getElementById('pc-name').value.trim(), phone: document.getElementById('pc-phone').value.trim() },
+        });
+        closeModal();
+        showToast('Client enregistré.', 'success');
+        select(res.data);
+      });
+    });
+  });
+}
+
 function bindPos() {
   const cur = CURRENCY();
+  bindPosCustomer();
 
   const readCurrentDeliveryFields = (baseMeta) => ({
     ...baseMeta,
@@ -3848,6 +3959,7 @@ function bindPos() {
             amount: tenderedAmount,
             tenderedAmount,
             reference: ch.ref,
+            ...(state.draftCart.customer?.id ? { customerId: state.draftCart.customer.id } : {}),
           },
         });
       } else {
@@ -3861,6 +3973,7 @@ function bindPos() {
             amount: ctx.summary.remaining > 0 ? tenderedAmount : undefined,
             tenderedAmount: ctx.summary.remaining > 0 ? tenderedAmount : undefined,
             reference: ch.ref,
+            ...(state.draftCart?.customer?.id ? { customerId: state.draftCart.customer.id } : {}),
           },
         });
       }
