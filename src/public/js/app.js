@@ -5467,10 +5467,41 @@ function renderInventory() {
         </table>
       </div>
     </div>
+    ${stockRuleCardHtml()}
   `;
 }
 
+/** Lot C : réglage du propriétaire seul. Par défaut, la vente est bloquée si le stock manque. */
+function stockRuleCardHtml() {
+  if (state.role?.isOwner !== true) return '';
+  const allow = state.company?.allow_negative_stock === true;
+  return `
+    <div class="card" id="stock-rule-card">
+      <div class="section-head"><h3>Si le stock manque au moment d’encaisser</h3></div>
+      <form id="stock-rule-form" class="form-stack">
+        <label class="choice-line"><input type="radio" name="stock-rule" value="block" ${allow ? '' : 'checked'} />
+          <span><strong>Bloquer la vente</strong> (conseillé) : la caisse refuse le plat et indique le stock restant.</span></label>
+        <label class="choice-line"><input type="radio" name="stock-rule" value="allow" ${allow ? 'checked' : ''} />
+          <span><strong>Autoriser la vente</strong> : le stock passe en négatif, à régulariser par un achat ou un ajustement.</span></label>
+        <p class="muted-text" style="margin:0;font-size:12.5px;">Réglage réservé au propriétaire. Chaque changement est écrit dans l’Historique.</p>
+        <button type="submit" class="btn btn-primary">Enregistrer</button>
+      </form>
+    </div>`;
+}
+
 function bindInventory() {
+  const ruleForm = document.getElementById('stock-rule-form');
+  ruleForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const allow = ruleForm.querySelector('input[name="stock-rule"]:checked')?.value === 'allow';
+    await withFormSubmit(ruleForm, async () => {
+      await apiFetch('/api/inventory/stock-rule', { method: 'PUT', body: { allowNegativeStock: allow } });
+      if (state.company) state.company.allow_negative_stock = allow;
+      showToast(allow ? 'La vente est autorisée même si le stock manque.' : 'La vente est bloquée si le stock manque.', 'success');
+      renderRoute();
+    });
+  });
+
   document.getElementById('inv-search')?.addEventListener('input', (e) => {
     state.invFilter.search = e.target.value;
     renderRoute();

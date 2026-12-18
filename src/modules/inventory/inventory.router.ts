@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import { canSeeCostData, maskCostFields } from '../../auth/permissions.js';
+import { adminPool } from '../../db/pool.js';
+import { writeAppAudit } from '../shared/app-audit.js';
 
 export const inventoryRouter = Router();
 
@@ -18,6 +20,43 @@ function parsePagination(rawLimit: unknown, rawOffset: unknown, defaultLimit = 1
 
 inventoryRouter.use(requireAuth);
 // Étape 3 (D1) : chaque route déclare sa règle avec guard() (permissions et lecture seule).
+
+// -------------------------------------------------------------
+// 0. LOT C : VENTE SI LE STOCK MANQUE (RÉGLAGE DU PROPRIÉTAIRE)
+// -------------------------------------------------------------
+// Réglage existant en base (companies.allow_negative_stock, « bloquer » par défaut), jusque-là absent
+// de l'écran. Propriétaire seul ; chaque changement est ajouté à l'historique (avant / après).
+const STOCK_RULE_LABEL = (allow: boolean) => (allow ? 'Autoriser la vente' : 'Bloquer la vente');
+
+inventoryRouter.put('/stock-rule', guard.owner(), async (req, res, next) => {
+  try {
+    const { allowNegativeStock } = z.object({ allowNegativeStock: z.boolean() }).strict().parse(req.body);
+    const companyId = req.auth!.companyId;
+    const client = await adminPool.connect();
+    let before: boolean;
+    try {
+      await client.query('BEGIN');
+      const cur = await client.query(`SELECT allow_negative_stock FROM public.companies WHERE id = $1 FOR UPDATE`, [companyId]);
+      before = cur.rows[0]?.allow_negative_stock === true;
+      if (before !== allowNegativeStock) {
+        await client.query(`UPDATE public.companies SET allow_negative_stock = $2, updated_at = NOW() WHERE id = $1`, [companyId, allowNegativeStock]);
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    if (before !== allowNegativeStock) {
+      await writeAppAudit(req, 'settings.stock_rule_changed', 'companies', companyId,
+        { stock_rule: STOCK_RULE_LABEL(before) }, { stock_rule: STOCK_RULE_LABEL(allowNegativeStock) });
+    }
+    res.json({ success: true, data: { allowNegativeStock } });
+  } catch (error) {
+    next(error);
+  }
+});
 
 // -------------------------------------------------------------
 // 1. NIVEAUX DE STOCKS ACTUELS

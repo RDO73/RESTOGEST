@@ -2498,3 +2498,7 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 #cash-status-pill.is-clickable:hover { filter: brightness(0.95); text-decoration: underline; }
 .drawer-amount { text-align: center; padding: 6px 0; }
 .drawer-amount-value { font-size: 30px; font-weight: 700; margin: 8px 0; color: var(--text, #0f172a); }
+
+/* Lot C : choix sur une ligne (réglage du stock) */
+.choice-line { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.45; cursor: pointer; min-height: 44px; }
+.choice-line input { width: 18px; height: 18px; margin-top: 2px; flex-shrink: 0; }

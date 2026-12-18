@@ -188,6 +188,7 @@ const AUDIT_ACTION_LABELS = {
   'cash.opened': 'Caisse ouverte',
   'cash.closed': 'Caisse clôturée (Z)',
   'cash.expense_refused': 'Dépense refusée : pas assez d’espèces',
+  'settings.stock_rule_changed': 'Réglage « stock insuffisant » modifié',
 };
 
 const TABLE_NAME_LABELS = {

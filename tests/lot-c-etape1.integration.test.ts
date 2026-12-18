@@ -242,3 +242,43 @@ describe.each(['SN', 'GN'] as const)('DEP — dépense plafonnée par les espèc
     expect((await api('/api/cash/sessions/current/drawer', { token: t.owner })).body.data.expectedCashInDrawer).toBe(0);
   });
 });
+
+describe.each(['SN', 'GN'] as const)('STOCK — vente si le stock manque : réglage du propriétaire (%s)', (country) => {
+  it('bloquée par défaut ; le propriétaire seul l’autorise ; chaque changement dans l’historique', async () => {
+    const t = tenants[country];
+    const p = await api('/api/catalog/products', {
+      method: 'POST',
+      token: t.owner,
+      body: { name: `Bissap ${country}`, productType: 'finished_good', unit: 'unit', sellingPrice: 500, costPrice: 0, inventoryTracking: 'direct' },
+    });
+    expect(p.status, JSON.stringify(p.body)).toBe(201);
+    const sell = () =>
+      api('/api/sales/express', {
+        method: 'POST',
+        token: t.cashier,
+        body: { items: [{ productId: p.body.data.id, quantity: 1 }], paymentMethod: 'card', amount: 500, tenderedAmount: 500 },
+      });
+    expect((await api('/api/auth/me', { token: t.owner })).body.data.company.allow_negative_stock).toBe(false);
+    const blocked = await sell();
+    expect(blocked.status).toBe(422);
+    expect(blocked.body.error?.code || blocked.body.code).toBe('INSUFFICIENT_STOCK');
+
+    for (const token of [t.manager, t.cashier]) {
+      expect((await api('/api/inventory/stock-rule', { method: 'PUT', token, body: { allowNegativeStock: true } })).status).toBe(403);
+    }
+    const on = await api('/api/inventory/stock-rule', { method: 'PUT', token: t.owner, body: { allowNegativeStock: true } });
+    expect(on.status, JSON.stringify(on.body)).toBe(200);
+    expect((await sell()).status).toBe(201);
+    expect((await api('/api/inventory/stock-rule', { method: 'PUT', token: t.owner, body: { allowNegativeStock: false } })).status).toBe(200);
+    expect((await sell()).status).toBe(422);
+
+    const rows = await adminPoolRef!.query(
+      `SELECT old_values, new_values FROM public.audit_logs WHERE company_id = $1 AND action = 'settings.stock_rule_changed' ORDER BY created_at`,
+      [t.companyId]
+    );
+    expect(rows.rows.map((r: any) => [r.old_values.stock_rule, r.new_values.stock_rule])).toEqual([
+      ['Bloquer la vente', 'Autoriser la vente'],
+      ['Autoriser la vente', 'Bloquer la vente'],
+    ]);
+  });
+});
