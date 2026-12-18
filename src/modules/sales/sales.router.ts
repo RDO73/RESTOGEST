@@ -1331,7 +1331,7 @@ salesRouter.post('/:id/cancel', guard.perm(['pos:pay', 'cash:write']), async (re
     const cancelled = await withTenantContext(req.auth!, async (client) => {
       // Lot 1 / étape 1 (M4) : une vente non encaissée s'annule avec sales:cancel ;
       // une vente déjà encaissée (remboursement) exige sales:refund (propriétaire / gérant).
-      const cur = await client.query(`SELECT status FROM public.sales WHERE id = $1 FOR UPDATE`, [saleId]);
+      const cur = await client.query(`SELECT status, invoice_number FROM public.sales WHERE id = $1 FOR UPDATE`, [saleId]);
       if (cur.rows.length === 0) {
         throw createHttpError(404, 'Vente introuvable', 'SALE_NOT_FOUND');
       }
@@ -1346,6 +1346,25 @@ salesRouter.post('/:id/cancel', guard.perm(['pos:pay', 'cash:write']), async (re
         }
       } else if (!hasPermission(req.auth?.permissions, 'sales:cancel', req.auth?.role)) {
         throw createHttpError(403, 'Vous n’avez pas le droit d’annuler cette vente.', 'SALE_CANCEL_FORBIDDEN');
+      }
+
+      // Lot C : vente payée en espèces et caisse fermée → message clair ; l'écran propose
+      // « Ouvrir la caisse et rembourser » (le remboursement est alors noté sur la nouvelle caisse).
+      if (currentStatus === 'completed') {
+        const cashPaid = await client.query(
+          `SELECT 1 FROM public.payments WHERE sale_id = $1 AND payment_method = 'cash' LIMIT 1`,
+          [saleId]
+        );
+        if (cashPaid.rows.length > 0) {
+          const open = await client.query(`SELECT 1 FROM public.cash_sessions WHERE status = 'open' LIMIT 1`);
+          if (open.rows.length === 0) {
+            throw createHttpError(
+              409,
+              `La caisse est fermée : ouvrez la caisse pour rendre les espèces de la vente ${cur.rows[0].invoice_number}.`,
+              'CASH_SESSION_REQUIRED_FOR_REFUND'
+            );
+          }
+        }
       }
 
       await client.query(

@@ -531,3 +531,61 @@ describe.each(['SN', 'GN'] as const)('PMP — correction par le propriétaire se
     }
   });
 });
+
+describe.each(['SN', 'GN'] as const)('REMB — vente en espèces à rembourser, caisse fermée (%s)', (country) => {
+  it('message clair, puis « Ouvrir la caisse et rembourser » ; propriétaire et gérant seulement ; remboursement sur la nouvelle caisse', async () => {
+    const currency = country === 'SN' ? 'XOF' : 'GNF';
+    const email = `lotc_remb_${country}_${Date.now()}@teranga.sn`;
+    const reg = await api('/api/auth/register', {
+      method: 'POST',
+      body: { companyName: `Remboursement ${country}`, businessType: 'restaurant', currency, countryCode: country, email, password: PASSWORD, fullName: 'Propriétaire remb', acceptTerms: true },
+    });
+    expect(reg.status).toBe(201);
+    const owner = reg.body.data.token as string;
+    const price = country === 'SN' ? 3000 : 60000;
+    const open1 = await api('/api/cash/sessions/open', { method: 'POST', token: owner, body: { openingAmount: price } });
+    expect(open1.status).toBe(201);
+    const p = await api('/api/catalog/products', {
+      method: 'POST',
+      token: owner,
+      body: { name: 'Mafé', productType: 'finished_good', unit: 'portion', sellingPrice: price, costPrice: 0, inventoryTracking: 'none' },
+    });
+    const sale = await api('/api/sales/express', {
+      method: 'POST',
+      token: owner,
+      body: { items: [{ productId: p.body.data.id, quantity: 1 }], paymentMethod: 'cash', amount: price, tenderedAmount: price },
+    });
+    expect(sale.status).toBe(201);
+    const saleId = sale.body.data.sale?.id || sale.body.data.id || sale.body.data.saleId;
+    expect(saleId).toBeTruthy();
+    const invoice = (await adminPoolRef!.query(`SELECT invoice_number FROM public.sales WHERE id = $1`, [saleId])).rows[0].invoice_number;
+    const sid = open1.body.data.id;
+    const closed = await api(`/api/cash/sessions/${sid}/close`, { method: 'POST', token: owner, body: { actualAmount: 2 * price } });
+    expect(closed.status, JSON.stringify(closed.body)).toBe(200);
+
+    await adminPoolRef!.query(`UPDATE public.company_subscriptions SET custom_max_users = 500`);
+    const manager = await createEmployee(owner, 'manager', `remb-gerant-${country}`);
+    const cashier = await createEmployee(owner, 'cashier', `remb-caissier-${country}`);
+
+    const byCashier = await api(`/api/sales/${saleId}/cancel`, { method: 'POST', token: cashier, body: { reason: 'Plat froid' } });
+    expect(byCashier.status).toBe(403);
+    const refused = await api(`/api/sales/${saleId}/cancel`, { method: 'POST', token: manager, body: { reason: 'Plat froid' } });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('CASH_SESSION_REQUIRED_FOR_REFUND');
+    expect(refused.body.error.message).toBe(`La caisse est fermée : ouvrez la caisse pour rendre les espèces de la vente ${invoice}.`);
+    const noReason = await api(`/api/sales/${saleId}/cancel`, { method: 'POST', token: manager, body: { reason: '' } });
+    expect(noReason.status).toBe(400);
+
+    // « Ouvrir la caisse et rembourser » : ouverture par le gérant, puis remboursement
+    const open2 = await api('/api/cash/sessions/open', { method: 'POST', token: manager, body: { openingAmount: price } });
+    expect(open2.status).toBe(201);
+    const ok = await api(`/api/sales/${saleId}/cancel`, { method: 'POST', token: manager, body: { reason: 'Plat froid' } });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const refund = (await adminPoolRef!.query(`SELECT cash_session_id, amount, reason FROM public.refunds WHERE sale_id = $1`, [saleId])).rows[0];
+    expect(refund.cash_session_id).toBe(open2.body.data.id);
+    expect(Number(refund.amount)).toBe(price);
+    expect(refund.reason).toBe('Plat froid');
+    const z = (await api(`/api/cash/sessions/${open2.body.data.id}`, { token: owner })).body.data;
+    expect(Number(z.zReport?.cashRefunds ?? z.metrics?.cashRefunds)).toBe(price);
+  });
+});

@@ -4022,31 +4022,70 @@ function bindPos() {
   document.querySelectorAll('[data-cancel-sale]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const saleId = btn.dataset.cancelSale;
+      const sale = (state.sales || []).find((s) => s.id === saleId);
+      const paid = sale?.status === 'completed';
+      const saleTotal = sale ? (parseFloat(sale.total_amount || 0) > 0 ? sale.total_amount : sale.subtotal || 0) : null;
+      const finish = async () => {
+        if (state.activeSale?.id === saleId) state.activeSale = null;
+        closeModal();
+        showToast(paid ? 'Vente annulée et remboursée' : 'Vente annulée', 'success');
+        await refreshAllData();
+      };
+      // Lot C : caisse fermée et vente payée en espèces → « Ouvrir la caisse et rembourser ».
+      const offerOpenAndRefund = (reason, message) => {
+        openModal(
+          'Caisse fermée',
+          `<form id="modal-open-refund-form" class="form-stack">
+            <p style="margin:0;line-height:1.55;">${esc(message)}</p>
+            <p class="muted-text" style="margin:0;">Vente d’origine : <strong class="mono">${esc(sale?.invoice_number || '')}</strong>${saleTotal !== null ? ` · ${esc(fmtMoney(saleTotal, CURRENCY()))}` : ''}. Motif : « ${esc(reason)} ».</p>
+            <div class="field">
+              <label for="refund-opening">Fond de caisse à l’ouverture (${esc(currencyLabel(CURRENCY()))})</label>
+              <input id="refund-opening" data-field="openingAmount" type="number" min="0" step="1" required inputmode="numeric" />
+            </div>
+            <p class="muted-text" style="margin:0;font-size:12.5px;">Le remboursement sera noté sur cette nouvelle caisse et apparaîtra dans son rapport Z.</p>
+            <button type="submit" class="btn btn-danger">Ouvrir la caisse et rembourser</button>
+          </form>`
+        );
+        const f = document.getElementById('modal-open-refund-form');
+        f?.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          await withFormSubmit(f, async () => {
+            if (!state.cashCurrent) {
+              await apiFetch('/api/cash/sessions/open', {
+                method: 'POST',
+                body: { openingAmount: parseFloat(document.getElementById('refund-opening').value || '0') },
+              });
+            }
+            await apiFetch(`/api/sales/${saleId}/cancel`, { method: 'POST', body: { reason } });
+            await finish();
+          });
+        });
+      };
       openModal(
-        'Annuler une vente',
+        paid ? 'Annuler et rembourser une vente' : 'Annuler une vente',
         `<form id="modal-cancel-sale-form" class="form-stack">
+          ${sale ? `<p class="muted-text" style="margin:0;">Vente <strong class="mono">${esc(sale.invoice_number)}</strong>${saleTotal !== null ? ` · ${esc(fmtMoney(saleTotal, CURRENCY()))}` : ''}</p>` : ''}
           <div class="field">
-            <label>Motif d'annulation (3 caractères min.)</label>
+            <label>Motif (obligatoire)</label>
             <input id="cancel-sale-reason" data-field="reason" required minlength="3" placeholder="Ex: Erreur de saisie client" />
           </div>
-          <button type="submit" class="btn btn-danger">Confirmer l'annulation</button>
+          <button type="submit" class="btn btn-danger">${paid ? 'Confirmer l’annulation et le remboursement' : 'Confirmer l’annulation'}</button>
         </form>`
       );
       document.getElementById('modal-cancel-sale-form').addEventListener('submit', async (e) => {
         e.preventDefault();
+        const reason = document.getElementById('cancel-sale-reason').value.trim();
         try {
-          const reason = document.getElementById('cancel-sale-reason').value;
           await apiFetch(`/api/sales/${saleId}/cancel`, {
             method: 'POST',
             body: { reason },
           });
-          if (state.activeSale?.id === saleId) {
-            state.activeSale = null;
-          }
-          closeModal();
-          showToast('Vente annulée', 'success');
-          await refreshAllData();
+          await finish();
         } catch (err) {
+          if (err?.code === 'CASH_SESSION_REQUIRED_FOR_REFUND' && can('cash:write')) {
+            offerOpenAndRefund(reason, err.message);
+            return;
+          }
           showToast(err.message, 'error');
         }
       });
