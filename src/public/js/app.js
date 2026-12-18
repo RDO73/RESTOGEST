@@ -5727,7 +5727,7 @@ function renderInventory() {
                         ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(lv.pmp, cur))}</td>
                         <td data-label="Valorisation" class="mono">${esc(fmtCost(lv.stock_valuation, cur))}</td>` : ''}
                         <td data-label="Statut">${lv.has_stock_record === false
-              ? '<span class="status-pill status-neutral">Pas encore de stock</span>'
+              ? `<span class="status-pill status-critical ${onEnter('m-pulse')}">Rupture</span><div class="muted-text" style="font-size:11px;margin-top:3px;">Pas encore de stock</div>`
               : Number(lv.current_quantity) <= 0 && lv.is_low_stock
               ? `<span class="status-pill status-critical ${onEnter('m-pulse')}">Rupture</span>`
               : lv.is_low_stock
