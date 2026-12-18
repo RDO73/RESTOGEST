@@ -528,6 +528,36 @@ function cleanWaDigits(phone) {
 // -------------------------------------------------------------
 // MODALE, DRAWER & NAVIGATION
 // -------------------------------------------------------------
+/** Lot C : seul le propriétaire, dans son espace (pas sur la tablette de l'espace employé). */
+function canSeeDrawerAmount() {
+  return state.role?.isOwner === true && state.space !== 'staff' && !!state.cashCurrent;
+}
+
+async function showDrawerAmount() {
+  if (!canSeeDrawerAmount()) return;
+  const cur = CURRENCY();
+  try {
+    const res = await apiFetch('/api/cash/sessions/current/drawer');
+    const d = res?.data;
+    if (!d) {
+      showToast('La caisse est fermée.', 'info');
+      return;
+    }
+    const time = new Date(d.asOf).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    openModal(
+      'Caisse ouverte',
+      `<div class="drawer-amount">
+        <p class="muted-text" style="margin:0;">Espèces qui doivent être dans la caisse à ${esc(time)}</p>
+        <p class="drawer-amount-value mono" id="drawer-amount-value">${esc(fmtMoney(d.expectedCashInDrawer, cur))}</p>
+        <p class="muted-text" style="margin:0;">Fond de caisse : ${esc(fmtMoney(d.openingAmount, cur))}</p>
+        <p class="muted-text" style="margin:10px 0 0;font-size:12.5px;">Visible par vous seul. Vos employés ne le voient pas, et il n’apparaît pas sur le Z en cours (WhatsApp, e-mail, impression).</p>
+      </div>`
+    );
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
 function openModal(title, html) {
   document.getElementById('modal-title').textContent = title;
   document.getElementById('modal-body').innerHTML = html;
@@ -909,10 +939,19 @@ function renderChrome() {
   if (cashPill && !cashPill.classList.contains('hidden')) {
     if (state.cashCurrent) {
       cashPill.className = 'status-pill status-open';
-      const drawer = state.cashCurrent.metrics?.theoreticalCashInDrawer;
-      // Espace employé : comptage à l'aveugle, jamais de montant dans l'en-tête.
-      cashPill.textContent =
-        state.space === 'staff' || drawer === null || drawer === undefined ? 'Caisse ouverte' : `Caisse : ${fmtMoney(drawer, CURRENCY())}`;
+      // Comptage à l'aveugle : jamais de montant dans l'en-tête. Lot C : le propriétaire touche la
+      // pastille pour voir les espèces attendues (seul endroit où ce montant apparaît avant la clôture).
+      cashPill.textContent = 'Caisse ouverte';
+      if (canSeeDrawerAmount()) {
+        cashPill.classList.add('is-clickable');
+        cashPill.setAttribute('role', 'button');
+        cashPill.setAttribute('tabindex', '0');
+        cashPill.title = 'Voir les espèces dans la caisse';
+      } else {
+        cashPill.removeAttribute('role');
+        cashPill.removeAttribute('tabindex');
+        cashPill.removeAttribute('title');
+      }
     } else {
       cashPill.className = 'status-pill status-closed';
       cashPill.textContent = 'Caisse fermée';
@@ -6362,6 +6401,15 @@ async function init() {
     if (loginTab) loginTab.click();
     if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
     setTimeout(() => document.getElementById('login-email')?.focus(), 200);
+  });
+
+  const cashPillEl = document.getElementById('cash-status-pill');
+  cashPillEl?.addEventListener('click', () => showDrawerAmount());
+  cashPillEl?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      showDrawerAmount();
+    }
   });
 
   document.getElementById('btn-toggle-qr-sound')?.addEventListener('click', () => {

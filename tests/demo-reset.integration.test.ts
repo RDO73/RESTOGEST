@@ -284,7 +284,15 @@ describe('Démo — réinitialisation fiable', () => {
 
     // Cas 2 : dépenses > encaissements → attendu négatif ; la procédure refuse un compté négatif → compté 0
     const second = open[0];
-    expect((await api('/api/cash/expenses', { method: 'POST', token, body: { category: 'Test', amount: 200000, description: 'Essai A négatif' } })).status).toBe(201);
+    // Lot C : l'application refuse désormais une dépense plus grande que le tiroir. Une caisse négative
+    // reste possible pour les données d'avant le lot C : elle est reproduite ici directement en base locale.
+    const refused = await api('/api/cash/expenses', { method: 'POST', token, body: { category: 'Test', amount: 200000, description: 'Essai A négatif' } });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.code).toBe('INSUFFICIENT_CASH_IN_DRAWER');
+    await adminPoolRef!.query(
+      `INSERT INTO public.expenses (company_id, cash_session_id, category, amount, description) VALUES ($1, $2, 'Test', 200000, 'Essai A négatif (avant lot C)')`,
+      [T, second.id]
+    );
     await waitResetThrottle();
     r = await api('/api/auth/demo/reset', { method: 'POST', token });
     expect(r.status).toBe(200);

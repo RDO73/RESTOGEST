@@ -27,8 +27,21 @@ async function autoCloseNotes(companyId: string | undefined, sessionIds: string[
   return notes;
 }
 import { resolveSpace } from '../../auth/spaces.js';
+import { formatMoneyText } from '../shared/money.js';
+import { writeAppAudit } from '../shared/app-audit.js';
 
 export const cashRouter = Router();
+
+/**
+ * Lot C : le montant des espèces attendues n'est montré qu'au propriétaire, dans son espace
+ * (jamais au gérant, au caissier, ni sur la tablette de l'espace employé).
+ */
+export function canSeeDrawerAmount(auth: { space?: string; permissions?: any; role?: string } | undefined): boolean {
+  if (!auth || auth.permissions?.all !== true) return false;
+  if (String(auth.role || '').toUpperCase() === 'SUPER_ADMIN') return false;
+  const space = auth.space ?? resolveSpace(auth.permissions);
+  return space !== 'staff';
+}
 
 /** Seule écriture permise en lecture seule : la clôture d'une caisse déjà ouverte (et son Z). */
 export function isCashCloseRequest(req: { method: string; path: string }): boolean {
@@ -285,6 +298,41 @@ cashRouter.get('/sessions/current', guard.perm(['cash:read', 'expenses:read', 'r
     });
 
     res.json({ success: true, data: applyBlindCount(req.auth, session) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// -------------------------------------------------------------
+// 1 bis. LOT C : ESPÈCES ATTENDUES DANS LE TIROIR, POUR LE PROPRIÉTAIRE SEUL
+// -------------------------------------------------------------
+// Un seul endroit (la pastille « Caisse ouverte » de l'en-tête) : le Z en cours, WhatsApp, l'e-mail,
+// l'impression et l'export restent masqués pour tous. Refusé au gérant, au caissier et à l'espace
+// employé (tablette de caisse partagée), même ouvert par le propriétaire. Consultation non journalisée.
+cashRouter.get('/sessions/current/drawer', guard.owner({ readOnly: 'not-applicable' }), async (req, res, next) => {
+  try {
+    if (!canSeeDrawerAmount(req.auth)) {
+      res.status(403).json({
+        success: false,
+        error: { code: 'OWNER_PERMISSION_REQUIRED', message: 'Montant visible seulement depuis l’espace du propriétaire.' },
+      });
+      return;
+    }
+    const drawer = await withTenantContext(req.auth!, async (client) => {
+      const sRes = await client.query(
+        `SELECT * FROM public.cash_sessions WHERE company_id = $1 AND status = 'open' ORDER BY opened_at DESC LIMIT 1`,
+        [req.auth!.companyId]
+      );
+      if (sRes.rows.length === 0) return null;
+      const computed = await buildZReportForSession(client, sRes.rows[0]);
+      return {
+        sessionId: sRes.rows[0].id,
+        openingAmount: computed.openingAmount,
+        expectedCashInDrawer: computed.metrics.theoreticalCashInDrawer,
+        asOf: new Date().toISOString(),
+      };
+    });
+    res.json({ success: true, data: drawer });
   } catch (error) {
     next(error);
   }
@@ -583,6 +631,7 @@ cashRouter.post('/expenses', guard.perm('expenses:write'), async (req, res, next
     });
     const data = schema.parse(req.body);
 
+    let refused: { available: number; currency: string; sessionId: string } | null = null;
     const expense = await withTenantContext(req.auth!, async (client) => {
       // Déterminer la session de caisse
       let sessionId = data.cashSessionId;
@@ -593,6 +642,28 @@ cashRouter.post('/expenses', guard.perm('expenses:write'), async (req, res, next
         );
         if (active.rows.length > 0) {
           sessionId = active.rows[0].id;
+        }
+      }
+
+      // Lot C : une dépense payée par la caisse ne peut pas dépasser les espèces du tiroir.
+      // La caisse est verrouillée le temps du contrôle : deux dépenses simultanées ne passent pas
+      // toutes les deux. Même calcul que le solde théorique du rapport Z.
+      if (sessionId) {
+        // Verrou de transaction sur cette caisse (libéré au COMMIT / ROLLBACK), sans droit d'écriture
+        // sur la table des caisses : les dépenses d'une même caisse sont contrôlées l'une après l'autre.
+        await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT, 0))`, [`cash-expense:${sessionId}`]);
+        const locked = await client.query(
+          `SELECT * FROM public.cash_sessions WHERE id = $1 AND company_id = $2 AND status = 'open'`,
+          [sessionId, req.auth!.companyId]
+        );
+        if (locked.rows.length > 0) {
+          const computed = await buildZReportForSession(client, locked.rows[0]);
+          const available = Number(computed.metrics.theoreticalCashInDrawer) || 0;
+          if (data.amount > available + 1e-9) {
+            const cur = await client.query(`SELECT currency FROM public.companies WHERE id = $1`, [req.auth!.companyId]);
+            refused = { available, currency: cur.rows[0]?.currency || 'XOF', sessionId };
+            return null;
+          }
         }
       }
 
@@ -611,6 +682,27 @@ cashRouter.post('/expenses', guard.perm('expenses:write'), async (req, res, next
       );
       return result.rows[0];
     });
+
+    if (refused) {
+      const r = refused as { available: number; currency: string; sessionId: string };
+      // Historique : qui, quel montant, quand (sans le montant du tiroir, que le gérant peut lire).
+      await writeAppAudit(req, 'cash.expense_refused', 'expenses', null, null, {
+        amount: data.amount,
+        category: data.category,
+        description: data.description,
+        reason: 'Pas assez d’espèces en caisse',
+      });
+      // Propriétaire seul : les chiffres. Gérant et caissier : aucun montant (comptage à l'aveugle).
+      const message = canSeeDrawerAmount(req.auth)
+        ? `Il y a ${formatMoneyText(Math.max(0, r.available), r.currency)} dans la caisse. Cette dépense de ${formatMoneyText(data.amount, r.currency)} ne peut pas être payée par la caisse.`
+        : 'Il n’y a pas assez d’espèces en caisse pour cette dépense.';
+      res.status(400).json({
+        success: false,
+        error: { code: 'INSUFFICIENT_CASH_IN_DRAWER', message },
+        fields: [{ field: 'amount', message }],
+      });
+      return;
+    }
 
     res.status(201).json({
       success: true,

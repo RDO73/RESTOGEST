@@ -2492,3 +2492,9 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 .demo-reset-details li { margin: 2px 0; }
 /* Correction A : mention sur les Z clôturés par la réinitialisation de la démo */
 .z-auto-note { margin-top: 4px; font-size: 12px; color: var(--warning-700, #b45309); font-weight: 600; }
+
+/* Lot C : pastille « Caisse ouverte » cliquable pour le propriétaire seul */
+#cash-status-pill.is-clickable { cursor: pointer; }
+#cash-status-pill.is-clickable:hover { filter: brightness(0.95); text-decoration: underline; }
+.drawer-amount { text-align: center; padding: 6px 0; }
+.drawer-amount-value { font-size: 30px; font-weight: 700; margin: 8px 0; color: var(--text, #0f172a); }

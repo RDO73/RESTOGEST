@@ -187,6 +187,7 @@ const AUDIT_ACTION_LABELS = {
   'product.price_changed': 'Prix de vente modifié',
   'cash.opened': 'Caisse ouverte',
   'cash.closed': 'Caisse clôturée (Z)',
+  'cash.expense_refused': 'Dépense refusée : pas assez d’espèces',
 };
 
 const TABLE_NAME_LABELS = {

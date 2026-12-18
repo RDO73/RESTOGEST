@@ -598,7 +598,11 @@ describe('AVG — comptage à l’aveugle : aucun montant théorique de caisse p
 
   it('interface : l’en-tête de l’espace employé n’affiche jamais de montant de caisse', () => {
     const src = fs.readFileSync(path.join(process.cwd(), 'src/public/js/app.js'), 'utf8');
-    expect(src).toMatch(/state\.space === 'staff' \|\| drawer === null \|\| drawer === undefined \? 'Caisse ouverte'/);
+    // Lot C : la pastille affiche toujours « Caisse ouverte » ; seul le propriétaire, hors espace employé,
+    // peut la toucher pour voir le montant (route réservée, testée dans lot-c-etape1.integration.test.ts).
+    expect(src).toMatch(/cashPill\.textContent = 'Caisse ouverte';/);
+    expect(src).toMatch(/state\.role\?\.isOwner === true && state\.space !== 'staff'/);
+    expect(src).not.toMatch(/`Caisse : \$\{fmtMoney\(/);
     // Rapport Z en cours : les montants masqués par le serveur s'affichent « Masqué avant clôture »
     expect(src).toMatch(/Solde théorique tiroir : \$\{fmtBlind\(z\.expectedCashInDrawer, cur\)\}/);
     expect(src).not.toMatch(/fmtMoney\(z\.expectedCashInDrawer/);

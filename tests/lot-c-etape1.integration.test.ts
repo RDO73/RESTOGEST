@@ -1,0 +1,244 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { Server } from 'node:http';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { IDbPool } from '../src/db/pool.js';
+import { withFirstLogin } from './helpers/first-login.js';
+import { formatMoneyText } from '../src/modules/shared/money.js';
+
+/**
+ * Lot C, étape 1 (sans migration) — preuves par l'API, sur un compte Sénégal (FCFA) et un compte
+ * Guinée (GNF), avec trois vrais comptes : propriétaire, gérant et caissier.
+ *
+ *  TIROIR   espèces attendues visibles au seul propriétaire (pastille « Caisse ouverte »)
+ *  DEP      dépense plafonnée par les espèces du tiroir ; message sans chiffre pour gérant et caissier ;
+ *           chaque refus écrit dans l'historique
+ */
+
+let server: Server;
+let baseUrl: string;
+let tempDataDir: string | null = null;
+let adminPoolRef: IDbPool | null = null;
+let appPoolRef: IDbPool | null = null;
+const PASSWORD = 'MotDePasseLotC!2026';
+
+async function apiRaw(
+  urlPath: string,
+  opts: { method?: string; token?: string; body?: any } = {}
+): Promise<{ status: number; body: any; text: string }> {
+  const headers: Record<string, string> = { 'User-Agent': 'LotC-Test/1.0' };
+  if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await fetch(`${baseUrl}${urlPath}`, {
+    method: opts.method || 'GET',
+    headers,
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+  });
+  const text = await res.text();
+  let body: any = null;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = text;
+  }
+  return { status: res.status, body, text };
+}
+const api = withFirstLogin(apiRaw);
+
+interface Tenant {
+  country: 'SN' | 'GN';
+  currency: 'XOF' | 'GNF';
+  label: string;
+  owner: string;
+  companyId: string;
+  manager: string;
+  cashier: string;
+  productId: string;
+  opening: number;
+  price: number;
+}
+const tenants: Record<'SN' | 'GN', Tenant> = {} as any;
+
+let seq = 0;
+async function createEmployee(ownerToken: string, rolePreset: string, label: string) {
+  seq += 1;
+  const email = `lotc.${label}.${Date.now()}.${seq}@teranga.sn`;
+  const created = await api('/api/staff', {
+    method: 'POST',
+    token: ownerToken,
+    body: { fullName: `Employé ${label}`, email, password: PASSWORD, rolePreset },
+  });
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  const login = await api('/api/auth/login', { method: 'POST', body: { email, password: PASSWORD } });
+  expect(login.status).toBe(200);
+  return login.body.data.token as string;
+}
+
+async function setupTenant(country: 'SN' | 'GN'): Promise<Tenant> {
+  const currency = country === 'SN' ? 'XOF' : 'GNF';
+  const email = `lotc_${country}_${Date.now()}@teranga.sn`;
+  const reg = await api('/api/auth/register', {
+    method: 'POST',
+    body: {
+      companyName: `Restaurant Lot C ${country}`,
+      businessType: 'restaurant',
+      currency,
+      countryCode: country,
+      email,
+      password: PASSWORD,
+      fullName: `Propriétaire ${country}`,
+      acceptTerms: true,
+    },
+  });
+  expect(reg.status, JSON.stringify(reg.body)).toBe(201);
+  const owner = reg.body.data.token as string;
+  const companyId = reg.body.data.companyId as string;
+  await adminPoolRef!.query(`UPDATE public.company_subscriptions SET custom_max_users = 500`);
+  const opening = country === 'SN' ? 50000 : 150000;
+  const price = country === 'SN' ? 2500 : 45000;
+  expect((await api('/api/cash/sessions/open', { method: 'POST', token: owner, body: { openingAmount: opening } })).status).toBe(201);
+  const prod = await api('/api/catalog/products', {
+    method: 'POST',
+    token: owner,
+    body: { name: `Thiéboudienne ${country}`, productType: 'finished_good', unit: 'portion', sellingPrice: price, costPrice: 0, inventoryTracking: 'none' },
+  });
+  expect(prod.status, JSON.stringify(prod.body)).toBe(201);
+  const productId = prod.body.data.id;
+  const sale = await api('/api/sales/express', {
+    method: 'POST',
+    token: owner,
+    body: { items: [{ productId, quantity: 2 }], paymentMethod: 'cash', amount: price * 2, tenderedAmount: price * 2 },
+  });
+  expect(sale.status, JSON.stringify(sale.body)).toBe(201);
+  const manager = await createEmployee(owner, 'manager', `gerant-${country}`);
+  const cashier = await createEmployee(owner, 'cashier', `caissier-${country}`);
+  return { country, currency, label: currency === 'XOF' ? 'FCFA' : 'GNF', owner, companyId, manager, cashier, productId, opening, price };
+}
+
+beforeAll(async () => {
+  if (process.env.RUN_INTEGRATION_ON_POSTGRES !== 'true') {
+    process.env.DATABASE_TYPE = 'embedded';
+    tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'restogest-lotc-'));
+    process.env.PGLITE_DATA_DIR = tempDataDir;
+  }
+  const [{ app }, { adminPool, appPool }, { applyMigrations }] = await Promise.all([
+    import('../src/app.js'),
+    import('../src/db/pool.js'),
+    import('../src/db/migrate.js'),
+  ]);
+  adminPoolRef = adminPool;
+  appPoolRef = appPool;
+  await applyMigrations(adminPool);
+  await new Promise<void>((resolve) => {
+    server = app.listen(0, () => {
+      baseUrl = `http://localhost:${(server.address() as any).port}`;
+      resolve();
+    });
+  });
+  tenants.SN = await setupTenant('SN');
+  tenants.GN = await setupTenant('GN');
+}, 180_000);
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
+  await appPoolRef?.end().catch(() => {});
+  await adminPoolRef?.end().catch(() => {});
+  if (tempDataDir) fs.rmSync(tempDataDir, { recursive: true, force: true });
+});
+
+const fmt = (n: number, label: string) => formatMoneyText(n, label === 'FCFA' ? 'XOF' : 'GNF');
+
+describe.each(['SN', 'GN'] as const)('TIROIR — espèces attendues pour le propriétaire seul (%s)', (country) => {
+  it('propriétaire : montant exact ; gérant et caissier : refusé', async () => {
+    const t = tenants[country];
+    const owner = await api('/api/cash/sessions/current/drawer', { token: t.owner });
+    expect(owner.status, JSON.stringify(owner.body)).toBe(200);
+    expect(owner.body.data.openingAmount).toBe(t.opening);
+    // Fond + 2 ventes espèces (aucune dépense à ce stade du test)
+    expect(owner.body.data.expectedCashInDrawer).toBe(t.opening + 2 * t.price);
+    for (const token of [t.manager, t.cashier]) {
+      const r = await api('/api/cash/sessions/current/drawer', { token });
+      expect(r.status).toBe(403);
+      expect(r.text).not.toContain(String(t.opening + 2 * t.price));
+    }
+  });
+
+  it('le Z en cours reste masqué, même pour le propriétaire', async () => {
+    const t = tenants[country];
+    for (const token of [t.owner, t.manager, t.cashier]) {
+      const cur = await api('/api/cash/sessions/current', { token });
+      expect(cur.status).toBe(200);
+      expect(cur.body.data.expectedHidden).toBe(true);
+      expect(cur.body.data.metrics.theoreticalCashInDrawer).toBeNull();
+      expect(cur.body.data.zReport.expectedCashInDrawer).toBeNull();
+    }
+  });
+});
+
+describe.each(['SN', 'GN'] as const)('DEP — dépense plafonnée par les espèces du tiroir (%s)', (country) => {
+  it('refus : chiffres pour le propriétaire, aucun chiffre pour le gérant et le caissier ; refus dans l’historique', async () => {
+    const t = tenants[country];
+    const drawer = (await api('/api/cash/sessions/current/drawer', { token: t.owner })).body.data.expectedCashInDrawer as number;
+    const tooMuch = drawer + 1000;
+
+    const byOwner = await api('/api/cash/expenses', {
+      method: 'POST',
+      token: t.owner,
+      body: { category: 'Achats marché', amount: tooMuch, description: 'Poisson et légumes' },
+    });
+    expect(byOwner.status).toBe(400);
+    expect(byOwner.body.error.code).toBe('INSUFFICIENT_CASH_IN_DRAWER');
+    expect(byOwner.body.error.message).toBe(
+      `Il y a ${fmt(drawer, t.label)} dans la caisse. Cette dépense de ${fmt(tooMuch, t.label)} ne peut pas être payée par la caisse.`
+    );
+
+    for (const token of [t.manager, t.cashier]) {
+      const r = await api('/api/cash/expenses', {
+        method: 'POST',
+        token,
+        body: { category: 'Achats marché', amount: tooMuch, description: 'Gaz' },
+      });
+      expect(r.status).toBe(400);
+      expect(r.body.error.message).toBe('Il n’y a pas assez d’espèces en caisse pour cette dépense.');
+      expect(r.text).not.toMatch(/\d/);
+    }
+
+    // Rien n'a été enregistré, et le tiroir n'a pas bougé
+    const after = (await api('/api/cash/sessions/current/drawer', { token: t.owner })).body.data.expectedCashInDrawer;
+    expect(after).toBe(drawer);
+
+    // Historique : trois refus (propriétaire, gérant, caissier), avec le montant demandé
+    const rows = await adminPoolRef!.query(
+      `SELECT new_values, user_id FROM public.audit_logs WHERE company_id = $1 AND action = 'cash.expense_refused'`,
+      [t.companyId]
+    );
+    expect(rows.rows.length).toBe(3);
+    for (const row of rows.rows as any[]) {
+      expect(Number(row.new_values.amount)).toBe(tooMuch);
+      expect(row.user_id).toBeTruthy();
+      expect(JSON.stringify(row.new_values)).not.toContain(String(drawer));
+    }
+    const hist = await api('/api/audit?group=caisse', { token: t.owner });
+    expect(hist.status).toBe(200);
+    expect(JSON.stringify(hist.body)).toContain('Dépense refusée : pas assez d’espèces');
+  });
+
+  it('une dépense égale aux espèces du tiroir passe, la suivante est refusée', async () => {
+    const t = tenants[country];
+    const drawer = (await api('/api/cash/sessions/current/drawer', { token: t.owner })).body.data.expectedCashInDrawer as number;
+    const ok = await api('/api/cash/expenses', {
+      method: 'POST',
+      token: t.cashier,
+      body: { category: 'Achats marché', amount: drawer, description: 'Tout le tiroir' },
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    const next = await api('/api/cash/expenses', {
+      method: 'POST',
+      token: t.manager,
+      body: { category: 'Divers', amount: 1, description: 'Un franc de trop' },
+    });
+    expect(next.status).toBe(400);
+    expect((await api('/api/cash/sessions/current/drawer', { token: t.owner })).body.data.expectedCashInDrawer).toBe(0);
+  });
+});
