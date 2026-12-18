@@ -185,7 +185,9 @@ describe('Modules Métiers Backend RESTOGEST V1', () => {
     expect(curRes.status).toBe(200);
     expect(curData.data.metrics.openingAmount || curData.data.openingAmount).toBe(50000);
     expect(curData.data.metrics.totalExpenses).toBe(5000);
-    expect(curData.data.metrics.theoreticalCashInDrawer).toBe(45000);
+    // Comptage à l'aveugle : le solde théorique n'est révélé qu'à la clôture (vérifié plus bas : expected_closing_amount)
+    expect(curData.data.metrics.theoreticalCashInDrawer).toBeNull();
+    expect(curData.data.zReport.openingAmount + curData.data.metrics.cashIn - curData.data.metrics.totalExpenses).toBe(45000);
   });
 
   it('2. STOCKS & INVENTAIRE : Ajustements manuels, alertes et valorisation', async () => {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { NextFunction, Request, Response } from 'express';
 import { isAdminHost } from './config.js';
+import { sendFresh } from '../http/static-cache.js';
 
 /**
  * Super-Admin lot 1 — aiguillage par nom de domaine (plan § 2.3), placé avant tout le reste.
@@ -68,7 +69,7 @@ export function createHostGate(publicDir: string | undefined) {
           return;
         }
         if (publicDir && fs.existsSync(path.join(publicDir, '404.html'))) {
-          res.status(404).sendFile(path.join(publicDir, '404.html'));
+          sendFresh(res, path.join(publicDir, '404.html'), 404);
           return;
         }
         notFoundHtml(res);
@@ -105,7 +106,7 @@ export function createHostGate(publicDir: string | undefined) {
       return;
     }
     if (SHARED_PUBLIC_FILES.has(p) && publicDir && fs.existsSync(path.join(publicDir, p))) {
-      res.sendFile(path.join(publicDir, p));
+      sendFresh(res, path.join(publicDir, p));
       return;
     }
     notFoundHtml(res);

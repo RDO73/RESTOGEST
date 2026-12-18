@@ -237,9 +237,67 @@ function canSeeCosts() {
   return can('catalog:cost');
 }
 
+/**
+ * Bandeau « Nouvelle version disponible — Recharger ».
+ * La page connaît sa version (« ?v= » de app.js) ; elle la compare à celle du serveur au retour sur
+ * l'onglet et toutes les 5 minutes. Jamais de rechargement automatique (une vente peut être en cours) :
+ * l'utilisateur choisit le moment.
+ */
+const UI_VERSION = (() => {
+  try {
+    return new URL(import.meta.url).searchParams.get('v');
+  } catch {
+    return null;
+  }
+})();
+const UPDATE_CHECK_MS = 5 * 60 * 1000;
+
+function showUpdateBanner() {
+  if (document.getElementById('update-banner')) return;
+  const bar = document.createElement('div');
+  bar.id = 'update-banner';
+  bar.className = 'update-banner';
+  bar.setAttribute('role', 'status');
+  bar.innerHTML = `<span>Nouvelle version disponible</span>
+    <button type="button" class="btn btn-primary btn-sm" id="update-banner-reload">Recharger</button>
+    <button type="button" class="update-banner-close" id="update-banner-close" aria-label="Fermer">×</button>`;
+  document.body.appendChild(bar);
+  document.getElementById('update-banner-reload').addEventListener('click', () => window.location.reload());
+  document.getElementById('update-banner-close').addEventListener('click', () => bar.remove());
+}
+
+async function checkForNewVersion() {
+  if (!UI_VERSION || document.getElementById('update-banner')) return;
+  try {
+    // Fichier statique tenu à la même version que « ?v= » (contrôlé par tests/static-cache.test.ts)
+    const res = await fetch('/app-version.json', { cache: 'no-store', credentials: 'omit' });
+    if (!res.ok) return;
+    const remote = (await res.json())?.version;
+    if (remote && remote !== UI_VERSION) showUpdateBanner();
+  } catch {
+    // hors ligne ou serveur injoignable : on réessaiera plus tard
+  }
+}
+
+function installUpdateBanner() {
+  if (!UI_VERSION) return;
+  setInterval(checkForNewVersion, UPDATE_CHECK_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkForNewVersion();
+  });
+  setTimeout(checkForNewVersion, 15000);
+}
+
 /** Étape 3 (comptage à l'aveugle) : montant de caisse masqué par le serveur avant la clôture. */
 function fmtBlind(val, cur) {
   return val === null || val === undefined ? 'Masqué avant clôture' : fmtMoney(val, cur);
+}
+
+/** Montant déduit (remises, dépenses, remboursements) : « -1 500 FCFA », mais « 0 FCFA » sans signe quand c'est zéro. */
+function fmtDeduction(val, cur) {
+  if (val === null || val === undefined) return fmtBlind(val, cur);
+  const amount = Math.abs(Number(val) || 0);
+  return fmtMoney(amount, cur) === fmtMoney(0, cur) ? fmtMoney(0, cur) : `-${fmtMoney(amount, cur)}`;
 }
 
 /**
@@ -3868,7 +3926,7 @@ function catalogCostCell(p, cur) {
   if (!rec) return '<span class="muted-text" title="Aucune fiche recette">—</span>';
   const c = recipeCost(rec, new Map(state.products.map((x) => [x.id, x])));
   if (c.status !== 'ok') return `<span class="muted-text" title="${c.status === 'incomplete' ? esc(`Coût incomplet : ${c.missing.join(', ')} sans prix d’achat`) : ''}">—</span>`;
-  return `${esc(fmtCost(c.perPortion, cur))} <span class="muted-text">(recette)</span>`;
+  return `<span class="nowrap">${esc(fmtCost(c.perPortion, cur))}</span> <span class="muted-text nowrap">(recette)</span>`;
 }
 
 function renderCatalogProductList({ cur, canWrite, canDelete }) {
@@ -3924,8 +3982,8 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
               </td>
               <td data-label="Type"><span class="status-pill ${isStockItem(p) ? 'status-info' : 'status-neutral'}">${esc(productTypeLabel(p.product_type))}</span><div class="muted-text catalog-tracking">${esc(fmtTrackingLabel(p.inventory_tracking))}</div></td>
               <td data-label="Prix vente" class="mono">${isStockItem(p) ? '<span class="muted-text">— (non vendu)</span>' : esc(fmtMoney(p.selling_price, cur))}</td>
-              ${canSeeCosts() ? `<td data-label="PMP" class="mono">${catalogCostCell(p, cur)}</td>` : ''}
-              <td data-label="Stock" class="mono">${catalogStockCell(p)}</td>
+              ${canSeeCosts() ? `<td data-label="PMP" class="mono"><div class="cell-value">${catalogCostCell(p, cur)}</div></td>` : ''}
+              <td data-label="Stock" class="mono"><div class="cell-value">${catalogStockCell(p)}</div></td>
               ${canWrite || canDelete ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
             </tr>`
           )
@@ -5813,7 +5871,7 @@ function formatZReportText(session) {
     `Tickets validés : ${z.ticketsCount} (Annulés : ${z.cancelledCount})`,
     `Ventes brutes : ${fmtBlind(z.grossSales, cur)}`,
     ...(Number(z.deliveryFees || 0) > 0 ? [`Frais de livraison : ${fmtMoney(z.deliveryFees, cur)}`] : []),
-    `Remises accordées : -${fmtMoney(z.totalDiscounts, cur)}`,
+    `Remises accordées : ${fmtDeduction(z.totalDiscounts, cur)}`,
     `Chiffre d'affaires NET : ${fmtBlind(z.netSales, cur)}`,
     '--------------------------------',
     'VENTILATION PAR MOYEN DE PAIEMENT :',
@@ -5826,8 +5884,8 @@ function formatZReportText(session) {
     `Total Encaissé : ${fmtBlind(z.totalCollected, cur)}`,
     '--------------------------------',
     `Fond initial : ${fmtMoney(z.openingAmount, cur)}`,
-    `Dépenses sorties caisse : -${fmtMoney(z.totalExpenses, cur)}`,
-    `Remboursements espèces : -${fmtMoney(z.cashRefunds, cur)}`,
+    `Dépenses sorties caisse : ${fmtDeduction(z.totalExpenses, cur)}`,
+    `Remboursements espèces : ${fmtDeduction(z.cashRefunds, cur)}`,
     `Solde théorique tiroir : ${fmtBlind(z.expectedCashInDrawer, cur)}`,
     ...(z.actualClosingAmount !== null ? [`Montant réel compté : ${fmtMoney(z.actualClosingAmount, cur)}`] : []),
     ...(z.differenceAmount !== null ? [`ÉCART DE CAISSE : ${fmtMoney(z.differenceAmount, cur)}`] : []),
@@ -5858,7 +5916,7 @@ function openZReportModal(session) {
         <div style="display:flex;justify-content:space-between;"><span>Tickets validés / annulés</span><span>${z.ticketsCount} / ${z.cancelledCount}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Chiffre d'affaires NET</span><strong>${esc(fmtBlind(z.netSales, cur))}</strong></div>
         ${Number(z.deliveryFees || 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Dont frais de livraison</span><span>${esc(fmtMoney(z.deliveryFees, cur))}</span></div>` : ''}
-        <div style="display:flex;justify-content:space-between;"><span>Remises accordées</span><span>-${esc(fmtMoney(z.totalDiscounts, cur))}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Remises accordées</span><span>${esc(fmtDeduction(z.totalDiscounts, cur))}</span></div>
         <hr/>
         <div><strong>Ventilation par moyen de paiement :</strong></div>
         <div style="display:flex;justify-content:space-between;"><span>Espèces</span><span>${esc(fmtBlind(pb.especes, cur))}</span></div>
@@ -5869,7 +5927,7 @@ function openZReportModal(session) {
         <div style="display:flex;justify-content:space-between;font-weight:700;margin-top:4px;"><span>TOTAL ENCAISSÉ</span><span>${esc(fmtBlind(z.totalCollected, cur))}</span></div>
         <hr/>
         <div style="display:flex;justify-content:space-between;"><span>Fond initial</span><span>${esc(fmtMoney(z.openingAmount, cur))}</span></div>
-        <div style="display:flex;justify-content:space-between;"><span>Dépenses / Remb. cash</span><span>-${esc(fmtMoney(z.totalExpenses + z.cashRefunds, cur))}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Dépenses / Remb. cash</span><span>${esc(fmtDeduction(Number(z.totalExpenses || 0) + Number(z.cashRefunds || 0), cur))}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Solde théorique tiroir</span><strong>${esc(fmtBlind(z.expectedCashInDrawer, cur))}</strong></div>
         ${z.actualClosingAmount !== null ? `<div style="display:flex;justify-content:space-between;"><span>Montant compté</span><span>${esc(fmtMoney(z.actualClosingAmount, cur))}</span></div>` : ''}
         ${z.differenceAmount !== null ? `<div style="display:flex;justify-content:space-between;font-weight:700;"><span>ÉCART DE CAISSE</span><span>${esc(fmtMoney(z.differenceAmount, cur))}</span></div>` : ''}
@@ -6625,7 +6683,8 @@ async function init() {
         countrySel.innerHTML = countries
           .map(
             (c) =>
-              `<option value="${esc(c.code)}" data-currency="${esc(c.currency_code)}">${esc(c.name)} (${esc(c.currency_code)} • ${esc(c.dial_code)})</option>`
+              // Libellé affiché « FCFA » (jamais le code ISO « XOF ») ; la valeur envoyée reste le code ISO
+              `<option value="${esc(c.code)}" data-currency="${esc(c.currency_code)}">${esc(c.name)} (${esc(currencyLabel(c.currency_code))} • ${esc(c.dial_code)})</option>`
           )
           .join('');
         const curInp = document.getElementById('reg-currency');
@@ -6640,6 +6699,7 @@ async function init() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
+  installUpdateBanner();
 
   // P2.1 : Si l'URL contient ?resetToken=..., ouvrir le formulaire réel de réinitialisation de mot de passe
   const urlResetToken = new URLSearchParams(window.location.search).get('resetToken');

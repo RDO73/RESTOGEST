@@ -533,17 +533,26 @@ describe('VUE — vue d’ensemble et finances (E7)', () => {
 });
 
 describe('AVG — comptage à l’aveugle : aucun montant théorique de caisse pour l’espace employé avant la clôture', () => {
-  it('session ouverte : masquée pour le caissier, visible pour le gérant et le propriétaire ; Z complet après clôture', async () => {
+  it('session ouverte : solde théorique masqué pour TOUS (caissier, gérant, propriétaire) ; Z complet après clôture', async () => {
     const cashier = await createEmployee(ownerA, 'cashier', 'aveugle');
     expect((await api('/api/auth/me', { token: cashier.token })).body.data.space).toBe('staff');
 
     const own = (await api('/api/cash/sessions/current', { token: ownerA })).body.data;
     expect(own.status).toBe('open');
-    expect(typeof own.metrics.theoreticalCashInDrawer).toBe('number');
-    expect(own.metrics.theoreticalCashInDrawer).toBeGreaterThan(0);
+    // Propriétaire et gérant : aucun solde théorique avant clôture (sinon le lien WhatsApp / e-mail / export Z le divulgue)
+    expect(own.metrics.theoreticalCashInDrawer).toBeNull();
+    expect(own.metrics.pendingCashInDrawer).toBeNull();
+    expect(own.zReport.expectedCashInDrawer).toBeNull();
+    expect(own.expected_closing_amount).toBeNull();
+    expect(own.expectedHidden).toBe(true);
+    expect(own.blindCount).toBeUndefined();
     const mgr = (await api('/api/cash/sessions/current', { token: manager.token })).body.data;
-    expect(mgr.metrics.theoreticalCashInDrawer).toBe(own.metrics.theoreticalCashInDrawer);
+    expect(mgr.metrics.theoreticalCashInDrawer).toBeNull();
+    expect(mgr.zReport.expectedCashInDrawer).toBeNull();
     expect(mgr.blindCount).toBeUndefined();
+    const ownDetail = (await api(`/api/cash/sessions/${own.id}`, { token: ownerA })).body.data;
+    expect(ownDetail.zReport.expectedCashInDrawer).toBeNull();
+    expect(ownDetail.metrics.theoreticalCashInDrawer).toBeNull();
 
     const cur = await api('/api/cash/sessions/current', { token: cashier.token });
     expect(cur.status).toBe(200);
@@ -574,10 +583,13 @@ describe('AVG — comptage à l’aveugle : aucun montant théorique de caisse p
     // Clôture par le caissier : le rapport Z définitif révèle le solde théorique et l'écart
     const close = await api(`/api/cash/sessions/${own.id}/close`, { method: 'POST', token: cashier.token, body: { actualAmount: 1000 } });
     expect(close.status, JSON.stringify(close.body)).toBe(200);
-    expect(close.body.data.zReport.expectedCashInDrawer).toBe(own.metrics.theoreticalCashInDrawer);
+    const revealed = close.body.data.zReport.expectedCashInDrawer;
+    expect(typeof revealed).toBe('number');
+    expect(revealed).toBeGreaterThan(0);
     const closed = (await api(`/api/cash/sessions/${own.id}`, { token: cashier.token })).body.data;
     expect(closed.status).toBe('closed');
-    expect(closed.zReport.expectedCashInDrawer).toBe(own.metrics.theoreticalCashInDrawer);
+    expect(closed.zReport.expectedCashInDrawer).toBe(revealed);
+    expect((await api(`/api/cash/sessions/${own.id}`, { token: ownerA })).body.data.zReport.expectedCashInDrawer).toBe(revealed);
     expect(closed.blindCount).toBeUndefined();
 
     // Caisse rouverte pour la suite des tests
@@ -590,6 +602,14 @@ describe('AVG — comptage à l’aveugle : aucun montant théorique de caisse p
     // Rapport Z en cours : les montants masqués par le serveur s'affichent « Masqué avant clôture »
     expect(src).toMatch(/Solde théorique tiroir : \$\{fmtBlind\(z\.expectedCashInDrawer, cur\)\}/);
     expect(src).not.toMatch(/fmtMoney\(z\.expectedCashInDrawer/);
+  });
+
+  it('rapport Z : un montant déduit nul s’écrit « 0 », jamais « -0 »', () => {
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/public/js/app.js'), 'utf8');
+    expect(src).toMatch(/Remises accordées : \$\{fmtDeduction\(z\.totalDiscounts, cur\)\}/);
+    expect(src).toMatch(/Dépenses sorties caisse : \$\{fmtDeduction\(z\.totalExpenses, cur\)\}/);
+    expect(src).toMatch(/Remboursements espèces : \$\{fmtDeduction\(z\.cashRefunds, cur\)\}/);
+    expect(src).not.toMatch(/-\$\{(esc\()?fmtMoney\(z\./);
   });
 });
 

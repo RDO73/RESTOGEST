@@ -242,7 +242,9 @@ describe('Suite critique P0 — POS Express, Monnaie, Livraison, IBAN, Promo, Ca
     const cash = await api('/api/cash/sessions/current', { token });
     expect(cash.status).toBe(200);
     expect(cash.body.data.metrics.cashIn).toBe(1800);
-    expect(cash.body.data.metrics.theoreticalCashInDrawer).toBe(11800);
+    // Comptage à l'aveugle : solde masqué avant clôture ; fond 10000 + espèces 1800 = 11800
+    expect(cash.body.data.metrics.theoreticalCashInDrawer).toBeNull();
+    expect(cash.body.data.zReport.openingAmount + cash.body.data.metrics.cashIn).toBe(11800);
     expect(cash.body.data.zReport.totalCollected).toBe(1800);
 
     // 3. Même scénario en flux classique 2 étapes (/payments 2000 + /complete)
@@ -373,7 +375,7 @@ describe('Suite critique P0 — POS Express, Monnaie, Livraison, IBAN, Promo, Ca
 
     // Le Z report ne doit pas comptabiliser les 500 de la vente pending dans totalCollected ni cashIn
     const cashWhilePending = await api('/api/cash/sessions/current', { token });
-    expect(cashWhilePending.body.data.metrics.pendingCashInDrawer).toBe(500);
+    expect(cashWhilePending.body.data.metrics.pendingCashInDrawer).toBeNull(); // masqué avant clôture
     expect(cashWhilePending.body.data.zReport.pendingPaymentsTotal).toBe(500);
 
     // Clôturer la caisse pendant qu'un ticket pending détient un paiement est bloqué proprement

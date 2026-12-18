@@ -27,6 +27,7 @@ import { staffRouter } from './modules/staff/staff.router.js';
 import { customersRouter } from './modules/customers/customers.router.js';
 import { errorHandler } from './middlewares/error-handler.js';
 import { demoMenuRedirect } from './modules/qr/demo-menu.js';
+import { freshStaticOptions, sendFresh } from './http/static-cache.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -91,7 +92,8 @@ if (publicDir) {
   );
   // Polices hébergées (étape 3B) : nom versionné par empreinte, même cache long et immuable
   app.use('/fonts', express.static(path.join(publicDir, 'fonts'), { maxAge: '365d', immutable: true, index: false }));
-  app.use(express.static(publicDir));
+  // Reste de l'interface : ETag de contenu et « no-cache » (voir http/static-cache.ts)
+  app.use(express.static(publicDir, freshStaticOptions));
 }
 
 const databaseMode =
@@ -168,7 +170,7 @@ app.get('/sitemap.xml', guard.public('plan du site'), (_req, res) => {
 // Interface Web principale sur /
 app.get('/', guard.public('page d’accueil publique'), (_req, res) => {
   if (publicDir) {
-    res.sendFile(path.join(publicDir, 'index.html'));
+    sendFresh(res, path.join(publicDir, 'index.html'));
     return;
   }
   res.json(apiInfoPayload());
@@ -177,7 +179,7 @@ app.get('/', guard.public('page d’accueil publique'), (_req, res) => {
 // Pages légales publiques (/mentions-legales, /cgu, /cgv & /politique-confidentialite)
 app.get('/mentions-legales', guard.public('mentions légales'), (_req, res) => {
   if (publicDir && fs.existsSync(path.join(publicDir, 'mentions-legales.html'))) {
-    res.sendFile(path.join(publicDir, 'mentions-legales.html'));
+    sendFresh(res, path.join(publicDir, 'mentions-legales.html'));
     return;
   }
   res.status(404).send('Page introuvable.');
@@ -185,7 +187,7 @@ app.get('/mentions-legales', guard.public('mentions légales'), (_req, res) => {
 
 app.get('/cgu', guard.public('CGU'), (_req, res) => {
   if (publicDir && fs.existsSync(path.join(publicDir, 'cgu.html'))) {
-    res.sendFile(path.join(publicDir, 'cgu.html'));
+    sendFresh(res, path.join(publicDir, 'cgu.html'));
     return;
   }
   res.status(404).send('Page introuvable.');
@@ -193,7 +195,7 @@ app.get('/cgu', guard.public('CGU'), (_req, res) => {
 
 app.get('/cgv', guard.public('CGV'), (_req, res) => {
   if (publicDir && fs.existsSync(path.join(publicDir, 'cgv.html'))) {
-    res.sendFile(path.join(publicDir, 'cgv.html'));
+    sendFresh(res, path.join(publicDir, 'cgv.html'));
     return;
   }
   res.status(404).send('Page introuvable.');
@@ -201,7 +203,7 @@ app.get('/cgv', guard.public('CGV'), (_req, res) => {
 
 app.get('/politique-confidentialite', guard.public('politique de confidentialité'), (_req, res) => {
   if (publicDir && fs.existsSync(path.join(publicDir, 'politique-confidentialite.html'))) {
-    res.sendFile(path.join(publicDir, 'politique-confidentialite.html'));
+    sendFresh(res, path.join(publicDir, 'politique-confidentialite.html'));
     return;
   }
   res.status(404).send('Page introuvable.');
@@ -213,7 +215,7 @@ app.get('/menu-demo', guard.public('redirection vers le menu QR de démonstratio
 // Interface Menu Digital Client sur /menu/:qrToken
 app.get('/menu/:qrToken', guard.public('menu QR public'), (_req, res) => {
   if (publicDir && fs.existsSync(path.join(publicDir, 'menu.html'))) {
-    res.sendFile(path.join(publicDir, 'menu.html'));
+    sendFresh(res, path.join(publicDir, 'menu.html'));
     return;
   }
   res.status(404).json({ error: { code: 'MENU_UI_NOT_FOUND', message: 'Interface menu introuvable' } });
@@ -294,7 +296,7 @@ app.use((req, res) => {
     return;
   }
   if (publicDir && fs.existsSync(path.join(publicDir, '404.html'))) {
-    res.status(404).sendFile(path.join(publicDir, '404.html'));
+    sendFresh(res, path.join(publicDir, '404.html'), 404);
     return;
   }
   res.status(404).send('Page introuvable (404).');

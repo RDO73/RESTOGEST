@@ -63,17 +63,27 @@ cashRouter.use(requireAuth);
 
 
 /**
- * Étape 3 (comptage à l'aveugle) : avant la clôture, l'espace employé ne reçoit ni le solde théorique
- * du tiroir ni les totaux qui permettent de le recalculer (espèces encaissées, total encaissé, ventes de la session).
- * Le gérant et le propriétaire les gardent ; après la clôture, le rapport Z complet est rendu à tous.
+ * Comptage à l'aveugle : avant la clôture, PERSONNE ne reçoit le solde théorique du tiroir (correction
+ * après lot B : il fuyait dans le texte WhatsApp / e-mail / export du Z en cours et dans l'en-tête).
+ * L'espace employé ne reçoit pas non plus les totaux qui permettent de le recalculer (espèces encaissées,
+ * total encaissé, ventes de la session). Après la clôture, le rapport Z complet est rendu à tous.
  */
 export function applyBlindCount<T extends Record<string, any> | null>(
   auth: { space?: string; permissions?: any } | undefined,
   session: T
 ): T {
   const space = auth?.space ?? resolveSpace(auth?.permissions);
-  if (!session || space !== 'staff' || session.status !== 'open') return session;
-  const copy: Record<string, any> = { ...session, blindCount: true, expected_closing_amount: null };
+  if (!session || session.status !== 'open') return session;
+  // Comptage à l'aveugle, pour TOUS les rôles : tant que la caisse est ouverte, le solde théorique
+  // du tiroir ne quitte jamais le serveur (écran, en-tête, WhatsApp, e-mail, impression, export).
+  // Il apparaît sur le rapport Z une fois la caisse clôturée.
+  if (space !== 'staff') {
+    const owner: Record<string, any> = { ...session, expectedHidden: true, expected_closing_amount: null };
+    if (owner.metrics) owner.metrics = { ...owner.metrics, theoreticalCashInDrawer: null, pendingCashInDrawer: null };
+    if (owner.zReport) owner.zReport = { ...owner.zReport, expectedCashInDrawer: null };
+    return owner as T;
+  }
+  const copy: Record<string, any> = { ...session, blindCount: true, expectedHidden: true, expected_closing_amount: null };
   if (copy.metrics) {
     copy.metrics = { ...copy.metrics, theoreticalCashInDrawer: null, pendingCashInDrawer: null, cashIn: null };
   }
