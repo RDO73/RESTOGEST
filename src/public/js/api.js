@@ -107,7 +107,7 @@ export function esc(value) {
     .replace(/'/g, '&#39;');
 }
 
-export function showToast(message, type = 'info', { force = false } = {}) {
+export function showToast(message, type = 'info', { force = false, duration = 4500 } = {}) {
   // Erreur déjà affichée sous le champ concerné : pas de notification en double en haut de l'écran.
   // force : l'écran va être redessiné, le message sous le champ disparaîtrait avec lui.
   if (!force && (type === 'error' || type === 'warning') && isAlreadyShownInline(message)) return;
@@ -126,7 +126,7 @@ export function showToast(message, type = 'info', { force = false } = {}) {
   setTimeout(() => {
     el.classList.add('is-leaving');
     setTimeout(() => el.remove(), 180);
-  }, 4500);
+  }, duration);
 }
 
 // Nom de poste affiché sans le code technique ajouté en base pour garder des noms uniques

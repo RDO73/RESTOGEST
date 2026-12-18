@@ -2445,3 +2445,9 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 @media (min-width: 1025px) and (max-width: 1279px) {
   .two-col.catalog-products-layout { grid-template-columns: 1fr; }
 }
+
+/* Correction A : fenêtre « Réinitialiser la démo » — ce qui est remis à zéro / conservé */
+.demo-reset-details { font-size: 14px; line-height: 1.5; }
+.demo-reset-details p { margin: 8px 0 4px; }
+.demo-reset-details ul { margin: 0 0 4px; padding-left: 20px; }
+.demo-reset-details li { margin: 2px 0; }

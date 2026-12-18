@@ -480,11 +480,34 @@ function closeModal() {
   document.getElementById('modal-body').innerHTML = '';
 }
 
-function confirmActionModal({ title, message, confirmLabel = 'Confirmer', variant = 'danger', onConfirm }) {
+const DEMO_CASH_OPENING = 50000;
+/** Message honnête après une réinitialisation de la démo : ce qui a été supprimé, la caisse, ce qui reste. */
+function demoResetMessage(summary, cur) {
+  if (!summary) return 'La démonstration vient d’être réinitialisée par un autre visiteur.';
+  const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+  const removed = [
+    summary.pendingSales ? plural(summary.pendingSales, 'ticket en attente', 'tickets en attente') : '',
+    summary.openPurchases ? plural(summary.openPurchases, 'achat non réceptionné', 'achats non réceptionnés') : '',
+    summary.qrOrders ? plural(summary.qrOrders, 'commande QR', 'commandes QR') : '',
+    summary.serviceRequests ? plural(summary.serviceRequests, 'appel de table', 'appels de table') : '',
+  ].filter(Boolean);
+  const parts = ['Démo réinitialisée.', removed.length ? `Supprimé : ${removed.join(', ')}.` : 'Rien en cours à supprimer.', 'Carte d’origine remise.'];
+  if (summary.cashClosed) {
+    const c = summary.cashClosed;
+    parts.push(c.difference === 0
+      ? `Caisse clôturée à ${fmtMoney(c.counted, cur)} (écart 0).`
+      : `Caisse clôturée : attendu ${fmtMoney(c.expected, cur)}, compté ${fmtMoney(c.counted, cur)} (une caisse ne peut pas être comptée en négatif).`);
+  }
+  if (summary.newCashOpening) parts.push(`Nouvelle caisse ouverte avec ${fmtMoney(summary.newCashOpening, cur)}.`);
+  parts.push('Les ventes encaissées, dépenses et achats réceptionnés restent visibles.');
+  return parts.join(' ');
+}
+
+function confirmActionModal({ title, message, detailsHtml = '', confirmLabel = 'Confirmer', variant = 'danger', onConfirm }) {
   openModal(
     title,
     `<div class="form-stack">
-      <p class="muted-text" style="line-height:1.6;">${esc(message)}</p>
+      <p class="muted-text" style="line-height:1.6;">${esc(message)}</p>${detailsHtml}
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
         <button type="button" id="btn-confirm-cancel" class="btn btn-outline">Annuler</button>
         <button type="button" id="btn-confirm-accept" class="btn btn-${esc(variant)}">${esc(confirmLabel)}</button>
@@ -965,17 +988,34 @@ function renderChrome() {
         </div>
       `;
       document.getElementById('btn-demo-reset')?.addEventListener('click', () => {
+        const cur = state.company?.currency || 'XOF';
         confirmActionModal({
           title: 'Réinitialiser la démonstration ?',
-          message: 'Cette action remet à zéro uniquement les données de test de l’établissement de démonstration (« Le Palais Gourmand (Démo) ») avec la carte complète par défaut.',
+          message: 'La démonstration est partagée par tous les visiteurs. Voici ce que fait la réinitialisation :',
+          detailsHtml: `<div class="demo-reset-details">
+            <p><strong>Remis à zéro</strong></p>
+            <ul>
+              <li>tickets en attente, commandes QR et appels de table ;</li>
+              <li>achats en brouillon ou commandés (pas encore réceptionnés) ;</li>
+              <li>carte, catégories et fiches recettes d’origine ; tables libérées ;</li>
+              <li>caisse en cours clôturée (montant compté = montant attendu), puis caisse neuve ouverte avec ${esc(fmtMoney(DEMO_CASH_OPENING, cur))}.</li>
+            </ul>
+            <p><strong>Conservé</strong> (ces opérations sont protégées et ne peuvent pas être effacées)</p>
+            <ul>
+              <li>ventes déjà encaissées, dépenses, achats réceptionnés et mouvements de stock ;</li>
+              <li>l’historique des actions.</li>
+            </ul>
+          </div>`,
           confirmLabel: 'Réinitialiser la démo',
           variant: 'danger',
           onConfirm: async () => {
-            await apiFetch('/api/auth/demo/reset', { method: 'POST' });
+            const res = await apiFetch('/api/auth/demo/reset', { method: 'POST' });
             state.activeSale = null;
             state.draftCart = createEmptyDraftCart();
             state.lastPosReceipt = null;
-            showToast('Données de démonstration réinitialisées', 'success');
+            // Le message s'affiche une fois la fenêtre fermée, et reste plus longtemps.
+            closeModal();
+            showToast(demoResetMessage(res?.data, cur), 'success', { duration: 12000 });
             await refreshAllData({ force: true });
           },
         });
