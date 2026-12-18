@@ -282,7 +282,7 @@ async function desktopRun(browser) {
   check('compteur « À valider » dans l’en-tête', /\d/.test(await page.textContent('.pa-tabs [data-pa-pending-count]')));
   if (mode === 'local') {
     check('compteur « Clients en attente de paiement » (distinct de la file des paiements)', (await page.locator('[data-pa-filter="pending_payment"]').textContent()).includes('Clients en attente de paiement') && !(await page.textContent('#admin-main-content')).includes('Paiement en attente'));
-    check('revenus séparés XOF et GNF, jamais additionnés', (await page.locator('text=🇸🇳 Sénégal · XOF').count()) === 1 && (await page.locator('text=🇬🇳 Guinée · GNF').count()) === 1);
+    check('revenus séparés FCFA et GNF, jamais additionnés', (await page.locator('text=🇸🇳 Sénégal · FCFA').count()) === 1 && (await page.locator('text=Sénégal · XOF').count()) === 0 && (await page.locator('text=🇬🇳 Guinée · GNF').count()) === 1);
     const firstTrial = (await page.locator('[data-pa-open-client]').filter({ hasText: 'J-' }).first().textContent()) || '';
     check('essais qui expirent : le plus proche en premier', /J-2 · Café Térànga/.test(firstTrial), firstTrial.trim());
   }
