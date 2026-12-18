@@ -2426,6 +2426,39 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 .recipe-cost-incomplete { color: #b45309; font-weight: 600; }
 .text-danger { color: #dc2626; }
 .nowrap { white-space: nowrap; }
+
+/* Bandeau « Nouvelle version disponible — Recharger » */
+.update-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 4000;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 12px 10px 16px;
+  border-radius: 12px;
+  background: #0f172a;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.35);
+}
+.update-banner .btn { flex-shrink: 0; }
+.update-banner-close {
+  background: transparent;
+  border: 0;
+  color: #cbd5e1;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+@media (max-width: 480px) {
+  .update-banner { left: 12px; right: 12px; transform: none; justify-content: space-between; }
+}
 #recipe-print-area { display: none; }
 @media print {
   body.printing-recipe > *:not(#recipe-print-area) { display: none !important; }

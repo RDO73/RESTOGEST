@@ -237,6 +237,57 @@ function canSeeCosts() {
   return can('catalog:cost');
 }
 
+/**
+ * Bandeau « Nouvelle version disponible — Recharger ».
+ * La page connaît sa version (« ?v= » de app.js) ; elle la compare à celle du serveur au retour sur
+ * l'onglet et toutes les 5 minutes. Jamais de rechargement automatique (une vente peut être en cours) :
+ * l'utilisateur choisit le moment.
+ */
+const UI_VERSION = (() => {
+  try {
+    return new URL(import.meta.url).searchParams.get('v');
+  } catch {
+    return null;
+  }
+})();
+const UPDATE_CHECK_MS = 5 * 60 * 1000;
+
+function showUpdateBanner() {
+  if (document.getElementById('update-banner')) return;
+  const bar = document.createElement('div');
+  bar.id = 'update-banner';
+  bar.className = 'update-banner';
+  bar.setAttribute('role', 'status');
+  bar.innerHTML = `<span>Nouvelle version disponible</span>
+    <button type="button" class="btn btn-primary btn-sm" id="update-banner-reload">Recharger</button>
+    <button type="button" class="update-banner-close" id="update-banner-close" aria-label="Fermer">×</button>`;
+  document.body.appendChild(bar);
+  document.getElementById('update-banner-reload').addEventListener('click', () => window.location.reload());
+  document.getElementById('update-banner-close').addEventListener('click', () => bar.remove());
+}
+
+async function checkForNewVersion() {
+  if (!UI_VERSION || document.getElementById('update-banner')) return;
+  try {
+    // Fichier statique tenu à la même version que « ?v= » (contrôlé par tests/static-cache.test.ts)
+    const res = await fetch('/app-version.json', { cache: 'no-store', credentials: 'omit' });
+    if (!res.ok) return;
+    const remote = (await res.json())?.version;
+    if (remote && remote !== UI_VERSION) showUpdateBanner();
+  } catch {
+    // hors ligne ou serveur injoignable : on réessaiera plus tard
+  }
+}
+
+function installUpdateBanner() {
+  if (!UI_VERSION) return;
+  setInterval(checkForNewVersion, UPDATE_CHECK_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkForNewVersion();
+  });
+  setTimeout(checkForNewVersion, 15000);
+}
+
 /** Étape 3 (comptage à l'aveugle) : montant de caisse masqué par le serveur avant la clôture. */
 function fmtBlind(val, cur) {
   return val === null || val === undefined ? 'Masqué avant clôture' : fmtMoney(val, cur);
@@ -6648,6 +6699,7 @@ async function init() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
+  installUpdateBanner();
 
   // P2.1 : Si l'URL contient ?resetToken=..., ouvrir le formulaire réel de réinitialisation de mot de passe
   const urlResetToken = new URLSearchParams(window.location.search).get('resetToken');
