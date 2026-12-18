@@ -5155,9 +5155,11 @@ function bindCatalog() {
                 <label for="pe-sell">Prix de vente (${esc(currencyLabel(cur))})</label>
                 <input id="pe-sell" data-field="sellingPrice" type="number" step="0.01" min="0" value="${Number(prod.selling_price || 0)}" required />
               </div>`}
-              ${canSeeCosts() ? `<div class="field">
-                <label for="pe-cost">Coût / PMP (${esc(currencyLabel(cur))})</label>
-                ${prod.cost_price === null || prod.cost_price === undefined ? `<input id="pe-cost" data-field="costPrice" type="number" value="" placeholder="Masqué (droit « prix de revient » requis)" disabled />` : `<input id="pe-cost" data-field="costPrice" type="number" step="0.01" min="0" value="${Number(prod.cost_price || 0)}" required />`}
+              ${canSeeCosts() && prod.cost_price !== null && prod.cost_price !== undefined ? `<div class="field">
+                <label>PMP (coût moyen)</label>
+                <p class="mono" id="pe-cost-value" style="margin:8px 0 4px;"><strong>${esc(fmtCost(prod.cost_price, cur))}</strong></p>
+                <p class="muted-text" style="margin:0;font-size:12px;">Calculé à chaque réception d’achat.</p>
+                ${state.role?.isOwner === true ? '<button type="button" class="btn btn-outline btn-sm" id="pe-cost-correct" style="margin-top:6px;">Corriger le PMP</button>' : ''}
               </div>` : ''}
             </div>
             <div class="field-row">
@@ -5219,6 +5221,39 @@ function bindCatalog() {
       });
 
       const editForm = document.getElementById('product-edit-form');
+      // Lot C : correction manuelle du PMP, propriétaire seul, motif obligatoire (écrite dans l'Historique).
+      document.getElementById('pe-cost-correct')?.addEventListener('click', () => {
+        openModal(
+          `Corriger le PMP : ${prod.name}`,
+          `<form id="pmp-correct-form" class="form-stack">
+            <p class="muted-text" style="margin:0;">PMP actuel : <strong class="mono">${esc(fmtCost(prod.cost_price, cur))}</strong>. Il change ensuite à chaque réception d’achat.</p>
+            <div class="field">
+              <label for="pmp-new">Nouveau PMP (${esc(currencyLabel(cur))})</label>
+              <input id="pmp-new" data-field="costPrice" type="number" step="1" min="0" required value="${Number(prod.cost_price || 0)}" />
+            </div>
+            <div class="field">
+              <label for="pmp-reason">Motif (obligatoire)</label>
+              <input id="pmp-reason" data-field="reason" required minlength="4" maxlength="300" placeholder="Ex. : erreur de saisie à la réception" />
+            </div>
+            <p class="muted-text" style="margin:0;font-size:12px;">L’ancien et le nouveau PMP sont écrits dans l’Historique.</p>
+            <button type="submit" class="btn btn-primary">Corriger le PMP</button>
+          </form>`
+        );
+        const pmpForm = document.getElementById('pmp-correct-form');
+        pmpForm?.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          await withFormSubmit(pmpForm, async () => {
+            await apiFetch(`/api/catalog/products/${prod.id}/cost-correction`, {
+              method: 'POST',
+              body: { costPrice: parseFloat(document.getElementById('pmp-new').value), reason: document.getElementById('pmp-reason').value.trim() },
+            });
+            closeModal();
+            showToast('PMP corrigé et noté dans l’Historique.', 'success');
+            await refreshAllData({ force: true });
+          });
+        });
+      });
+
       editForm?.addEventListener('submit', async (e) => {
         e.preventDefault();
         await withFormSubmit(editForm, async () => {
@@ -5229,7 +5264,6 @@ function bindCatalog() {
               categoryId: catVal || null,
               name: document.getElementById('pe-name').value.trim(),
               sellingPrice: parseFloat(document.getElementById('pe-sell').value || '0'),
-              costPrice: parseFloat(document.getElementById('pe-cost')?.value || '0'),
               unit: document.getElementById('pe-unit').value.trim() || DEFAULT_UNIT,
               minStockAlert: parseFloat(document.getElementById('pe-alert').value || '0'),
               description: document.getElementById('pe-desc')?.value?.trim() || null,

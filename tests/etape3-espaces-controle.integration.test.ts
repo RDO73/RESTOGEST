@@ -740,7 +740,10 @@ describe('COUT — le gérant ne reçoit ni PMP, ni coût d’achat, ni valorisa
     expect(src).toMatch(/canSeeCosts\(\) \? '<th>PMP<\/th><th>Valorisation<\/th>' : ''/);
     expect(src).toMatch(/<th>Prix [Vv]ente<\/th>\$\{canSeeCosts\(\) \? '<th>PMP<\/th>' : ''\}/);
     expect(src).toMatch(/\$\{canSeeCosts\(\) \? `<div class="card kpi-card">\s*<div class="kpi-label">Valorisation totale/);
-    expect(src).toMatch(/\$\{canSeeCosts\(\) \? `<div class="field">\s*<label for="pe-cost">/);
+    // Lot C : le PMP n'est plus un champ de la fiche ; affiché en lecture seule avec catalog:cost,
+    // « Corriger le PMP » réservé au propriétaire.
+    expect(src).toMatch(/\$\{canSeeCosts\(\) && prod\.cost_price !== null && prod\.cost_price !== undefined \? `<div class="field">\s*<label>PMP \(coût moyen\)<\/label>/);
+    expect(src).toMatch(/state\.role\?\.isOwner === true \? '<button type="button" class="btn btn-outline btn-sm" id="pe-cost-correct"/);
   });
 });
 

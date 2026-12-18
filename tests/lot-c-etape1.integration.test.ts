@@ -486,3 +486,48 @@ describe.each(['SN', 'GN'] as const)('ARCHIVE — produits archivés : liste, re
     expect(anyway.status).toBe(201);
   });
 });
+
+describe.each(['SN', 'GN'] as const)('PMP — correction par le propriétaire seul, motif obligatoire (%s)', (country) => {
+  it('la fiche produit ne change plus le PMP ; correction tracée (ancien / nouveau, motif)', async () => {
+    const t = tenants[country];
+    const created = await api('/api/catalog/products', {
+      method: 'POST',
+      token: t.owner,
+      body: { name: `Oignon ${country}`, productType: 'raw_material', unit: 'kg', sellingPrice: 0, costPrice: 500, inventoryTracking: 'direct' },
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.data.id;
+    // Fiche produit : le PMP envoyé est ignoré, même par le propriétaire
+    const upd = await api(`/api/catalog/products/${id}`, { method: 'PUT', token: t.owner, body: { name: `Oignon violet ${country}`, costPrice: 1 } });
+    expect(upd.status).toBe(200);
+    expect(Number(upd.body.data.cost_price)).toBe(500);
+
+    const path = `/api/catalog/products/${id}/cost-correction`;
+    for (const token of [t.manager, t.cashier]) {
+      expect((await api(path, { method: 'POST', token, body: { costPrice: 450, reason: 'Erreur de saisie' } })).status).toBe(403);
+    }
+    const noReason = await api(path, { method: 'POST', token: t.owner, body: { costPrice: 450, reason: '' } });
+    expect(noReason.status).toBe(400);
+    const ok = await api(path, { method: 'POST', token: t.owner, body: { costPrice: 450, reason: 'Erreur de saisie à la réception' } });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(Number(ok.body.data.cost_price)).toBe(450);
+    const row = (
+      await adminPoolRef!.query(
+        `SELECT old_values, new_values FROM public.audit_logs WHERE company_id = $1 AND record_id = $2 AND action = 'catalog.cost_corrected'`,
+        [t.companyId, id]
+      )
+    ).rows[0];
+    expect(row.old_values.cost_price).toBe(500);
+    expect(row.new_values.cost_price).toBe(450);
+    expect(row.new_values.reason).toBe('Erreur de saisie à la réception');
+    // Historique : le propriétaire voit les montants, le gérant ne voit pas les coûts
+    const ownerHist = JSON.stringify((await api('/api/audit?group=catalogue', { token: t.owner })).body);
+    expect(ownerHist).toContain('PMP corrigé');
+    expect(ownerHist).toContain('450');
+    const mgrHist = await api('/api/audit?group=catalogue', { token: t.manager });
+    if (mgrHist.status === 200) {
+      const entry = (mgrHist.body.data?.items || mgrHist.body.data || []).find?.((e: any) => e.action === 'catalog.cost_corrected');
+      if (entry) expect(JSON.stringify(entry)).not.toContain('450');
+    }
+  });
+});
