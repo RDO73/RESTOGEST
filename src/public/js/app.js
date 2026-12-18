@@ -31,6 +31,20 @@ import {
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
 import { valueLabel } from './labels.js';
+import {
+  productTypeLabel,
+  isSellableProduct,
+  isStockItem,
+  isRecipeDish,
+  unitLabel,
+  unitOptionsHtml,
+  DEFAULT_UNIT,
+  categoryKind,
+  CATEGORY_KIND_LABELS,
+  recipeCost,
+  feasiblePortions,
+  normalizeSearch,
+} from './catalog-helpers.js';
 import { applyMotionPreference, mark, take, onEnter, setEntering, countUpAll, fadeIn, noteOrderChanges } from './motion.js';
 import {
   renderOverview,
@@ -169,6 +183,7 @@ const state = {
   saasAdminOverview: null,
   posFilter: { search: '', categoryId: '' },
   invFilter: { search: '', lowStockOnly: false },
+  catalogKind: 'sale', // Lot B : « À vendre » / « Matières premières » / « Tout »
   payChannel: 'cash',
 };
 
@@ -3789,6 +3804,173 @@ function bindPos() {
 }
 
 // ---------------- 3. CATALOGUE & RECETTES ----------------
+// Lot B : liste du catalogue séparée « À vendre » / « Matières premières », recherche, colonne Type.
+function catalogStockCell(p) {
+  if (p.inventory_tracking === 'none') return '—';
+  if (p.inventory_tracking === 'recipe_on_sale') {
+    const rec = (state.recipes || []).find((r) => r.finished_product_id === p.id && r.is_active !== false);
+    if (!rec) return '<span class="muted-text">Selon ingrédients (aucune recette)</span>';
+    const n = feasiblePortions(rec, new Map(state.products.map((x) => [x.id, x])));
+    return `Selon ingrédients${n === null ? '' : `<div class="muted-text" style="font-size:11px;">${esc(fmtQty(n))} ${n > 1 ? 'portions faisables' : 'portion faisable'}</div>`}`;
+  }
+  return esc(fmtQty(p.current_stock) + ' ' + unitLabel(p.unit));
+}
+
+function renderCatalogProductList({ cur, canWrite, canDelete }) {
+  const kind = state.catalogKind || 'sale';
+  const active = state.products;
+  const counts = {
+    sale: active.filter((p) => !isStockItem(p)).length,
+    stock: active.filter(isStockItem).length,
+    all: active.length,
+  };
+  const shown = active.filter((p) => (kind === 'all' ? true : kind === 'stock' ? isStockItem(p) : !isStockItem(p)));
+  const cols = 4 + (canSeeCosts() ? 1 : 0) + (canWrite || canDelete ? 1 : 0);
+  const tab = (k, label) => `<button type="button" class="subtab ${kind === k ? 'active' : ''}" data-cat-kind="${k}" aria-pressed="${kind === k}">${label} (${counts[k]})</button>`;
+  return `<div class="card">
+    <div class="section-head">
+      <h3>Catalogue produits</h3>
+      ${canWrite ? `<div class="toolbar" style="margin:0;gap:6px;">
+        <button id="btn-catalog-csv-import" type="button" class="btn btn-outline btn-sm">Import CSV / Excel</button>
+        <button id="btn-catalog-starter-packs" type="button" class="btn btn-outline btn-sm">Packs Catalogue</button>
+      </div>` : ''}
+    </div>
+    <div class="subtabs catalog-kind-tabs" role="group" aria-label="Type de produits">
+      ${tab('sale', 'À vendre')}${tab('stock', 'Matières premières')}${tab('all', 'Tout')}
+    </div>
+    <div class="toolbar" style="margin:8px 0;">
+      <input id="catalog-search" class="input-inline" type="search" placeholder="Rechercher un produit…" aria-label="Rechercher un produit" style="max-width:280px;" />
+    </div>
+    <div class="table-wrap">
+      <table class="responsive-table" id="catalog-products-table">
+        <thead><tr><th>Nom</th><th>Type et suivi</th><th>Prix vente</th>${canSeeCosts() ? '<th>PMP</th>' : ''}<th>Stock</th>${canWrite || canDelete ? '<th></th>' : ''}</tr></thead>
+        <tbody>
+          ${active.length === 0
+      ? `<tr><td colspan="${cols}">${renderIllustratedEmptyState({
+          kind: 'catalog',
+          title: 'Votre catalogue produits est encore vide',
+          subtitle: 'Créez votre premier article ci-contre, importez un fichier Excel/CSV ou utilisez un pack métier.',
+          ctaId: canWrite ? 'btn-empty-focus-prod' : '',
+          ctaLabel: canWrite ? 'Ajouter mon premier produit' : '',
+        })}</td></tr>`
+      : shown.length === 0
+        ? `<tr><td colspan="${cols}" class="muted-text">${kind === 'stock' ? 'Aucune matière première pour l’instant.' : 'Aucun produit à vendre pour l’instant.'}</td></tr>`
+        : shown
+          .map(
+            (p) => `<tr data-search="${esc(normalizeSearch(`${p.name} ${p.category_name || ''} ${productTypeLabel(p.product_type)}`))}">
+              <td data-label="Produit">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  ${p.image_url ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" style="width:36px;height:36px;border-radius:6px;object-fit:cover;flex-shrink:0;" />` : ''}
+                  <div>
+                    <strong>${esc(p.name)}</strong>
+                    <div class="muted-text" style="font-size:11px;">${esc(p.category_name || '—')}</div>
+                  </div>
+                </div>
+              </td>
+              <td data-label="Type"><span class="status-pill ${isStockItem(p) ? 'status-info' : 'status-neutral'}">${esc(productTypeLabel(p.product_type))}</span><div class="muted-text catalog-tracking">${esc(fmtTrackingLabel(p.inventory_tracking))}</div></td>
+              <td data-label="Prix vente" class="mono">${isStockItem(p) ? '<span class="muted-text">— (non vendu)</span>' : esc(fmtMoney(p.selling_price, cur))}</td>
+              ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(p.cost_price, cur))}</td>` : ''}
+              <td data-label="Stock" class="mono">${catalogStockCell(p)}</td>
+              ${canWrite || canDelete ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
+            </tr>`
+          )
+          .join('')}
+          <tr id="catalog-search-empty" hidden><td colspan="${cols}" class="muted-text">Aucun produit ne correspond à cette recherche.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>`;
+}
+
+// Lot B : vraie fiche recette (ingrédients, étapes, coût par portion et marge, impression).
+function recipeSteps(text) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\s*(\d+[.)-]|[-•*])\s*/, '').trim())
+    .filter(Boolean);
+}
+
+function recipeCostHtml(r, cur) {
+  if (!canSeeCosts()) return '';
+  const c = recipeCost(r, new Map(state.products.map((x) => [x.id, x])));
+  if (c.status === 'hidden') return '';
+  if (c.status === 'incomplete') {
+    const names = c.missing.join(', ');
+    return `<p class="recipe-cost recipe-cost-incomplete">Coût incomplet : ${esc(names)} sans prix d’achat.</p>`;
+  }
+  const parts = [`Coût par portion : <strong class="mono">${esc(fmtCost(c.perPortion, cur))}</strong>`];
+  if (c.price !== null) {
+    parts.push(`Prix de vente : <strong class="mono">${esc(fmtMoney(c.price, cur))}</strong>`);
+    parts.push(`Marge : <strong class="mono ${c.margin < 0 ? 'text-danger' : ''}">${esc(fmtMoney(c.margin, cur))} (${Math.round(c.marginRate * 100)} %)</strong>`);
+  }
+  return `<p class="recipe-cost">${parts.join(' · ')}</p>`;
+}
+
+function recipeSheetHtml(r, cur) {
+  const steps = recipeSteps(r.instructions);
+  const portions = Number(r.output_quantity || 1);
+  return `
+    <div class="recipe-sheet">
+      <h4 class="recipe-sheet-title">${esc(r.product_name)}</h4>
+      <p class="muted-text">${esc(r.recipe_name)} — pour ${esc(fmtQty(portions))} ${portions > 1 ? 'portions' : 'portion'}</p>
+      <h5>Ingrédients</h5>
+      <ul class="recipe-ing-list">
+        ${(r.ingredients || [])
+    .map((ing) => `<li><span>${esc(ing.ingredientName)}${ing.ingredientActive === false ? ' <em class="muted-text">(archivé)</em>' : ''}</span> <span class="mono">${esc(fmtQty(ing.quantityRequired))} ${esc(unitLabel(ing.unit))}</span></li>`)
+    .join('')}
+      </ul>
+      <h5>Étapes de préparation</h5>
+      ${steps.length
+    ? `<ol class="recipe-steps">${steps.map((st) => `<li>${esc(st)}</li>`).join('')}</ol>`
+    : '<p class="muted-text">Aucune étape saisie. Ajoutez-les avec « Modifier ».</p>'}
+      ${recipeCostHtml(r, cur)}
+    </div>`;
+}
+
+function renderRecipeCard(r, { canWriteRecipes, cur }) {
+  return `<div class="recipe-card" style="padding:12px 0;border-bottom:1px solid var(--border);">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+      <div>${r.is_active === false ? '<span class="status-pill status-closed">Désactivée</span>' : ''}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-outline btn-sm" data-print-recipe="${esc(r.id)}">Imprimer / PDF</button>
+        ${canWriteRecipes ? `<button type="button" class="btn btn-outline btn-sm" data-edit-recipe="${esc(r.id)}">Modifier</button><button type="button" class="btn btn-danger btn-sm" data-delete-recipe="${esc(r.id)}" data-rec-name="${esc(r.recipe_name)}">${r.is_active === false ? 'Supprimer' : 'Archiver / Suppr.'}</button>` : ''}
+      </div>
+    </div>
+    ${recipeSheetHtml(r, cur)}
+  </div>`;
+}
+
+/** Impression de la seule fiche (ou « Enregistrer en PDF » du navigateur). */
+function printRecipe(recipeId) {
+  const r = state.recipes.find((x) => x.id === recipeId);
+  if (!r) return;
+  let area = document.getElementById('recipe-print-area');
+  if (!area) {
+    area = document.createElement('div');
+    area.id = 'recipe-print-area';
+    document.body.appendChild(area);
+  }
+  area.innerHTML = `<p class="recipe-print-brand">${esc(state.company?.name || '')} — Fiche recette</p>${recipeSheetHtml(r, CURRENCY())}`;
+  document.body.classList.add('printing-recipe');
+  const done = () => {
+    document.body.classList.remove('printing-recipe');
+    window.removeEventListener('afterprint', done);
+  };
+  window.addEventListener('afterprint', done);
+  // La classe n'agit qu'à l'impression (règles @media print) : la laisser en place sur un téléphone
+  // sans « afterprint » fiable n'a aucun effet à l'écran.
+  window.print();
+}
+
+// Lot B (choix a) : type de catégorie déduit de ses produits, rien n'est enregistré.
+function categoryKindBadge(categoryId) {
+  const kind = categoryKind(categoryId, state.products);
+  const n = state.products.filter((p) => p.category_id === categoryId && p.is_active !== false).length;
+  const tone = kind === 'stock' ? 'status-info' : kind === 'sale' ? 'status-open' : 'status-neutral';
+  const label = kind === 'mixed' ? 'Mixte (à vendre + matières premières)' : CATEGORY_KIND_LABELS[kind];
+  return `<span class="status-pill ${tone}">${esc(label)}</span>${n ? ` <span class="muted-text" style="font-size:11px;">${n} produit${n > 1 ? 's' : ''}</span>` : ''}`;
+}
+
 function renderCatalog() {
   const cur = CURRENCY();
   const sub = state.subtabs.catalog;
@@ -3804,17 +3986,17 @@ function renderCatalog() {
     </div>
 
     ${sub === 'products'
-      ? `<div class="${canWrite ? 'two-col' : ''}">
+      ? `<div class="${canWrite ? 'two-col catalog-products-layout' : ''}">
             ${canWrite ? `<div class="card">
               <div class="section-head"><h3>Nouveau produit</h3></div>
               <form id="product-create-form" class="form-stack">
                 <div class="field-row">
                   <div class="field">
-                    <label>Nom du produit</label>
-                    <input id="prod-name" data-field="name" required placeholder="Ex: Tarte au citron" />
+                    <label for="prod-name">Nom du produit</label>
+                    <input id="prod-name" data-field="name" required placeholder="Ex: Poulet Yassa, Coca-Cola 33 cl, Oignon" />
                   </div>
                   <div class="field">
-                    <label>Catégorie</label>
+                    <label for="prod-cat">Catégorie</label>
                     <select id="prod-cat" data-field="categoryId">
                       <option value="">Sans catégorie</option>
                       ${state.categories.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}
@@ -3823,45 +4005,46 @@ function renderCatalog() {
                 </div>
                 <div class="field-row">
                   <div class="field">
-                    <label>Type</label>
+                    <label for="prod-type">Type</label>
                     <select id="prod-type" data-field="productType">
-                      <option value="finished_good">Produit fini (vente)</option>
-                      <option value="raw_material">Matière première</option>
-                      <option value="semi_finished">Préparation intermédiaire</option>
+                      <option value="finished_good">Produit à vendre (plat, boisson…)</option>
+                      <option value="raw_material">Matière première (non vendue)</option>
+                      <option value="semi_finished">Préparation intermédiaire (sauce, pâte…)</option>
                       <option value="service">Service</option>
                     </select>
                   </div>
                   <div class="field">
-                    <label>Mode de suivi stock</label>
+                    <label for="prod-tracking">Suivi du stock</label>
                     <select id="prod-tracking" data-field="inventoryTracking">
-                      <option value="direct">Direct (stock produit)</option>
-                      <option value="recipe_on_sale">Recette à la vente</option>
-                      <option value="none">Sans suivi stock</option>
+                      <option value="recipe_on_sale" selected>Par recette (plat préparé)</option>
+                      <option value="direct">Stock direct (revendu en l’état, ingrédient)</option>
+                      <option value="none">Sans suivi de stock</option>
                     </select>
+                    <small id="prod-tracking-hint" class="muted-text" style="font-size:12px;">Le stock des ingrédients baisse à chaque vente : créez ensuite sa fiche recette.</small>
                   </div>
                 </div>
                 <div class="field-row">
-                  <div class="field">
-                    <label>Prix de vente (${esc(cur)})</label>
+                  <div class="field" id="prod-sell-field">
+                    <label for="prod-sell">Prix de vente (${esc(cur)})</label>
                     <input id="prod-sell" data-field="sellingPrice" type="number" step="0.01" min="0" value="0" />
                   </div>
                   ${canSeeCosts() ? `<div class="field">
-                    <label>Coût unitaire initial (${esc(cur)})</label>
+                    <label for="prod-cost">Coût unitaire initial (${esc(cur)})</label>
                     <input id="prod-cost" data-field="costPrice" type="number" step="0.01" min="0" value="0" />
                   </div>` : ''}
                 </div>
                 <div class="field-row">
                   <div class="field">
-                    <label>Unité</label>
-                    <input id="prod-unit" data-field="unit" value="unit" required placeholder="kg, L, part..." />
+                    <label for="prod-unit">Unité</label>
+                    <select id="prod-unit" data-field="unit" required>${unitOptionsHtml('plat', esc)}</select>
                   </div>
                   <div class="field">
-                    <label>Seuil alerte stock</label>
+                    <label for="prod-alert">Seuil alerte stock</label>
                     <input id="prod-alert" data-field="minStockAlert" type="number" step="0.01" min="0" value="5" />
                   </div>
                 </div>
                 <div class="field">
-                  <label>Description courte (optionnel)</label>
+                  <label for="prod-desc">Description courte (optionnel)</label>
                   <input id="prod-desc" data-field="description" placeholder="Ex: Feuilletage pur beurre, pâte à choux..." />
                 </div>
                 <div class="field">
@@ -3878,51 +4061,7 @@ function renderCatalog() {
               </form>
             </div>` : ''}
 
-            <div class="card">
-              <div class="section-head">
-                <h3>Catalogue produits</h3>
-                ${canWrite ? `<div class="toolbar" style="margin:0;gap:6px;">
-                  <button id="btn-catalog-csv-import" type="button" class="btn btn-outline btn-sm">Import CSV / Excel</button>
-                  <button id="btn-catalog-starter-packs" type="button" class="btn btn-outline btn-sm">Packs Catalogue</button>
-                </div>` : ''}
-              </div>
-              <div class="table-wrap">
-                <table class="responsive-table">
-                  <thead><tr><th>Nom</th><th>Suivi</th><th>Prix Vente</th>${canSeeCosts() ? '<th>PMP</th>' : ''}<th>Stock</th>${canWrite ? '<th></th>' : ''}</tr></thead>
-                  <tbody>
-                    ${state.products.length === 0
-        ? `<tr><td colspan="${(canWrite || canDelete) ? 6 : 5}">${renderIllustratedEmptyState({
-            kind: 'catalog',
-            title: 'Votre catalogue produits est encore vide',
-            subtitle: 'Créez votre premier article ci-contre, importez un fichier Excel/CSV ou utilisez un pack métier.',
-            ctaId: canWrite ? 'btn-empty-focus-prod' : '',
-            ctaLabel: canWrite ? 'Ajouter mon premier produit' : '',
-          })}</td></tr>`
-        : state.products
-          .map(
-            (p) => `<tr>
-                                <td data-label="Produit">
-                                  <div style="display:flex;align-items:center;gap:8px;">
-                                    ${p.image_url ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" style="width:36px;height:36px;border-radius:6px;object-fit:cover;flex-shrink:0;" />` : ''}
-                                    <div>
-                                      <strong>${esc(p.name)}</strong>
-                                      <div class="muted-text" style="font-size:11px;">${esc(p.category_name || '—')}</div>
-                                    </div>
-                                  </div>
-                                </td>
-                                <td data-label="Suivi"><span class="status-pill status-neutral">${esc(fmtTrackingLabel(p.inventory_tracking))}</span></td>
-                                <td data-label="Prix Vente" class="mono">${esc(fmtMoney(p.selling_price, cur))}</td>
-                                ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(p.cost_price, cur))}</td>` : ''}
-                                <td data-label="Stock" class="mono">${p.inventory_tracking === 'none' ? '—' : esc(fmtQty(p.current_stock) + ' ' + p.unit)}</td>
-                                ${(canWrite || canDelete) ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
-                              </tr>`
-          )
-          .join('')
-      }
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            ${renderCatalogProductList({ cur, canWrite, canDelete })}
           </div>`
       : ''
     }
@@ -3945,16 +4084,18 @@ function renderCatalog() {
             </div>` : ''}
             <div class="card">
               <div class="section-head"><h3>Catégories enregistrées</h3></div>
+              <p class="muted-text" style="font-size:12px;margin:0 0 8px;">Le type est déduit des produits de la catégorie. Les matières premières n’apparaissent jamais en caisse ni sur le menu QR.</p>
               <div class="table-wrap">
                 <table class="responsive-table">
-                  <thead><tr><th>Nom</th><th>Description</th>${canWrite ? '<th>Actions</th>' : ''}</tr></thead>
+                  <thead><tr><th>Nom</th><th>Type</th><th>Description</th>${canWrite ? '<th>Actions</th>' : ''}</tr></thead>
                   <tbody>
                     ${state.categories.length === 0
-        ? `<tr><td colspan="${canWrite ? 3 : 2}">${emptyHtml('catalog', 'Aucune catégorie', 'Regroupez vos produits (plats, boissons…) pour les retrouver plus vite en caisse.')}</td></tr>`
+        ? `<tr><td colspan="${canWrite ? 4 : 3}">${emptyHtml('catalog', 'Aucune catégorie', 'Regroupez vos produits (plats, boissons…) pour les retrouver plus vite en caisse.')}</td></tr>`
         : state.categories
           .map(
             (c) => `<tr>
                         <td data-label="Nom"><strong>${esc(c.name)}</strong></td>
+                        <td data-label="Type">${categoryKindBadge(c.id)}</td>
                         <td data-label="Description">${esc(c.description || '—')}</td>
                         ${(canWrite || canDelete) ? `<td data-label="Actions" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-category="${esc(c.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-danger btn-sm" data-delete-category="${esc(c.id)}" data-cat-name="${esc(c.name)}">Supprimer</button>` : ''}</td>` : ''}
                       </tr>`
@@ -3975,9 +4116,9 @@ function renderCatalog() {
               <div class="section-head"><h3>Nouvelle fiche recette</h3></div>
               <form id="recipe-create-form" class="form-stack">
                 <div class="field">
-                  <label>Produit fini</label>
+                  <label for="rec-finished">Produit fini (plat ou préparation)</label>
                   <select id="rec-finished" data-field="finishedProductId" required>
-                    <option value="">Choisir un produit...</option>
+                    <option value="">Choisir un plat ou une préparation...</option>
                     ${state.products.filter(isRecipeDishCandidate).map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(fmtTrackingLabel(p.inventory_tracking))})</option>`).join('')}
                   </select>
                 </div>
@@ -3987,7 +4128,7 @@ function renderCatalog() {
                     <input id="rec-name" data-field="name" required placeholder="Recette standard" />
                   </div>
                   <div class="field">
-                    <label>Quantité produite</label>
+                    <label for="rec-output">Nombre de portions produites</label>
                     <input id="rec-output" data-field="outputQuantity" type="number" step="0.001" min="0.001" value="1" />
                   </div>
                 </div>
@@ -3995,6 +4136,10 @@ function renderCatalog() {
                   <label>Ingrédients</label>
                   <div id="recipe-ing-rows" class="form-stack"></div>
                   <button id="btn-add-ing-row" type="button" class="btn btn-outline btn-sm" style="align-self:flex-start;margin-top:6px;">+ Ajouter un ingrédient</button>
+                </div>
+                <div class="field">
+                  <label for="rec-steps">Étapes de préparation</label>
+                  <textarea id="rec-steps" data-field="instructions" rows="5" placeholder="Une étape par ligne :&#10;Mariner le poulet avec le citron.&#10;Faire revenir les oignons.&#10;Laisser mijoter 30 minutes."></textarea>
                 </div>
                 <button type="submit" class="btn btn-primary">Enregistrer la recette</button>
               </form>
@@ -4010,22 +4155,7 @@ function renderCatalog() {
             compact: true,
           })
         : state.recipes
-          .map(
-            (r) => `<div style="padding:12px 0;border-bottom:1px solid var(--border);">
-                          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
-                            <div>
-                              <strong>${esc(r.product_name)}</strong> — <span class="muted-text">${esc(r.recipe_name)} (pour ${esc(fmtQty(r.output_quantity))})</span>
-                              ${r.is_active === false ? '<span class="status-pill status-closed" style="margin-left:6px;">Désactivée</span>' : ''}
-                            </div>
-                            ${canWriteRecipes ? `<div style="display:flex;gap:6px;"><button type="button" class="btn btn-outline btn-sm" data-edit-recipe="${esc(r.id)}">Modifier</button><button type="button" class="btn btn-danger btn-sm" data-delete-recipe="${esc(r.id)}" data-rec-name="${esc(r.recipe_name)}">${r.is_active === false ? 'Supprimer' : 'Archiver / Suppr.'}</button></div>` : ''}
-                          </div>
-                          <ul style="margin:6px 0 0;padding-left:18px;font-size:12px;color:var(--text-secondary);">
-                            ${(r.ingredients || [])
-                .map((ing) => `<li>${esc(ing.ingredientName)} : <span class="mono">${esc(fmtQty(ing.quantityRequired))} ${esc(ing.unit)}</span></li>`)
-                .join('')}
-                          </ul>
-                        </div>`
-          )
+          .map((r) => renderRecipeCard(r, { canWriteRecipes, cur }))
           .join('')
       }
             </div>
@@ -4035,12 +4165,12 @@ function renderCatalog() {
   `;
 }
 
-// Listes du formulaire Recettes : « Produit fini » = plats vendus par recette ou produits finis / semi-finis
-// (jamais les matières premières) ; ingrédients = matières premières et semi-finis, jamais le plat lui-même.
+// Listes du formulaire Recettes : « Produit fini » = plats par recette et préparations intermédiaires ;
+// ingrédients = matières premières et préparations, jamais le plat lui-même.
 function isRecipeDishCandidate(p) {
-  if (p.is_active === false) return false;
-  if (p.inventory_tracking === 'recipe_on_sale') return true;
-  return p.product_type === 'finished_good' || p.product_type === 'semi_finished';
+  // Lot B : plats « par recette » et préparations intermédiaires ; jamais un produit vendu en direct
+  // (Coca-Cola), un service ni une matière première.
+  return isRecipeDish(p);
 }
 function isRecipeIngredientCandidate(p, dishId) {
   if (p.is_active === false || (dishId && p.id === dishId)) return false;
@@ -4197,7 +4327,7 @@ function parseCatalogCsvText(rawText) {
       category: idx.category >= 0 ? (cols[idx.category] || '').trim() : '',
       sellingPrice: Math.round(price * 100) / 100,
       costPrice: Number.isFinite(cost) && cost >= 0 ? Math.round(cost * 100) / 100 : 0,
-      unit: idx.unit >= 0 && cols[idx.unit] ? cols[idx.unit].trim() : 'unit',
+      unit: idx.unit >= 0 && cols[idx.unit] ? cols[idx.unit].trim() : 'pièce',
       inventoryTracking,
       isDuplicate,
     });
@@ -4243,7 +4373,7 @@ async function importCatalogBatch(itemsToCreate) {
           sellingPrice: item.sellingPrice,
           // Sans droit « prix de revient », le coût n'est pas envoyé (refusé par le serveur).
           costPrice: canSeeCosts() ? item.costPrice || 0 : 0,
-          unit: item.unit || 'unit',
+          unit: item.unit || 'pièce',
           minStockAlert: 5,
         },
       });
@@ -4256,10 +4386,7 @@ async function importCatalogBatch(itemsToCreate) {
 }
 
 function fmtImportedProductTypeLabel(pt) {
-  if (pt === 'raw_material') return 'Matière première';
-  if (pt === 'semi_finished') return 'Semi-fini';
-  if (pt === 'service') return 'Service';
-  return 'Produit fini';
+  return productTypeLabel(pt || 'finished_good');
 }
 
 const CATALOG_IMPORT_MAX_BYTES = 4 * 1024 * 1024;
@@ -4465,6 +4592,50 @@ function openStarterPacksModal() {
   });
 }
 
+// Lot B : formulaire « Nouveau produit » adapté au type (prix de vente, mode de suivi, unité proposée).
+const PRODUCT_TYPE_DEFAULTS = {
+  finished_good: { tracking: 'recipe_on_sale', unit: 'plat' },
+  raw_material: { tracking: 'direct', unit: 'kg' },
+  semi_finished: { tracking: 'recipe_on_sale', unit: 'L' },
+  service: { tracking: 'none', unit: 'pièce' },
+};
+const TRACKING_HINTS = {
+  recipe_on_sale: 'Le stock des ingrédients baisse à chaque vente : créez ensuite sa fiche recette.',
+  direct: 'Le stock de ce produit augmente à la réception des achats et baisse à la vente.',
+  none: 'Aucun stock suivi pour ce produit.',
+};
+function bindProductTypeForm() {
+  const type = document.getElementById('prod-type');
+  const tracking = document.getElementById('prod-tracking');
+  const unit = document.getElementById('prod-unit');
+  const sellField = document.getElementById('prod-sell-field');
+  const hint = document.getElementById('prod-tracking-hint');
+  if (!type || !tracking) return;
+  let unitTouched = false;
+  unit?.addEventListener('change', (e) => { if (e.isTrusted) unitTouched = true; });
+  const sync = (fromType) => {
+    const t = type.value;
+    const def = PRODUCT_TYPE_DEFAULTS[t] || PRODUCT_TYPE_DEFAULTS.finished_good;
+    const stock = isStockItem({ product_type: t });
+    if (sellField) sellField.hidden = stock;
+    // Une matière première n'est jamais « par recette » ; un service n'a pas de stock.
+    [...tracking.options].forEach((o) => {
+      o.disabled = (t === 'raw_material' && o.value === 'recipe_on_sale') || (t === 'service' && o.value !== 'none');
+    });
+    if (fromType) {
+      tracking.value = def.tracking;
+      if (unit && !unitTouched) unit.value = def.unit;
+    }
+    if (tracking.selectedOptions[0]?.disabled) tracking.value = def.tracking;
+    // Produit à vendre suivi en direct = revendu en l'état (boisson) : unité « bouteille » proposée.
+    if (!fromType && unit && !unitTouched && t === 'finished_good') unit.value = tracking.value === 'direct' ? 'bouteille' : 'plat';
+    if (hint) hint.textContent = TRACKING_HINTS[tracking.value] || '';
+  };
+  type.addEventListener('change', () => sync(true));
+  tracking.addEventListener('change', () => sync(false));
+  sync(false);
+}
+
 function bindCatalog() {
   document.querySelectorAll('[data-cat-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -4472,6 +4643,26 @@ function bindCatalog() {
       renderRoute();
     });
   });
+
+  // Lot B : filtre « À vendre / Matières premières / Tout » et recherche (sans accents ni majuscules).
+  document.querySelectorAll('[data-cat-kind]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.catalogKind = btn.dataset.catKind;
+      renderRoute();
+    });
+  });
+  document.getElementById('catalog-search')?.addEventListener('input', (e) => {
+    const q = normalizeSearch(e.target.value);
+    let visible = 0;
+    document.querySelectorAll('#catalog-products-table tbody tr[data-search]').forEach((tr) => {
+      const ok = !q || tr.dataset.search.includes(q);
+      tr.hidden = !ok;
+      if (ok) visible += 1;
+    });
+    const none = document.getElementById('catalog-search-empty');
+    if (none) none.hidden = !(q && visible === 0);
+  });
+  bindProductTypeForm();
 
   document.getElementById('btn-catalog-csv-import')?.addEventListener('click', openCsvImportModal);
   document.getElementById('btn-catalog-starter-packs')?.addEventListener('click', openStarterPacksModal);
@@ -4532,9 +4723,12 @@ function bindCatalog() {
           name: document.getElementById('prod-name').value.trim(),
           productType: document.getElementById('prod-type').value,
           inventoryTracking: document.getElementById('prod-tracking').value,
-          sellingPrice: parseFloat(document.getElementById('prod-sell').value || '0'),
+          // Matière première / préparation : jamais vendue, aucun prix de vente.
+          sellingPrice: isStockItem({ product_type: document.getElementById('prod-type').value })
+            ? 0
+            : parseFloat(document.getElementById('prod-sell').value || '0'),
           costPrice: canSeeCosts() ? parseFloat(document.getElementById('prod-cost')?.value || '0') : 0,
-          unit: document.getElementById('prod-unit').value || 'unit',
+          unit: document.getElementById('prod-unit').value || DEFAULT_UNIT,
           minStockAlert: parseFloat(document.getElementById('prod-alert').value || '0'),
           description: document.getElementById('prod-desc')?.value?.trim() || null,
           imageUrl: state.prodDraftImageUrl || null,
@@ -4542,6 +4736,8 @@ function bindCatalog() {
       });
       state.prodDraftImageUrl = null;
       if (res?.data) state.products = [...state.products, res.data];
+      // Le nouveau produit reste visible : la liste passe sur son onglet (À vendre / Matières premières).
+      if (state.catalogKind !== 'all') state.catalogKind = isStockItem(res?.data || { product_type: document.getElementById('prod-type')?.value }) ? 'stock' : 'sale';
       showToast('Produit ajouté au catalogue', 'success');
       await refreshAllData({ force: true });
     });
@@ -4573,10 +4769,14 @@ function bindCatalog() {
               </div>
             </div>
             <div class="field-row">
-              <div class="field">
+              ${isStockItem(prod) ? `<div class="field">
+                <label>Prix de vente</label>
+                <p class="muted-text" style="margin:8px 0;">— (non vendu : ${esc(productTypeLabel(prod.product_type).toLowerCase())})</p>
+                <input id="pe-sell" type="hidden" value="${Number(prod.selling_price || 0)}" />
+              </div>` : `<div class="field">
                 <label for="pe-sell">Prix de vente (${esc(cur)})</label>
                 <input id="pe-sell" data-field="sellingPrice" type="number" step="0.01" min="0" value="${Number(prod.selling_price || 0)}" required />
-              </div>
+              </div>`}
               ${canSeeCosts() ? `<div class="field">
                 <label for="pe-cost">Coût / PMP (${esc(cur)})</label>
                 ${prod.cost_price === null || prod.cost_price === undefined ? `<input id="pe-cost" data-field="costPrice" type="number" value="" placeholder="Masqué (droit « prix de revient » requis)" disabled />` : `<input id="pe-cost" data-field="costPrice" type="number" step="0.01" min="0" value="${Number(prod.cost_price || 0)}" required />`}
@@ -4585,7 +4785,7 @@ function bindCatalog() {
             <div class="field-row">
               <div class="field">
                 <label for="pe-unit">Unité</label>
-                <input id="pe-unit" data-field="unit" value="${esc(prod.unit || 'unit')}" required />
+                <select id="pe-unit" data-field="unit" required>${unitOptionsHtml(prod.unit, esc)}</select>
               </div>
               <div class="field">
                 <label for="pe-alert">Seuil d'alerte stock</label>
@@ -4652,7 +4852,7 @@ function bindCatalog() {
               name: document.getElementById('pe-name').value.trim(),
               sellingPrice: parseFloat(document.getElementById('pe-sell').value || '0'),
               costPrice: parseFloat(document.getElementById('pe-cost')?.value || '0'),
-              unit: document.getElementById('pe-unit').value.trim() || 'unit',
+              unit: document.getElementById('pe-unit').value.trim() || DEFAULT_UNIT,
               minStockAlert: parseFloat(document.getElementById('pe-alert').value || '0'),
               description: document.getElementById('pe-desc')?.value?.trim() || null,
               ...(imageDirty ? { imageUrl: pendingImageUrl } : {}),
@@ -4719,6 +4919,10 @@ function bindCatalog() {
     });
   });
 
+  document.querySelectorAll('[data-print-recipe]').forEach((btn) => {
+    btn.addEventListener('click', () => printRecipe(btn.dataset.printRecipe));
+  });
+
   document.querySelectorAll('[data-edit-recipe]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const rec = state.recipes.find((r) => r.id === btn.dataset.editRecipe);
@@ -4754,7 +4958,7 @@ function bindCatalog() {
             <div class="field"><label>Nom de la fiche</label><input id="re-name" data-field="name" required value="${esc(rec.recipe_name)}" /></div>
             <div class="field"><label>Quantité produite</label><input id="re-output" data-field="outputQuantity" type="number" step="0.001" min="0.001" required value="${Number(rec.output_quantity || 1)}" /></div>
           </div>
-          <div class="field"><label>Instructions</label><input id="re-inst" data-field="instructions" value="${esc(rec.instructions || '')}" placeholder="Optionnel" /></div>
+          <div class="field"><label for="re-inst">Étapes de préparation</label><textarea id="re-inst" data-field="instructions" rows="5" placeholder="Une étape par ligne">${esc(rec.instructions || '')}</textarea></div>
           <div class="field">
             <label>Ingrédients</label>
             <div id="re-ing-rows" class="form-stack">
@@ -4878,6 +5082,7 @@ function bindCatalog() {
             finishedProductId: document.getElementById('rec-finished').value,
             name: document.getElementById('rec-name').value,
             outputQuantity: parseFloat(document.getElementById('rec-output').value || '1'),
+            instructions: document.getElementById('rec-steps')?.value.trim() || undefined,
             ingredients,
           },
         });
@@ -4914,6 +5119,23 @@ function stockGaugeHtml(lv) {
   const pct = Math.min(100, Math.round((qty / (min * 2)) * 100));
   const tone = qty <= 0 ? 'is-out' : lv.is_low_stock ? 'is-low' : 'is-ok';
   return `<span class="stock-gauge" aria-hidden="true"><i class="${tone} ${take(`stock-fill:${lv.product_id}`, 'm-fill')}" style="width:${pct}%"></i></span>`;
+}
+
+/** Lot B : stocks regroupés par nature (matières premières, préparations, produits revendus en l'état). */
+function stockGroups(levels) {
+  const groups = [
+    { label: 'Matières premières', test: (lv) => lv.product_type === 'raw_material' },
+    { label: 'Préparations intermédiaires', test: (lv) => lv.product_type === 'semi_finished' },
+    { label: 'Produits revendus en l’état (boissons…)', test: () => true },
+  ];
+  const used = new Set();
+  return groups
+    .map((g) => {
+      const rows = levels.filter((lv) => !used.has(lv) && g.test(lv));
+      rows.forEach((lv) => used.add(lv));
+      return { label: g.label, rows };
+    })
+    .filter((g) => g.rows.length);
 }
 
 function renderInventory() {
@@ -5029,19 +5251,25 @@ function renderInventory() {
       </div>
       <div class="table-wrap">
         <table class="responsive-table">
-          <thead><tr><th>Produit</th><th>Quantité</th><th>Seuil alerte</th>${canSeeCosts() ? '<th>PMP</th><th>Valorisation</th>' : ''}<th>Statut</th></tr></thead>
+          <thead><tr><th>Produit</th><th>Type</th><th>Quantité</th><th>Seuil alerte</th>${canSeeCosts() ? '<th>PMP</th><th>Valorisation</th>' : ''}<th>Statut</th></tr></thead>
           <tbody>
             ${filtered.length === 0
-      ? `<tr><td colspan="${canSeeCosts() ? 6 : 4}">${emptyHtml('inventory', 'Aucun niveau de stock enregistré', 'Les produits suivis en stock apparaîtront ici avec leur seuil d’alerte.', { jump: 'catalog', label: 'Créer mon premier produit', perm: 'catalog:write' })}</td></tr>`
-      : filtered
+      ? `<tr><td colspan="${canSeeCosts() ? 7 : 5}">${state.products.some((p) => p.is_active !== false)
+          ? emptyHtml('inventory', 'Aucun stock suivi pour l’instant', 'Réceptionnez un achat ou faites un ajustement pour démarrer le suivi.', { jump: 'purchases', label: 'Réceptionner un achat', perm: 'purchases:write' })
+          : emptyHtml('inventory', 'Aucun niveau de stock enregistré', 'Les produits suivis en stock apparaîtront ici avec leur seuil d’alerte.', { jump: 'catalog', label: 'Créer mon premier produit', perm: 'catalog:write' })}</td></tr>`
+      : stockGroups(filtered)
+        .map(({ label, rows }) => `<tr class="stock-group-row"><th colspan="${canSeeCosts() ? 7 : 5}" scope="colgroup">${esc(label)} (${rows.length})</th></tr>${rows
         .map(
           (lv) => `<tr>
-                        <td data-label="Produit"><strong>${esc(lv.product_name)}</strong></td>
-                        <td data-label="Quantité" class="mono">${esc(fmtQty(lv.current_quantity))} ${esc(lv.unit)}${stockGaugeHtml(lv)}</td>
+                        <td data-label="Produit"><strong>${esc(lv.product_name)}</strong>${lv.has_stock_record === false ? '<div class="muted-text" style="font-size:11px;">Aucun mouvement pour l’instant</div>' : ''}</td>
+                        <td data-label="Type"><span class="status-pill status-neutral">${esc(productTypeLabel(lv.product_type))}</span></td>
+                        <td data-label="Quantité" class="mono">${esc(fmtQty(lv.current_quantity))} ${esc(unitLabel(lv.unit))}${stockGaugeHtml(lv)}</td>
                         <td data-label="Seuil" class="mono">${esc(fmtQty(lv.min_stock_alert))}</td>
                         ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(lv.pmp, cur))}</td>
                         <td data-label="Valorisation" class="mono">${esc(fmtCost(lv.stock_valuation, cur))}</td>` : ''}
-                        <td data-label="Statut">${Number(lv.current_quantity) <= 0 && lv.is_low_stock
+                        <td data-label="Statut">${lv.has_stock_record === false
+              ? '<span class="status-pill status-neutral">Pas encore de stock</span>'
+              : Number(lv.current_quantity) <= 0 && lv.is_low_stock
               ? `<span class="status-pill status-critical ${onEnter('m-pulse')}">Rupture</span>`
               : lv.is_low_stock
                 ? '<span class="status-pill status-critical">Alerte</span>'
@@ -5049,6 +5277,7 @@ function renderInventory() {
             }</td>
                       </tr>`
         )
+        .join('')}`)
         .join('')
     }
           </tbody>
@@ -5095,6 +5324,27 @@ function bindInventory() {
 }
 
 // ---------------- 5. ACHATS & FOURNISSEURS ----------------
+// Lot B : type visible dans les achats (matière première, boisson / produit revendu).
+function purchaseItemTypeHtml(it) {
+  const prod = state.products.find((p) => p.id === it.product_id);
+  const type = it.product_type || prod?.product_type;
+  if (!type) return '';
+  return `<div class="muted-text" style="font-size:11px;">${esc(type === 'finished_good' ? 'Boisson / produit revendu' : productTypeLabel(type))}</div>`;
+}
+
+function purchaseProductOptionsHtml() {
+  const list = state.products.filter((p) => p.inventory_tracking === 'direct' && p.is_active !== false);
+  const groups = [
+    ['Matières premières', list.filter((p) => p.product_type === 'raw_material')],
+    ['Préparations intermédiaires', list.filter((p) => p.product_type === 'semi_finished')],
+    ['Boissons et produits revendus en l’état', list.filter((p) => p.product_type !== 'raw_material' && p.product_type !== 'semi_finished')],
+  ];
+  return groups
+    .filter(([, items]) => items.length)
+    .map(([label, items]) => `<optgroup label="${esc(label)}">${items.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(unitLabel(p.unit))})</option>`).join('')}</optgroup>`)
+    .join('');
+}
+
 function renderPurchases() {
   const cur = CURRENCY();
   const sub = state.subtabs.purchases;
@@ -5177,8 +5427,8 @@ function renderPurchases() {
           : ap.items
             .map(
               (it) => `<tr>
-                                      <td data-label="Produit"><strong>${esc(it.product_name)}</strong></td>
-                                      <td data-label="Qté" class="mono">${esc(fmtQty(it.quantity))} ${esc(it.unit)}</td>
+                                      <td data-label="Produit"><strong>${esc(it.product_name)}</strong>${purchaseItemTypeHtml(it)}</td>
+                                      <td data-label="Qté" class="mono">${esc(fmtQty(it.quantity))} ${esc(unitLabel(it.unit))}</td>
                                       <td data-label="Coût unit." class="mono">${esc(fmtMoney(it.unit_cost, cur))}</td>
                                       <td data-label="Sous-total" class="mono">${esc(fmtMoney(it.subtotal, cur))}</td>
                                       <td data-label="Action">${ap.status === 'ordered' || ap.status === 'draft'
@@ -5199,10 +5449,7 @@ function renderPurchases() {
                               <label>Ajouter un article</label>
                               <select id="purch-item-prod" data-field="productId" required>
                                 <option value="">Choisir un produit...</option>
-                                ${state.products
-            .filter((p) => p.inventory_tracking === 'direct')
-            .map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.unit)})</option>`)
-            .join('')}
+                                ${purchaseProductOptionsHtml()}
                               </select>
                             </div>
                             <div class="field-row">
@@ -5228,7 +5475,7 @@ function renderPurchases() {
                 <div class="field"><label>Nom</label><input id="sup-name" data-field="name" required placeholder="Grands Moulins" /></div>
                 <div class="field-row">
                   <div class="field"><label>Téléphone</label><input id="sup-phone" data-field="phone" placeholder="${esc(phoneExample(state.company))}" /></div>
-                  <div class="field"><label>E-mail</label><input id="sup-email" data-field="email" type="email" placeholder="contact@fournisseur.sn" /></div>
+                  <div class="field"><label>E-mail</label><input id="sup-email" data-field="email" type="email" placeholder="contact@fournisseur.com" /></div>
                 </div>
                 <div class="field"><label>Adresse</label><input id="sup-addr" data-field="address" placeholder="Zone industrielle" /></div>
                 <button type="submit" class="btn btn-primary">Enregistrer fournisseur</button>
@@ -5442,17 +5689,26 @@ function bindPurchases() {
     });
   });
 
-  document.getElementById('btn-cancel-purch')?.addEventListener('click', async () => {
-    try {
-      await apiFetch(`/api/purchases/${state.activePurchase.id}/cancel`, {
-        method: 'POST',
-        body: { reason: 'Annulé depuis interface web' },
-      });
-      showToast('Commande annulée', 'success');
-      await refreshAllData();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
+  // Lot B : annulation confirmée, puis message de résultat (avec la référence de la commande).
+  document.getElementById('btn-cancel-purch')?.addEventListener('click', () => {
+    const purchase = state.activePurchase;
+    if (!purchase) return;
+    const ref = purchase.reference || 'sans référence';
+    confirmActionModal({
+      title: 'Annuler la commande',
+      message: `Annuler la commande ${ref} ? Elle ne pourra plus être réceptionnée. Aucun stock n’est modifié.`,
+      confirmLabel: 'Oui, annuler la commande',
+      variant: 'danger',
+      onConfirm: async () => {
+        await apiFetch(`/api/purchases/${purchase.id}/cancel`, {
+          method: 'POST',
+          body: { reason: 'Annulé depuis interface web' },
+        });
+        closeModal();
+        showToast(`Commande ${ref} annulée.`, 'success');
+        await refreshAllData();
+      },
+    });
   });
 }
 
@@ -6110,7 +6366,7 @@ async function init() {
           <p class="muted-text">Saisissez l'adresse e-mail de votre compte gérant pour recevoir un lien sécurisé de réinitialisation.</p>
           <div class="field">
             <label>Adresse e-mail professionnelle</label>
-            <input id="forgot-email" data-field="email" type="email" required placeholder="chef@monresto.sn" />
+            <input id="forgot-email" data-field="email" type="email" required placeholder="nom@exemple.com" />
           </div>
           <button type="submit" class="btn btn-primary btn-full">Envoyer les instructions</button>
         </form>

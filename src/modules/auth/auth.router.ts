@@ -1,3 +1,4 @@
+import { checkCountryPhone } from '../shared/country-phone.js';
 import { guard } from '../../auth/guard.js';
 import { SPACE_LABELS, homeRouteFor, navFor, resolveSpace } from '../../auth/spaces.js';
 import crypto from 'node:crypto';
@@ -220,7 +221,21 @@ authRouter.post('/register', guard.public('inscription d’un nouvel établissem
       });
       return;
     }
-    const normalizedWhatsapp = waCheck.value;
+    let normalizedWhatsapp = waCheck.value;
+    // Lot B : même règle que pour les clients (Guinée +224, Sénégal +221, puis 9 chiffres).
+    if (normalizedWhatsapp) {
+      const countryCheck = checkCountryPhone(String(data.whatsappPhone), data.countryCode, 'Numéro WhatsApp');
+      if (countryCheck && 'error' in countryCheck) {
+        res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_WHATSAPP_PHONE', message: countryCheck.error },
+          fields: [{ field: 'whatsappPhone', message: countryCheck.error }],
+        });
+        return;
+      }
+      // Indicatif du pays toujours présent, format compact habituel (+224622123456, +221774445566).
+      if (countryCheck) normalizedWhatsapp = countryCheck.value.replace(/\s+/g, '');
+    }
 
     const passwordHash = await hashPassword(data.password);
     const normalizedEmail = data.email.toLowerCase();

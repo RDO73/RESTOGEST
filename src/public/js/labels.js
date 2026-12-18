@@ -46,7 +46,11 @@ export const FIELD_LABELS = {
   min_stock_alert: "Seuil d'alerte",
   quantity_delta: 'Quantité',
   movement_type: 'Mouvement',
-  output_quantity: 'Quantité produite',
+  output_quantity: 'Portions',
+  dish: 'Plat',
+  ingredients: 'Ingrédients',
+  steps: 'Étapes',
+  invoice_number: 'Ticket',
   // Caisse
   opening_amount: 'Fond de caisse',
   closing_amount: 'Montant de clôture',
@@ -106,8 +110,8 @@ export const VALUE_LABELS = {
   yearly: 'Annuel',
   // Produits
   raw_material: 'Matière première',
-  semi_finished: 'Semi-fini',
-  finished_good: 'Produit fini',
+  semi_finished: 'Préparation intermédiaire',
+  finished_good: 'Produit à vendre',
   service: 'Service',
   direct: 'Stock direct',
   recipe_on_sale: 'Par fiche recette',

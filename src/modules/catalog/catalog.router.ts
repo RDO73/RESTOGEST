@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import { adminPool } from '../../db/pool.js';
+import { writeCatalogAudit, changedFields, productSnapshot } from './catalog-audit.js';
 import {
   enforceSubscriptionQuota,
   resolveCompanySubscriptionState,
@@ -90,6 +91,7 @@ catalogRouter.post('/categories', guard.perm('catalog:write'), async (req, res, 
       res.status(409).json(categoryExistsBody(String(category.twin.name)));
       return;
     }
+    await writeCatalogAudit(req, 'catalog.category_created', 'categories', String((category as any).id), null, { name: (category as any).name });
     res.status(201).json({ success: true, data: category });
   } catch (error) {
     next(error);
@@ -129,7 +131,7 @@ catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, re
           data.color !== undefined ? data.color : cur.color,
         ]
       );
-      return result.rows[0];
+      return { ...result.rows[0], __prev: { name: cur.name, description: cur.description } };
     });
 
     if (!updated) {
@@ -140,8 +142,11 @@ catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, re
       res.status(409).json(categoryExistsBody(String(updated.twin.name)));
       return;
     }
+    const { __prev: prevCat, ...categoryRow } = updated as any;
+    const catDiff = changedFields(prevCat || {}, categoryRow, ['name', 'description']);
+    if (catDiff) await writeCatalogAudit(req, 'catalog.category_updated', 'categories', categoryId, catDiff.before, catDiff.after);
 
-    res.json({ success: true, message: 'Catégorie mise à jour', data: updated });
+    res.json({ success: true, message: 'Catégorie mise à jour', data: categoryRow });
   } catch (error) {
     next(error);
   }
@@ -168,7 +173,7 @@ catalogRouter.delete('/categories/:id', guard.perm('catalog:delete'), async (req
         return { found: true as const, blockedCount: count };
       }
       await client.query(`DELETE FROM public.categories WHERE id = $1`, [categoryId]);
-      return { found: true as const, blockedCount: 0 };
+      return { found: true as const, blockedCount: 0, name: String(existing.rows[0].name) };
     });
 
     if (!outcome.found) {
@@ -189,6 +194,7 @@ catalogRouter.delete('/categories/:id', guard.perm('catalog:delete'), async (req
       return;
     }
 
+    await writeCatalogAudit(req, 'catalog.category_deleted', 'categories', categoryId, { name: (outcome as any).name }, null);
     res.json({ success: true, message: 'Catégorie supprimée avec succès.' });
   } catch (error) {
     next(error);
@@ -240,7 +246,7 @@ catalogRouter.post('/products', guard.perm('catalog:write'), async (req, res, ne
       name: z.string().min(1).max(255),
       sku: z.string().max(100).optional().nullable(),
       productType: z.enum(['raw_material', 'semi_finished', 'finished_good', 'service']).default('finished_good'),
-      unit: z.string().max(20).default('unit'),
+      unit: z.string().max(20).default('pièce'),
       sellingPrice: z.number().min(0).default(0),
       costPrice: z.number().min(0).default(0),
       inventoryTracking: z.enum(['direct', 'recipe_on_sale', 'none']).default('direct'),
@@ -297,6 +303,11 @@ catalogRouter.post('/products', guard.perm('catalog:write'), async (req, res, ne
       });
     });
 
+    await writeCatalogAudit(req, 'catalog.product_created', 'products', String(product.id), null, {
+      ...productSnapshot(product),
+      // Matière première / préparation : jamais vendue, pas de prix dans l'historique.
+      ...(['raw_material', 'semi_finished'].includes(product.product_type) ? {} : { selling_price: Number(product.selling_price) }),
+    });
     res.status(201).json({
       success: true,
       data: canSeeCostData(req.auth) ? product : maskCostFields(product, PRODUCT_COST_FIELDS),
@@ -390,7 +401,7 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
             nextImageUrl !== undefined ? nextImageUrl : cur.image_url,
           ]
         );
-        return result.rows[0];
+        return { ...result.rows[0], __prev: cur };
       });
     });
 
@@ -402,11 +413,21 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
       res.status(409).json(usedInRecipeBody((updated as any).usedIn));
       return;
     }
+    const { __prev: prevProduct, ...productRow } = updated as any;
+    // Le prix de vente a déjà sa ligne « Prix modifié » (déclencheur existant) ; le coût n'est jamais tracé ici.
+    const prodDiff = changedFields(productSnapshot(prevProduct || {}), productSnapshot(productRow), [
+      'name', 'product_type', 'inventory_tracking', 'unit', 'min_stock_alert', 'is_active',
+    ]);
+    if (prodDiff) {
+      const archived = prodDiff.after.is_active === false;
+      await writeCatalogAudit(req, archived ? 'catalog.product_archived' : 'catalog.product_updated', 'products', productId,
+        { name: prevProduct?.name, ...prodDiff.before }, { name: productRow.name, ...prodDiff.after });
+    }
 
     res.json({
       success: true,
       message: 'Produit mis à jour avec succès',
-      data: canSeeCostData(req.auth) ? updated : maskCostFields(updated, PRODUCT_COST_FIELDS),
+      data: canSeeCostData(req.auth) ? productRow : maskCostFields(productRow, PRODUCT_COST_FIELDS),
     });
   } catch (error) {
     next(error);
@@ -490,11 +511,11 @@ catalogRouter.delete('/products/:id', guard.perm('catalog:delete'), async (req, 
           `UPDATE public.products SET is_active = FALSE, updated_at = NOW() WHERE id = $1`,
           [productId]
         );
-        return { found: true, mode: 'deactivated' as const, dependencies };
+        return { found: true, mode: 'deactivated' as const, dependencies, name: String(existing.rows[0].name) };
       }
 
       await client.query(`DELETE FROM public.products WHERE id = $1`, [productId]);
-      return { found: true, mode: 'deleted' as const, dependencies };
+      return { found: true, mode: 'deleted' as const, dependencies, name: String(existing.rows[0].name) };
     });
 
     if (!outcome.found) {
@@ -506,6 +527,8 @@ catalogRouter.delete('/products/:id', guard.perm('catalog:delete'), async (req, 
       return;
     }
 
+    await writeCatalogAudit(req, outcome.mode === 'deleted' ? 'catalog.product_deleted' : 'catalog.product_archived', 'products', productId,
+      { name: (outcome as any).name }, null);
     res.json({
       success: true,
       message:
@@ -563,6 +586,37 @@ catalogRouter.get('/recipes', guard.perm(['recipes:read', 'catalog:read']), asyn
   }
 });
 
+/** Vue lisible d'une recette pour l'historique : plat, portions, ingrédients avec quantités, nombre d'étapes. */
+async function recipeAuditView(client: { query: (sql: string, params: unknown[]) => Promise<{ rows: any[] }> }, recipeId: string): Promise<Record<string, unknown> | null> {
+  const r = await client.query(
+    `SELECT r.name, r.output_quantity, r.instructions, r.is_active, fp.name AS dish
+     FROM public.recipes r
+     LEFT JOIN public.products fp ON fp.id = r.finished_product_id
+     WHERE r.id = $1`,
+    [recipeId]
+  );
+  const row = r.rows[0];
+  if (!row) return null;
+  const ings = await client.query(
+    `SELECT ing.name, ing.unit, ri.quantity_required
+     FROM public.recipe_ingredients ri
+     JOIN public.products ing ON ing.id = ri.ingredient_id
+     WHERE ri.recipe_id = $1
+     ORDER BY ing.name`,
+    [recipeId]
+  );
+  const qty = (v: unknown) => String(Number(v)).replace('.', ',');
+  const steps = String(row.instructions || '').split(/\r?\n/).filter((l: string) => l.trim()).length;
+  return {
+    dish: row.dish,
+    name: row.name,
+    output_quantity: Number(row.output_quantity),
+    ingredients: ings.rows.map((i: any) => `${i.name} ${qty(i.quantity_required)} ${i.unit || ''}`.trim()).join(', '),
+    steps,
+    is_active: row.is_active !== false,
+  };
+}
+
 catalogRouter.post('/recipes', guard.perm('recipes:write'), async (req, res, next) => {
   try {
     const schema = z.object({
@@ -598,10 +652,12 @@ catalogRouter.post('/recipes', guard.perm('recipes:write'), async (req, res, nex
         );
       }
 
-      return createdRecipe;
+      return { ...createdRecipe, __view: await recipeAuditView(client, createdRecipe.id) };
     });
 
-    res.status(201).json({ success: true, data: recipe });
+    const { __view: createdView, ...createdRow } = recipe as any;
+    await writeCatalogAudit(req, 'catalog.recipe_created', 'recipes', String(createdRow.id), null, createdView);
+    res.status(201).json({ success: true, data: createdRow });
   } catch (error) {
     next(error);
   }
@@ -632,6 +688,7 @@ catalogRouter.put('/recipes/:id', guard.perm('recipes:write'), async (req, res, 
       const curRes = await client.query(`SELECT * FROM public.recipes WHERE id = $1`, [recipeId]);
       if (curRes.rows.length === 0) return null;
       const cur = curRes.rows[0];
+      const viewBefore = await recipeAuditView(client, recipeId);
 
       const recRes = await client.query(
         `UPDATE public.recipes
@@ -663,15 +720,21 @@ catalogRouter.put('/recipes/:id', guard.perm('recipes:write'), async (req, res, 
         }
       }
 
-      return recRes.rows[0];
+      return { ...recRes.rows[0], __before: viewBefore, __after: await recipeAuditView(client, recipeId) };
     });
 
     if (!updated) {
       res.status(404).json({ success: false, error: 'Fiche recette introuvable' });
       return;
     }
+    const { __before: recBefore, __after: recAfter, ...recipeRow } = updated as any;
+    const recDiff = changedFields(recBefore || {}, recAfter || {}, ['dish', 'name', 'output_quantity', 'ingredients', 'steps', 'is_active']);
+    if (recDiff) {
+      await writeCatalogAudit(req, 'catalog.recipe_updated', 'recipes', recipeId,
+        { dish: recBefore?.dish, ...recDiff.before }, { dish: recAfter?.dish, ...recDiff.after });
+    }
 
-    res.json({ success: true, message: 'Fiche recette mise à jour', data: updated });
+    res.json({ success: true, message: 'Fiche recette mise à jour', data: recipeRow });
   } catch (error) {
     next(error);
   }
@@ -690,6 +753,7 @@ catalogRouter.delete('/recipes/:id', guard.perm('recipes:write'), async (req, re
         return { found: false as const };
       }
       const rec = curRes.rows[0];
+      const view = await recipeAuditView(client, recipeId);
       const salesRef = await client.query(
         `SELECT
            (SELECT COUNT(*)::INT FROM public.sale_items WHERE product_id = $1) AS sale_cnt,
@@ -700,12 +764,12 @@ catalogRouter.delete('/recipes/:id', guard.perm('recipes:write'), async (req, re
 
       if (linkedCount > 0) {
         await client.query(`UPDATE public.recipes SET is_active = FALSE WHERE id = $1`, [recipeId]);
-        return { found: true as const, mode: 'deactivated' as const };
+        return { found: true as const, mode: 'deactivated' as const, view };
       }
 
       await client.query(`DELETE FROM public.recipe_ingredients WHERE recipe_id = $1`, [recipeId]);
       await client.query(`DELETE FROM public.recipes WHERE id = $1`, [recipeId]);
-      return { found: true as const, mode: 'deleted' as const };
+      return { found: true as const, mode: 'deleted' as const, view };
     });
 
     if (!outcome.found) {
@@ -713,6 +777,8 @@ catalogRouter.delete('/recipes/:id', guard.perm('recipes:write'), async (req, re
       return;
     }
 
+    await writeCatalogAudit(req, outcome.mode === 'deleted' ? 'catalog.recipe_deleted' : 'catalog.recipe_archived', 'recipes', recipeId,
+      outcome.view ? { dish: outcome.view.dish, name: outcome.view.name } : null, null);
     res.json({
       success: true,
       message:
@@ -957,6 +1023,9 @@ catalogRouter.post('/import/commit', guard.perm('catalog:write'), async (req, re
       });
     });
 
+    if (outcome.createdCount > 0) {
+      await writeCatalogAudit(req, 'catalog.products_imported', 'products', null, null, { count: outcome.createdCount });
+    }
     res.status(201).json({
       success: true,
       message: `${outcome.createdCount} produit(s) importé(s) avec succès (${outcome.skippedDuplicates} doublon(s) ignoré(s)).${outcome.costColumnIgnored ? ' Colonne coût ignorée.' : ''}`,

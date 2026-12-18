@@ -28,16 +28,19 @@ inventoryRouter.get('/levels', guard.perm(['inventory:read', 'reports:read']), a
 
     const levels = await withTenantContext(req.auth!, async (client) => {
       let query = `
-        SELECT sl.product_id, p.name as product_name, p.product_type,
+        SELECT p.id as product_id, p.name as product_name, p.product_type, p.inventory_tracking,
                 c.id as category_id, c.name as category_name,
                 p.unit, p.cost_price as pmp, p.selling_price, p.min_stock_alert,
-                sl.current_quantity, sl.updated_at,
-                (sl.current_quantity <= p.min_stock_alert) as is_low_stock,
-                ROUND(sl.current_quantity * p.cost_price, 2) as stock_valuation
-         FROM public.stock_levels sl
-         JOIN public.products p ON p.id = sl.product_id
+                COALESCE(sl.current_quantity, 0) as current_quantity, sl.updated_at,
+                (sl.product_id IS NOT NULL) as has_stock_record,
+                (COALESCE(sl.current_quantity, 0) <= p.min_stock_alert) as is_low_stock,
+                ROUND(COALESCE(sl.current_quantity, 0) * p.cost_price, 2) as stock_valuation
+         FROM public.products p
+         LEFT JOIN public.stock_levels sl ON sl.product_id = p.id AND sl.company_id = p.company_id
          LEFT JOIN public.categories c ON c.id = p.category_id
          WHERE p.is_active = TRUE
+           -- Lot B : un produit suivi en direct apparaît dès sa création (stock 0, lecture seule).
+           AND (sl.product_id IS NOT NULL OR p.inventory_tracking = 'direct')
       `;
       const params: any[] = [];
 
@@ -52,10 +55,10 @@ inventoryRouter.get('/levels', guard.perm(['inventory:read', 'reports:read']), a
       }
 
       if (lowStockOnly === 'true') {
-        query += ` AND sl.current_quantity <= p.min_stock_alert`;
+        query += ` AND COALESCE(sl.current_quantity, 0) <= p.min_stock_alert`;
       }
 
-      query += ` ORDER BY (sl.current_quantity <= p.min_stock_alert) DESC, p.name ASC`;
+      query += ` ORDER BY (COALESCE(sl.current_quantity, 0) <= p.min_stock_alert) DESC, p.name ASC`;
 
       const page = parsePagination(limit, offset, 100);
       params.push(page.limit);
@@ -119,7 +122,11 @@ inventoryRouter.get('/summary', guard.perm(['inventory:read', 'reports:read']), 
     const summary = await withTenantContext(req.auth!, async (client) => {
       const result = await client.query(
         `SELECT 
-          COUNT(DISTINCT sl.product_id)::INT as tracked_products_count,
+          -- Lot B : les produits suivis en direct encore sans mouvement comptent aussi comme « suivis ».
+          ((SELECT COUNT(*) FROM public.products pd
+              WHERE pd.is_active = TRUE AND pd.inventory_tracking = 'direct'
+                AND NOT EXISTS (SELECT 1 FROM public.stock_levels s2 WHERE s2.product_id = pd.id))
+           + COUNT(DISTINCT sl.product_id))::INT as tracked_products_count,
           COALESCE(SUM(sl.current_quantity * p.cost_price), 0) as total_inventory_valuation,
           COUNT(CASE WHEN sl.current_quantity <= p.min_stock_alert THEN 1 END)::INT as low_stock_count,
           COUNT(CASE WHEN sl.current_quantity <= 0 THEN 1 END)::INT as out_of_stock_count

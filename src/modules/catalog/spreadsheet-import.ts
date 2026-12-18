@@ -557,7 +557,7 @@ export function parseCatalogSpreadsheet(params: {
       inventoryTracking,
       sellingPrice,
       costPrice,
-      unit: idx.unit >= 0 && String(cols[idx.unit] || '').trim() ? String(cols[idx.unit]).trim().slice(0, 24) : 'unit',
+      unit: idx.unit >= 0 && String(cols[idx.unit] || '').trim() ? String(cols[idx.unit]).trim().slice(0, 24) : 'pièce',
       minStockAlert,
       description:
         idx.description >= 0 && String(cols[idx.description] || '').trim()

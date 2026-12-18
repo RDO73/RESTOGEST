@@ -406,7 +406,7 @@ export function renderStaffModule(state) {
             </div>
             <div class="field">
               <label for="st-email">Adresse e-mail de connexion</label>
-              <input id="st-email" data-field="email" type="email" required placeholder="fatou@monresto.sn" />
+              <input id="st-email" data-field="email" type="email" required placeholder="prenom.nom@exemple.com" />
             </div>
           </div>
           <div class="field-row">
@@ -949,7 +949,7 @@ export function renderCustomersModule(state, cur, canWrite) {
                   </div>
                   <div class="field">
                     <label for="cust-email">E-mail (optionnel)</label>
-                    <input id="cust-email" data-field="email" type="email" placeholder="client@exemple.sn" />
+                    <input id="cust-email" data-field="email" type="email" placeholder="client@exemple.com" />
                   </div>
                 </div>
                 <button type="submit" class="btn btn-primary">Enregistrer le client</button>

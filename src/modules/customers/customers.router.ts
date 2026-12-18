@@ -1,3 +1,4 @@
+import { PHONE_RULES, nationalDigits, formatPhone, invalidPhoneMessage } from '../shared/country-phone.js';
 import { guard } from '../../auth/guard.js';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -48,10 +49,6 @@ const customerSchema = z.object({
 
 // Téléphone d'un client : format du pays du restaurant (Guinée +224, Sénégal +221, 9 chiffres ; espaces
 // acceptés, indicatif facultatif à la saisie), et jamais celui d'un autre client du même restaurant.
-const PHONE_RULES: Record<string, { dial: string; group: number[]; example: string; country: string }> = {
-  GN: { dial: '224', group: [3, 2, 2, 2], example: '+224 622 12 34 56', country: 'la Guinée' },
-  SN: { dial: '221', group: [2, 3, 2, 2], example: '+221 77 123 45 67', country: 'le Sénégal' },
-};
 type Db = { query: (sql: string, params: unknown[]) => Promise<{ rows: any[] }> };
 
 async function phoneRuleFor(client: Db, companyId: string) {
@@ -61,24 +58,6 @@ async function phoneRuleFor(client: Db, companyId: string) {
   return String(r.rows[0]?.currency || '').toUpperCase() === 'GNF' ? PHONE_RULES.GN : PHONE_RULES.SN;
 }
 
-/** Numéro national à 9 chiffres (sans indicatif) si le format est valide pour ce pays, sinon null. */
-function nationalDigits(raw: string, rule: { dial: string }): string | null {
-  let compact = raw.replace(/[\s\-().]/g, '');
-  if (compact.startsWith('00')) compact = `+${compact.slice(2)}`;
-  if (compact.startsWith('+')) {
-    if (!compact.startsWith(`+${rule.dial}`)) return null;
-    compact = compact.slice(rule.dial.length + 1);
-  }
-  return /^\d{9}$/.test(compact) ? compact : null;
-}
-
-function formatPhone(national: string, rule: { dial: string; group: number[] }): string {
-  const parts: string[] = [];
-  let i = 0;
-  for (const g of rule.group) { parts.push(national.slice(i, i + g)); i += g; }
-  return `+${rule.dial} ${parts.join(' ')}`;
-}
-
 /** Contrôle du téléphone saisi : valeur à enregistrer, ou refus (message sous le champ). */
 async function checkCustomerPhone(client: Db, companyId: string, raw: string | undefined, exceptId: string | null): Promise<{ value: string | null } | { error: string; status: number }> {
   const trimmed = String(raw ?? '').trim();
@@ -86,7 +65,7 @@ async function checkCustomerPhone(client: Db, companyId: string, raw: string | u
   const rule = await phoneRuleFor(client, companyId);
   const national = nationalDigits(trimmed, rule);
   if (!national) {
-    return { status: 400, error: `Numéro invalide : pour ${rule.country}, saisissez +${rule.dial} suivi de 9 chiffres (ex. ${rule.example}).` };
+    return { status: 400, error: invalidPhoneMessage(rule) };
   }
   const others = await client.query(
     `SELECT id, full_name, phone FROM public.customers WHERE phone IS NOT NULL AND ($1::uuid IS NULL OR id <> $1::uuid)`,
