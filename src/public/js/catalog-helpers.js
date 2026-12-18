@@ -1,0 +1,143 @@
+// Lot B : règles d'affichage du catalogue (types, unités, recettes). Aucune écriture, aucun calcul
+// de vente, de caisse ou de stock : tout ce qui est calculé ici sert seulement à l'affichage.
+
+export const PRODUCT_TYPE_LABELS = {
+  finished_good: 'Produit à vendre',
+  raw_material: 'Matière première',
+  semi_finished: 'Préparation intermédiaire',
+  service: 'Service',
+};
+
+export function productTypeLabel(type) {
+  return PRODUCT_TYPE_LABELS[type] || 'Produit';
+}
+
+/** Produit proposé à la vente (caisse, menu QR) : produit fini ou service, jamais une matière première ni une préparation. */
+export function isSellableProduct(p) {
+  return !!p && (p.product_type === 'finished_good' || p.product_type === 'service');
+}
+
+/** Onglet « Matières premières » du catalogue : matières premières et préparations intermédiaires. */
+export function isStockItem(p) {
+  return !!p && (p.product_type === 'raw_material' || p.product_type === 'semi_finished');
+}
+
+/** Plat ou préparation fabriqué par recette (proposé comme « Produit fini » d'une fiche recette). */
+export function isRecipeDish(p) {
+  if (!p || p.is_active === false) return false;
+  if (p.product_type === 'raw_material' || p.product_type === 'service') return false;
+  if (p.product_type === 'semi_finished') return true;
+  return p.inventory_tracking === 'recipe_on_sale';
+}
+
+/** Unités proposées, en français (valeur enregistrée = libellé). */
+export const UNIT_OPTIONS = ['pièce', 'portion', 'plat', 'kg', 'g', 'L', 'cl', 'ml', 'bouteille', 'canette', 'sachet', 'boîte', 'tasse', 'verre', 'bol'];
+export const DEFAULT_UNIT = 'pièce';
+
+/** Ancienne unité par défaut « unit » (et variantes anglaises) affichée en français. */
+export function unitLabel(unit) {
+  const u = String(unit || '').trim();
+  const key = u.toLowerCase();
+  if (!u || key === 'unit' || key === 'units' || key === 'unité' || key === 'u') return 'pièce';
+  if (key === 'piece' || key === 'pcs' || key === 'pc') return 'pièce';
+  if (key === 'bottle') return 'bouteille';
+  if (key === 'can') return 'canette';
+  if (key === 'cup') return 'tasse';
+  return u;
+}
+
+/** Options HTML de la liste des unités ; une unité déjà enregistrée hors liste est conservée. */
+export function unitOptionsHtml(selected, esc = (s) => String(s)) {
+  const current = unitLabel(selected || DEFAULT_UNIT);
+  const list = UNIT_OPTIONS.includes(current) ? UNIT_OPTIONS : [current, ...UNIT_OPTIONS];
+  return list.map((u) => `<option value="${esc(u)}" ${u === current ? 'selected' : ''}>${esc(u)}</option>`).join('');
+}
+
+/** Type d'une catégorie, déduit de ses produits actifs (aucune donnée enregistrée). */
+export function categoryKind(categoryId, products) {
+  const list = (products || []).filter((p) => p.category_id === categoryId && p.is_active !== false);
+  if (!list.length) return 'empty';
+  const stock = list.filter(isStockItem).length;
+  if (stock === list.length) return 'stock';
+  if (stock === 0) return 'sale';
+  return 'mixed';
+}
+
+export const CATEGORY_KIND_LABELS = {
+  sale: 'À vendre',
+  stock: 'Matières premières',
+  mixed: 'Mixte',
+  empty: 'Vide',
+};
+
+function num(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * Coût d'une portion à partir du PMP des ingrédients (affichage seulement).
+ * Un ingrédient sans prix d'achat (PMP nul ou masqué) rend le coût « incomplet » : ni coût ni marge affichés.
+ */
+export function recipeCost(recipe, productsById) {
+  const output = num(recipe?.output_quantity) > 0 ? num(recipe.output_quantity) : 1;
+  const missing = [];
+  let hidden = false;
+  let total = 0;
+  for (const ing of recipe?.ingredients || []) {
+    const prod = productsById.get(ing.ingredientId);
+    const name = prod?.name || ing.ingredientName || 'Ingrédient';
+    if (!prod || prod.cost_price === null || prod.cost_price === undefined) {
+      if (prod && (prod.cost_price === null || prod.cost_price === undefined)) hidden = true;
+      else missing.push(name);
+      continue;
+    }
+    const unitCost = num(prod.cost_price);
+    if (!(unitCost > 0)) {
+      missing.push(name);
+      continue;
+    }
+    total += unitCost * num(ing.quantityRequired);
+  }
+  if (hidden) return { status: 'hidden' };
+  if (missing.length) return { status: 'incomplete', missing };
+  const perPortion = total / output;
+  const dish = productsById.get(recipe?.finished_product_id);
+  const price = num(dish?.selling_price);
+  const sold = dish && dish.product_type !== 'semi_finished' && price > 0;
+  return {
+    status: 'ok',
+    total,
+    perPortion,
+    price: sold ? price : null,
+    margin: sold ? price - perPortion : null,
+    marginRate: sold ? (price - perPortion) / price : null,
+  };
+}
+
+/**
+ * Nombre de portions faisables avec le stock actuel des ingrédients suivis en direct (affichage seulement).
+ * null si un ingrédient n'a pas de stock propre (préparation par recette, sans suivi).
+ */
+export function feasiblePortions(recipe, productsById) {
+  const output = num(recipe?.output_quantity) > 0 ? num(recipe.output_quantity) : 1;
+  const ings = recipe?.ingredients || [];
+  if (!ings.length) return null;
+  let best = Infinity;
+  for (const ing of ings) {
+    const prod = productsById.get(ing.ingredientId);
+    const need = num(ing.quantityRequired);
+    if (!prod || prod.inventory_tracking !== 'direct' || !(need > 0)) return null;
+    best = Math.min(best, (Math.max(0, num(prod.current_stock)) * output) / need);
+  }
+  return Number.isFinite(best) ? Math.floor(best + 1e-9) : null;
+}
+
+/** Recherche sans accents ni majuscules. */
+export function normalizeSearch(text) {
+  return String(text || '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .trim();
+}

@@ -31,6 +31,20 @@ import {
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
 import { valueLabel } from './labels.js';
+import {
+  productTypeLabel,
+  isSellableProduct,
+  isStockItem,
+  isRecipeDish,
+  unitLabel,
+  unitOptionsHtml,
+  DEFAULT_UNIT,
+  categoryKind,
+  CATEGORY_KIND_LABELS,
+  recipeCost,
+  feasiblePortions,
+  normalizeSearch,
+} from './catalog-helpers.js';
 import { applyMotionPreference, mark, take, onEnter, setEntering, countUpAll, fadeIn, noteOrderChanges } from './motion.js';
 import {
   renderOverview,
@@ -4916,6 +4930,23 @@ function stockGaugeHtml(lv) {
   return `<span class="stock-gauge" aria-hidden="true"><i class="${tone} ${take(`stock-fill:${lv.product_id}`, 'm-fill')}" style="width:${pct}%"></i></span>`;
 }
 
+/** Lot B : stocks regroupés par nature (matières premières, préparations, produits revendus en l'état). */
+function stockGroups(levels) {
+  const groups = [
+    { label: 'Matières premières', test: (lv) => lv.product_type === 'raw_material' },
+    { label: 'Préparations intermédiaires', test: (lv) => lv.product_type === 'semi_finished' },
+    { label: 'Produits revendus en l’état (boissons…)', test: () => true },
+  ];
+  const used = new Set();
+  return groups
+    .map((g) => {
+      const rows = levels.filter((lv) => !used.has(lv) && g.test(lv));
+      rows.forEach((lv) => used.add(lv));
+      return { label: g.label, rows };
+    })
+    .filter((g) => g.rows.length);
+}
+
 function renderInventory() {
   const cur = CURRENCY();
   const filtered = state.levels.filter((lv) => {
@@ -5029,19 +5060,25 @@ function renderInventory() {
       </div>
       <div class="table-wrap">
         <table class="responsive-table">
-          <thead><tr><th>Produit</th><th>Quantité</th><th>Seuil alerte</th>${canSeeCosts() ? '<th>PMP</th><th>Valorisation</th>' : ''}<th>Statut</th></tr></thead>
+          <thead><tr><th>Produit</th><th>Type</th><th>Quantité</th><th>Seuil alerte</th>${canSeeCosts() ? '<th>PMP</th><th>Valorisation</th>' : ''}<th>Statut</th></tr></thead>
           <tbody>
             ${filtered.length === 0
-      ? `<tr><td colspan="${canSeeCosts() ? 6 : 4}">${emptyHtml('inventory', 'Aucun niveau de stock enregistré', 'Les produits suivis en stock apparaîtront ici avec leur seuil d’alerte.', { jump: 'catalog', label: 'Créer mon premier produit', perm: 'catalog:write' })}</td></tr>`
-      : filtered
+      ? `<tr><td colspan="${canSeeCosts() ? 7 : 5}">${state.products.some((p) => p.is_active !== false)
+          ? emptyHtml('inventory', 'Aucun stock suivi pour l’instant', 'Réceptionnez un achat ou faites un ajustement pour démarrer le suivi.', { jump: 'purchases', label: 'Réceptionner un achat', perm: 'purchases:write' })
+          : emptyHtml('inventory', 'Aucun niveau de stock enregistré', 'Les produits suivis en stock apparaîtront ici avec leur seuil d’alerte.', { jump: 'catalog', label: 'Créer mon premier produit', perm: 'catalog:write' })}</td></tr>`
+      : stockGroups(filtered)
+        .map(({ label, rows }) => `<tr class="stock-group-row"><th colspan="${canSeeCosts() ? 7 : 5}" scope="colgroup">${esc(label)} (${rows.length})</th></tr>${rows
         .map(
           (lv) => `<tr>
-                        <td data-label="Produit"><strong>${esc(lv.product_name)}</strong></td>
-                        <td data-label="Quantité" class="mono">${esc(fmtQty(lv.current_quantity))} ${esc(lv.unit)}${stockGaugeHtml(lv)}</td>
+                        <td data-label="Produit"><strong>${esc(lv.product_name)}</strong>${lv.has_stock_record === false ? '<div class="muted-text" style="font-size:11px;">Aucun mouvement pour l’instant</div>' : ''}</td>
+                        <td data-label="Type"><span class="status-pill status-neutral">${esc(productTypeLabel(lv.product_type))}</span></td>
+                        <td data-label="Quantité" class="mono">${esc(fmtQty(lv.current_quantity))} ${esc(unitLabel(lv.unit))}${stockGaugeHtml(lv)}</td>
                         <td data-label="Seuil" class="mono">${esc(fmtQty(lv.min_stock_alert))}</td>
                         ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(lv.pmp, cur))}</td>
                         <td data-label="Valorisation" class="mono">${esc(fmtCost(lv.stock_valuation, cur))}</td>` : ''}
-                        <td data-label="Statut">${Number(lv.current_quantity) <= 0 && lv.is_low_stock
+                        <td data-label="Statut">${lv.has_stock_record === false
+              ? '<span class="status-pill status-neutral">Pas encore de stock</span>'
+              : Number(lv.current_quantity) <= 0 && lv.is_low_stock
               ? `<span class="status-pill status-critical ${onEnter('m-pulse')}">Rupture</span>`
               : lv.is_low_stock
                 ? '<span class="status-pill status-critical">Alerte</span>'
@@ -5049,6 +5086,7 @@ function renderInventory() {
             }</td>
                       </tr>`
         )
+        .join('')}`)
         .join('')
     }
           </tbody>

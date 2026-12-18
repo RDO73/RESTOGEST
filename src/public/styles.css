@@ -901,6 +901,17 @@ html, body {
 .status-pending, .status-ordered, .status-draft { background: var(--warning-bg); color: var(--warning); }
 .status-closed, .status-cancelled, .status-critical { background: var(--danger-bg); color: var(--danger); }
 .status-neutral { background: var(--bg-muted); color: var(--text-secondary); }
+/* Lot B : titres de groupe dans les tableaux (stocks par nature, catalogue) */
+tr.stock-group-row th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+  background: var(--bg-muted);
+  padding: 8px 12px;
+}
 .status-info { background: var(--info-bg); color: var(--info); }
 
 .toolbar {
@@ -1632,6 +1643,16 @@ tbody tr:hover {
   }
   table.responsive-table td[colspan]::before {
     display: none;
+  }
+  table.responsive-table tbody tr.stock-group-row {
+    border: none;
+    padding: 6px 0 0;
+    background: transparent;
+  }
+  table.responsive-table tr.stock-group-row th {
+    display: block;
+    background: transparent;
+    padding: 4px 2px;
   }
 
   .mobile-bottom-nav {

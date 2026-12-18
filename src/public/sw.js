@@ -15,6 +15,7 @@ const SHELL_ASSETS = [
   '/js/api.js',
   '/js/illustrations.js',
   '/js/labels.js',
+  '/js/catalog-helpers.js',
   '/js/motion.js',
   `/js/back-nav.js?v=${ASSET_VERSION}`,
   `/js/app.js?v=${ASSET_VERSION}`,
