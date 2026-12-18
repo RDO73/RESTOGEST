@@ -2502,3 +2502,6 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 /* Lot C : choix sur une ligne (réglage du stock) */
 .choice-line { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.45; cursor: pointer; min-height: 44px; }
 .choice-line input { width: 18px; height: 18px; margin-top: 2px; flex-shrink: 0; }
+
+/* Lot C : message d’information dans un formulaire */
+.form-hint-box { margin: 0; padding: 10px 12px; border-radius: 10px; background: #f8fafc; border: 1px solid var(--border, #e2e8f0); font-size: 13px; line-height: 1.5; color: var(--text-secondary, #475569); }

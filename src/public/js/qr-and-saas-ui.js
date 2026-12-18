@@ -1626,6 +1626,8 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
   const transactions = state.subscriptionData?.transactions || [];
   const cycle = state.billingCycle || 'monthly';
   const activeCountryCode = selectedCountry.code || 'SN';
+  // Lot C : pays et devise bloqués après la première vente (sauf autorisation du support, une fois).
+  const countryLock = state.subscriptionData?.countryLock || { hasSales: false, unlocked: false, locked: false };
 
   const cycleLabels = {
     monthly: 'Mensuel (1 mois)',
@@ -1822,7 +1824,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
           <div class="field-row">
             <div class="field">
               <label>Pays de facturation (Afrique)</label>
-              <select id="scs-country" data-field="country countryCode">
+              <select id="scs-country" data-field="country countryCode" ${countryLock.locked ? 'disabled' : ''}>
                 ${countries
       .map(
         (c) =>
@@ -1841,7 +1843,12 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
             <label>Numéro WhatsApp du Gérant (Rapports Z &amp; Commandes)</label>
             <input id="scs-whatsapp" data-field="whatsappPhone" value="${esc(settings.whatsapp_phone || '')}" placeholder="${esc(selectedCountry.dial_code || '+221')} ..." />
           </div>
-          <button type="submit" class="btn btn-primary">Mettre à jour mon pays &amp; devise</button>
+          ${countryLock.locked
+      ? '<p class="form-hint-box" id="scs-country-locked">🔒 Le pays et la devise sont bloqués depuis votre première vente. En cas d’erreur, contactez le support MyRestoGest.</p>'
+      : countryLock.unlocked
+        ? '<p class="form-hint-box" id="scs-country-unlocked">Le support MyRestoGest a autorisé un changement de pays et de devise, une seule fois.</p>'
+        : '<p class="form-hint-box" id="scs-country-warning">Vérifiez bien votre pays : après la première vente, le pays et la devise ne pourront plus être changés.</p>'}
+          <button type="submit" class="btn btn-primary">${countryLock.locked ? 'Mettre à jour le numéro WhatsApp' : 'Mettre à jour mon pays &amp; devise'}</button>
         </form>
 
         <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);font-size:12px;color:var(--text-secondary);">
@@ -1888,8 +1895,7 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
     }
   });
 
-  document.getElementById('form-sub-company-settings')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
+  const saveCompanySettings = async () => {
     try {
       const country = document.getElementById('scs-country').value;
       const currency = document.getElementById('scs-currency').value;
@@ -1898,15 +1904,48 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
         method: 'PUT',
         body: { currency, country, whatsappPhone },
       });
+      const changed = state.company && state.company.country_code !== res.data.country;
       if (state.company) {
         state.company.currency = res.data.currency;
         state.company.country_code = res.data.country;
       }
-      showToast(`Pays (${res.data.country}) et devise (${res.data.currency}) mis à jour`, 'success');
+      const countryName = (state.subscriptionData?.countries || []).find((c) => c.code === res.data.country)?.name || res.data.country;
+      showToast(changed ? `Pays : ${countryName}. Devise : ${currencyLabel(res.data.currency)}.` : 'Paramètres enregistrés.', 'success');
       await refreshAllData();
     } catch (err) {
       showToast(err.message, 'error');
     }
+  };
+
+  document.getElementById('form-sub-company-settings')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const sel = document.getElementById('scs-country');
+    const currentCountry = state.subscriptionData?.settings?.country || state.company?.country_code;
+    const changingCountry = sel && !sel.disabled && currentCountry && sel.value !== currentCountry;
+    if (!changingCountry) {
+      await saveCompanySettings();
+      return;
+    }
+    // Lot C : confirmation forte avant de changer le pays et la devise.
+    const opt = sel.options[sel.selectedIndex];
+    const lock = state.subscriptionData?.countryLock || {};
+    openModal(
+      'Changer de pays et de devise ?',
+      `<div class="form-stack">
+        <p style="margin:0;line-height:1.55;">Nouveau pays : <strong>${esc(opt?.textContent || sel.value)}</strong>.</p>
+        <p style="margin:0;line-height:1.55;">Les prix de votre carte ne sont pas convertis : vérifiez-les après le changement.</p>
+        <p style="margin:0;line-height:1.55;"><strong>${lock.unlocked ? 'Ce changement est le seul autorisé par le support.' : 'Après la première vente, le pays et la devise ne pourront plus être changés.'}</strong></p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline" id="scs-confirm-cancel">Annuler</button>
+          <button type="button" class="btn btn-primary" id="scs-confirm-go">Oui, changer de pays</button>
+        </div>
+      </div>`
+    );
+    document.getElementById('scs-confirm-cancel')?.addEventListener('click', () => closeModal());
+    document.getElementById('scs-confirm-go')?.addEventListener('click', async () => {
+      closeModal();
+      await saveCompanySettings();
+    });
   });
 
   document.querySelectorAll('[data-print-saas-inv]').forEach((btn) => {
@@ -1997,7 +2036,7 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
 
           <div class="field">
             <label>Téléphone payeur ou contact</label>
-            <input id="wiz-payer-phone" data-field="payerPhone" required placeholder="${esc(selectedCountry.dial_code || '+221')} ..." />
+            <input id="wiz-payer-phone" data-field="payerPhone" type="tel" inputmode="tel" required placeholder="${esc(phoneExample({ country_code: selectedCountry.code }))}" />
           </div>
 
           <div class="field" id="wiz-manual-ref-wrap">

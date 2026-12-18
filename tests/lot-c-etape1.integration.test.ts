@@ -282,3 +282,138 @@ describe.each(['SN', 'GN'] as const)('STOCK — vente si le stock manque : régl
     ]);
   });
 });
+
+describe('PAYS — pays et devise bloqués dès la première vente ; déblocage par le Super-Admin', () => {
+  async function registerOnly(country: 'SN' | 'GN') {
+    const email = `lotc_pays_${country}_${Date.now()}_${++seq}@teranga.sn`;
+    const reg = await api('/api/auth/register', {
+      method: 'POST',
+      body: {
+        companyName: `Pays ${country} ${seq}`,
+        businessType: 'restaurant',
+        currency: country === 'SN' ? 'XOF' : 'GNF',
+        countryCode: country,
+        email,
+        password: PASSWORD,
+        fullName: `Propriétaire pays ${country}`,
+        acceptTerms: true,
+      },
+    });
+    expect(reg.status).toBe(201);
+    return { token: reg.body.data.token as string, companyId: reg.body.data.companyId as string };
+  }
+  const put = (token: string, country: string, whatsappPhone?: string) =>
+    api('/api/subscriptions/settings', { method: 'PUT', token, body: { country, ...(whatsappPhone ? { whatsappPhone } : {}) } });
+
+  it('sans vente : changement possible, écrit dans l’historique', async () => {
+    const r = await registerOnly('SN');
+    expect((await api('/api/subscriptions/current', { token: r.token })).body.data.countryLock).toEqual({ hasSales: false, unlocked: false, locked: false });
+    const ch = await put(r.token, 'GN');
+    expect(ch.status, JSON.stringify(ch.body)).toBe(200);
+    expect(ch.body.data.currency).toBe('GNF');
+    const rows = await adminPoolRef!.query(
+      `SELECT old_values, new_values FROM public.audit_logs WHERE company_id = $1 AND action = 'company.country_changed'`,
+      [r.companyId]
+    );
+    expect(rows.rows.map((x: any) => [x.old_values.country, x.new_values.country, x.new_values.currency])).toEqual([['SN', 'GN', 'GNF']]);
+  });
+
+  it.each(['SN', 'GN'] as const)('comptes qui ont déjà vendu (%s) : changement refusé, WhatsApp toujours modifiable', async (country) => {
+    const t = tenants[country];
+    const other = country === 'SN' ? 'GN' : 'SN';
+    const lock = (await api('/api/subscriptions/current', { token: t.owner })).body.data.countryLock;
+    expect(lock).toEqual({ hasSales: true, unlocked: false, locked: true });
+    const refused = await put(t.owner, other);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('COUNTRY_LOCKED');
+    expect(refused.body.error.message).toBe('Le pays et la devise ne peuvent plus être changés après la première vente. Contactez le support MyRestoGest.');
+    const phone = country === 'SN' ? '+221 77 123 45 67' : '+224 622 12 34 56';
+    const ok = await put(t.owner, country, phone);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.data.country).toBe(country);
+    const comp = (await adminPoolRef!.query(`SELECT country_code, currency FROM public.companies WHERE id = $1`, [t.companyId])).rows[0];
+    expect(comp).toEqual({ country_code: country, currency: t.currency });
+  });
+
+  it('le Super-Admin autorise UN changement (code + motif), visible dans l’historique du restaurant', async () => {
+    const { adminTestSession } = await import('./helpers/admin-session.js');
+    const admin = await adminTestSession(baseUrl, adminPoolRef!);
+    const r = await registerOnly('GN');
+    // Une première vente (le compte est alors bloqué)
+    expect((await api('/api/cash/sessions/open', { method: 'POST', token: r.token, body: { openingAmount: 0 } })).status).toBe(201);
+    const p = await api('/api/catalog/products', {
+      method: 'POST',
+      token: r.token,
+      body: { name: 'Riz gras', productType: 'finished_good', unit: 'portion', sellingPrice: 30000, costPrice: 0, inventoryTracking: 'none' },
+    });
+    const sale = await api('/api/sales/express', {
+      method: 'POST',
+      token: r.token,
+      body: { items: [{ productId: p.body.data.id, quantity: 1 }], paymentMethod: 'cash', amount: 30000, tenderedAmount: 30000 },
+    });
+    expect(sale.status).toBe(201);
+    expect((await put(r.token, 'SN')).status).toBe(409);
+
+    const noReason = await admin.api(`/api/admin/clients/${r.companyId}/country-unlock`, { method: 'POST', body: {} });
+    expect(noReason.status).toBe(400);
+    const sheetBefore = await admin.api(`/api/admin/clients/${r.companyId}`);
+    expect(sheetBefore.body.data.countryChange).toBe('locked');
+    expect(JSON.stringify(sheetBefore.body.data)).not.toMatch(/hasSales/);
+    const unlock = await admin.api(`/api/admin/clients/${r.companyId}/country-unlock`, { method: 'POST', body: { reason: 'Erreur de pays à l’inscription' } });
+    expect(unlock.status, unlock.text).toBe(200);
+    const again = await admin.api(`/api/admin/clients/${r.companyId}/country-unlock`, { method: 'POST', body: { reason: 'Deuxième essai' } });
+    expect(again.status).toBe(409);
+    expect((await api('/api/subscriptions/current', { token: r.token })).body.data.countryLock).toEqual({ hasSales: true, unlocked: true, locked: false });
+
+    const changed = await put(r.token, 'SN');
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    expect(changed.body.data.currency).toBe('XOF');
+    // Un seul changement : le suivant est de nouveau refusé
+    expect((await put(r.token, 'GN')).status).toBe(409);
+
+    const hist = await adminPoolRef!.query(
+      `SELECT action, user_id, new_values FROM public.audit_logs WHERE company_id = $1 AND action IN ('SUPER_ADMIN_COUNTRY_UNLOCKED','company.country_changed') ORDER BY created_at`,
+      [r.companyId]
+    );
+    expect(hist.rows.map((x: any) => x.action)).toEqual(['SUPER_ADMIN_COUNTRY_UNLOCKED', 'company.country_changed']);
+    expect(hist.rows[0].new_values.reason).toBe('Erreur de pays à l’inscription');
+    const journal = await adminPoolRef!.query(`SELECT action FROM public.admin_audit_log WHERE action = 'client.country_unlocked'`);
+    expect(journal.rows.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe.each(['SN', 'GN'] as const)('ABO — demande de paiement d’abonnement (%s)', (country) => {
+  it('numéro du payeur au format du pays, référence lisible ; e-mail aux administrateurs sans secret', async () => {
+    const t = tenants[country];
+    const { paymentRequestOutbox } = await import('../src/admin/payment-request-mail.js');
+    const good = country === 'SN' ? '+221 77 123 45 67' : '+224 622 12 34 56';
+    const wrong = country === 'SN' ? '+224 622 12 34 56' : '+221 77 123 45 67';
+    const method = 'orange_money';
+    const body = (over: Record<string, unknown>) => ({
+      planCode: 'PRO', billingPeriod: 'monthly', paymentMethod: method, paymentMode: 'manual_proof',
+      payerPhone: good, manualReference: 'MP231218.1234.A12345', ...over,
+    });
+    const badPhone = await api('/api/subscriptions/transactions', { method: 'POST', token: t.owner, body: body({ payerPhone: wrong }) });
+    expect(badPhone.status).toBe(400);
+    expect(badPhone.body.error.code).toBe('PAYER_PHONE_INVALID');
+    expect(badPhone.body.fields?.[0]?.field).toBe('payerPhone');
+    const badRef = await api('/api/subscriptions/transactions', { method: 'POST', token: t.owner, body: body({ manualReference: 'abc' }) });
+    expect(badRef.status).toBe(400);
+    expect(badRef.body.error.code).toBe('MANUAL_REFERENCE_INVALID');
+
+    const before = paymentRequestOutbox.length;
+    const ok = await api('/api/subscriptions/transactions', { method: 'POST', token: t.owner, body: body({ payerPhone: good.replace(/\s/g, '') }) });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    expect(ok.body.data.transaction.payer_phone).toBe(good);
+    const mails = paymentRequestOutbox.slice(before);
+    expect(mails.length).toBeGreaterThanOrEqual(1);
+    const m = mails[mails.length - 1];
+    expect(m.subject).toBe(`Paiement à valider : Restaurant Lot C ${country}`);
+    expect(m.text).toContain(country === 'SN' ? 'Pays : Sénégal' : 'Pays : Guinée');
+    expect(m.text).toContain(country === 'SN' ? 'FCFA' : 'GNF');
+    expect(m.text).not.toContain('XOF');
+    expect(m.text).toContain('MP231218.1234.A12345');
+    expect(m.text).not.toContain(good.replace(/\s/g, '').slice(-6));
+    expect(m.text).not.toMatch(/mot de passe\s*:|password|secret/i);
+  });
+});

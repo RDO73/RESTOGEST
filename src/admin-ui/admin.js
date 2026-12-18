@@ -73,6 +73,7 @@ const ACTION_LABELS = {
   'client.plan_changed': 'Formule changée',
   'client.suspended': 'Établissement suspendu',
   'client.reactivated': 'Établissement réactivé',
+  'client.country_unlocked': 'Changement de pays autorisé',
   'client.note_added': 'Note ajoutée',
   'client.note_hidden': 'Note masquée',
   'finance.transaction.confirmed': 'Paiement validé',
@@ -771,7 +772,9 @@ function renderSheet(root, d) {
                 ${e.isActive
                   ? '<button type="button" class="btn btn-danger btn-sm" data-pa-act="suspend">Suspendre</button>'
                   : '<button type="button" class="btn btn-success btn-sm" data-pa-act="reactivate">Réactiver</button>'}
+                ${d.countryChange === 'locked' ? '<button type="button" class="btn btn-outline btn-sm" data-pa-act="country-unlock">Autoriser un changement de pays</button>' : ''}
               </div>
+              ${d.countryChange && d.countryChange !== 'free' ? `<div class="pa-meta" style="margin-top:8px;">Pays et devise : ${d.countryChange === 'allowed_once' ? 'un changement est autorisé (pas encore fait).' : 'bloqués depuis la première vente.'}</div>` : ''}
             </section>`
           : ''}
       </div>
@@ -874,6 +877,7 @@ const ACTIONS = {
   'change-plan': { title: 'Changer de formule', button: 'Changer', done: () => 'Formule changée.' },
   suspend: { title: 'Suspendre l’établissement', button: 'Suspendre', quick: ['Paiement frauduleux', 'Demande du client', 'Abus'], done: () => 'Établissement suspendu : ses sessions sont fermées.' },
   reactivate: { title: 'Réactiver l’établissement', button: 'Réactiver', quick: ['Paiement régularisé', 'Demande du client'], done: () => 'Établissement réactivé.' },
+  'country-unlock': { title: 'Autoriser un changement de pays', button: 'Autoriser', quick: ['Erreur de pays à l’inscription', 'Demande du client'], done: () => 'Le client peut changer son pays et sa devise une fois.' },
 };
 
 function openAction(kind, d) {
@@ -903,6 +907,8 @@ function openAction(kind, d) {
       <p class="muted-text" style="margin:0;font-size:13px;">L’échéance et le prix déjà payé ne changent pas. Les quotas de la nouvelle formule s’appliquent tout de suite.</p>`;
   } else if (kind === 'suspend') {
     extra = '<p class="muted-text" style="margin:0;font-size:13px;">Tous les comptes de l’établissement sont déconnectés et ne peuvent plus se connecter.</p>';
+  } else if (kind === 'country-unlock') {
+    extra = `<p class="muted-text" style="margin:0;font-size:13px;">Pays actuel : ${esc(countryName(e.countryCode))} (${esc(currencyLabel(e.currency))}). Le propriétaire pourra changer son pays et sa devise une seule fois, depuis l’écran Abonnement. Les ventes déjà enregistrées gardent leurs montants.</p>`;
   }
   const body = openSaModal(a.title, `
     <div class="form-stack">

@@ -44,7 +44,7 @@ export const AUDIT_GROUPS: Record<string, { label: string; sql: string; financia
   },
   abonnement: {
     label: 'Abonnement',
-    sql: `al.action LIKE 'SAAS\\_%' OR al.action LIKE 'SUPER\\_ADMIN\\_%' OR al.action LIKE 'subscription.%' OR al.table_name LIKE 'subscription%'`,
+    sql: `al.action LIKE 'SAAS\\_%' OR al.action LIKE 'SUPER\\_ADMIN\\_%' OR al.action LIKE 'subscription.%' OR al.action = 'company.country_changed' OR al.table_name LIKE 'subscription%'`,
     financial: true,
   },
 };
@@ -55,7 +55,7 @@ const TECHNICAL_SQL = `(al.action IN ('INSERT','UPDATE','DELETE') AND al.table_n
 const FINANCIAL_TABLES_SQL = `al.table_name IN ('payments','refunds','expenses')`;
 
 /** Détail d'une ligne : liste blanche de champs non sensibles. */
-const DETAIL_KEY = /^(note|dish|ingredients|steps|output_?quantity|product_?type|inventory_?tracking|unit|min_?stock_?alert|description|reference|invoice_?number|status|state|reason|[a-z_]*reason|cancel[a-z_]*|role|roles|role_?name|role_?code|permissions|permission_?overrides|overrides|grant|deny|limits|max_?discount_?pct|is_?active|is_?primary|scope|count|self|establishments|was_?temporary|name|full_?name|payment_?method|method|quantity|[a-z_]*price[a-z_]*|[a-z_]*amount[a-z_]*|[a-z_]*total[a-z_]*|discount[a-z_]*|cap[a-z_]*|currency|category|stock_?rule)$/i;
+const DETAIL_KEY = /^(note|dish|ingredients|steps|output_?quantity|product_?type|inventory_?tracking|unit|min_?stock_?alert|description|reference|invoice_?number|status|state|reason|[a-z_]*reason|cancel[a-z_]*|role|roles|role_?name|role_?code|permissions|permission_?overrides|overrides|grant|deny|limits|max_?discount_?pct|is_?active|is_?primary|scope|count|self|establishments|was_?temporary|name|full_?name|payment_?method|method|quantity|[a-z_]*price[a-z_]*|[a-z_]*amount[a-z_]*|[a-z_]*total[a-z_]*|discount[a-z_]*|cap[a-z_]*|currency|country|category|stock_?rule)$/i;
 const FINANCIAL_KEY = /(price|amount|total|cost|paid|change_?due|balance|discount_?value)/i;
 
 export function whitelistAuditDetail(value: unknown, opts: { financial: boolean }): Record<string, unknown> | null {
@@ -158,6 +158,8 @@ const ACTION_LABELS: Record<string, string> = {
   'cash.closed': 'Caisse clôturée',
   'cash.expense_refused': 'Dépense refusée : pas assez d’espèces',
   'settings.stock_rule_changed': 'Réglage « stock insuffisant » modifié',
+  'company.country_changed': 'Pays et devise modifiés',
+  SUPER_ADMIN_COUNTRY_UNLOCKED: 'Changement de pays autorisé (support)',
   'product.price_changed': 'Prix modifié',
   'session.switched': 'Changement d’établissement',
   'auth.password_changed': 'Mot de passe changé',
