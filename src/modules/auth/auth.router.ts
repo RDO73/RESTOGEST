@@ -233,7 +233,8 @@ authRouter.post('/register', guard.public('inscription d’un nouvel établissem
         });
         return;
       }
-      // Le format stocké reste celui d'avant (+221774445566) : seule la vérification est ajoutée.
+      // Indicatif du pays toujours présent, format compact habituel (+224622123456, +221774445566).
+      if (countryCheck) normalizedWhatsapp = countryCheck.value.replace(/\s+/g, '');
     }
 
     const passwordHash = await hashPassword(data.password);
