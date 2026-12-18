@@ -3868,7 +3868,7 @@ function catalogCostCell(p, cur) {
   if (!rec) return '<span class="muted-text" title="Aucune fiche recette">—</span>';
   const c = recipeCost(rec, new Map(state.products.map((x) => [x.id, x])));
   if (c.status !== 'ok') return `<span class="muted-text" title="${c.status === 'incomplete' ? esc(`Coût incomplet : ${c.missing.join(', ')} sans prix d’achat`) : ''}">—</span>`;
-  return `${esc(fmtCost(c.perPortion, cur))} <span class="muted-text">(recette)</span>`;
+  return `<span class="nowrap">${esc(fmtCost(c.perPortion, cur))}</span> <span class="muted-text nowrap">(recette)</span>`;
 }
 
 function renderCatalogProductList({ cur, canWrite, canDelete }) {
@@ -3924,8 +3924,8 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
               </td>
               <td data-label="Type"><span class="status-pill ${isStockItem(p) ? 'status-info' : 'status-neutral'}">${esc(productTypeLabel(p.product_type))}</span><div class="muted-text catalog-tracking">${esc(fmtTrackingLabel(p.inventory_tracking))}</div></td>
               <td data-label="Prix vente" class="mono">${isStockItem(p) ? '<span class="muted-text">— (non vendu)</span>' : esc(fmtMoney(p.selling_price, cur))}</td>
-              ${canSeeCosts() ? `<td data-label="PMP" class="mono">${catalogCostCell(p, cur)}</td>` : ''}
-              <td data-label="Stock" class="mono">${catalogStockCell(p)}</td>
+              ${canSeeCosts() ? `<td data-label="PMP" class="mono"><div class="cell-value">${catalogCostCell(p, cur)}</div></td>` : ''}
+              <td data-label="Stock" class="mono"><div class="cell-value">${catalogStockCell(p)}</div></td>
               ${canWrite || canDelete ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
             </tr>`
           )
