@@ -1,7 +1,7 @@
 // Étape 3, partie A — vue d'ensemble, finances, historique, « Mon compte », mot de passe obligatoire
 // et centre de contrôle de l'équipe. Toutes les décisions d'accès restent celles du serveur : ce module
 // n'affiche que ce que l'API renvoie (portée, groupes, établissements).
-import { apiFetch, esc, fmtDate, fmtMoney, fmtQty, roleLabel, showToast } from './api.js';
+import { apiFetch, currencyLabel, esc, fmtDate, fmtMoney, fmtQty, roleLabel, showToast } from './api.js';
 import { fieldLabel, valueLabel } from './labels.js';
 import { skeletonHtml, reducedByDevice, reducedByUser, setReduceMotion } from './motion.js';
 
@@ -136,12 +136,12 @@ export function renderOverview(state) {
         .map(
           ([cur, t]) => `
         <div class="card kpi-card">
-          <div class="kpi-label">Chiffre d’affaires du jour${totals.length > 1 ? ` (${esc(cur)})` : ''}</div>
+          <div class="kpi-label">Chiffre d’affaires du jour${totals.length > 1 ? ` (${esc(currencyLabel(cur))})` : ''}</div>
           <div class="kpi-value">${fmtMoney(t.todayRevenue, cur)}</div>
           <div class="kpi-foot">${esc(t.todayTickets)} ticket(s) · ${establishments.length} établissement(s)</div>
         </div>
         <div class="card kpi-card">
-          <div class="kpi-label">30 derniers jours${totals.length > 1 ? ` (${esc(cur)})` : ''}</div>
+          <div class="kpi-label">30 derniers jours${totals.length > 1 ? ` (${esc(currencyLabel(cur))})` : ''}</div>
           <div class="kpi-value">${fmtMoney(t.revenue30d, cur)}</div>
           <div class="kpi-foot">Ventes encaissées, tous établissements</div>
         </div>`

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { formatMoneyText } from '../../shared/money.js';
 
 export interface ProviderInitiationInput {
   transactionRef: string;
@@ -48,7 +49,7 @@ export const PAYMENT_PROVIDER_ADAPTERS: Record<string, PaymentProviderAdapter> =
       providerCode: 'manual_wave_sn',
       requiresManualVerification: true,
       initialStatus: 'pending',
-      instructions: `Envoyez ${input.grossAmount} ${input.currency} sur le compte Wave Marchand +221 78 897 93 42 puis transmettez votre référence. Activation après contrôle réel par le Super-Administrateur.`,
+      instructions: `Envoyez ${formatMoneyText(input.grossAmount, input.currency)} sur le compte Wave Marchand +221 78 897 93 42 puis transmettez votre référence. Activation après contrôle réel par le Super-Administrateur.`,
       checkoutUrl: null,
       isLiveConfigured: true,
     }),
@@ -64,7 +65,7 @@ export const PAYMENT_PROVIDER_ADAPTERS: Record<string, PaymentProviderAdapter> =
       providerCode: 'bank_transfer',
       requiresManualVerification: true,
       initialStatus: 'pending',
-      instructions: `Effectuez un virement de ${input.grossAmount} ${input.currency} en indiquant la référence ${input.transactionRef}. Validation après contrôle du relevé bancaire.`,
+      instructions: `Effectuez un virement de ${formatMoneyText(input.grossAmount, input.currency)} en indiquant la référence ${input.transactionRef}. Validation après contrôle du relevé bancaire.`,
       checkoutUrl: null,
       isLiveConfigured: true,
     }),
@@ -81,7 +82,7 @@ export const PAYMENT_PROVIDER_ADAPTERS: Record<string, PaymentProviderAdapter> =
       requiresManualVerification: !Boolean(process.env.PAYDUNYA_MASTER_KEY && process.env.PAYDUNYA_PRIVATE_KEY),
       initialStatus: 'pending',
       instructions: process.env.PAYDUNYA_PRIVATE_KEY
-        ? `Session PayDunya initialisée pour ${input.grossAmount} ${input.currency}.`
+        ? `Session PayDunya initialisée pour ${formatMoneyText(input.grossAmount, input.currency)}.`
         : 'PayDunya en attente de clés API (PAYDUNYA_MASTER_KEY / PAYDUNYA_PRIVATE_KEY) — paiement enregistré en attente de vérification.',
       checkoutUrl: null,
       isLiveConfigured: Boolean(process.env.PAYDUNYA_MASTER_KEY && process.env.PAYDUNYA_PRIVATE_KEY),
@@ -104,7 +105,7 @@ export const PAYMENT_PROVIDER_ADAPTERS: Record<string, PaymentProviderAdapter> =
       requiresManualVerification: !Boolean(process.env.PAYTECH_API_KEY && process.env.PAYTECH_API_SECRET),
       initialStatus: 'pending',
       instructions: process.env.PAYTECH_API_KEY
-        ? `Session PayTech initialisée pour ${input.grossAmount} ${input.currency}.`
+        ? `Session PayTech initialisée pour ${formatMoneyText(input.grossAmount, input.currency)}.`
         : 'PayTech nécessite PAYTECH_API_KEY et PAYTECH_API_SECRET.',
       checkoutUrl: null,
       isLiveConfigured: Boolean(process.env.PAYTECH_API_KEY && process.env.PAYTECH_API_SECRET),
@@ -124,7 +125,7 @@ export const PAYMENT_PROVIDER_ADAPTERS: Record<string, PaymentProviderAdapter> =
       requiresManualVerification: !Boolean(process.env.CINETPAY_API_KEY && process.env.CINETPAY_SITE_ID),
       initialStatus: 'pending',
       instructions: process.env.CINETPAY_API_KEY
-        ? `Session CinetPay initialisée pour ${input.grossAmount} ${input.currency}.`
+        ? `Session CinetPay initialisée pour ${formatMoneyText(input.grossAmount, input.currency)}.`
         : 'CinetPay en attente de clés API (CINETPAY_API_KEY / CINETPAY_SITE_ID) — vérification manuelle requise.',
       checkoutUrl: null,
       isLiveConfigured: Boolean(process.env.CINETPAY_API_KEY && process.env.CINETPAY_SITE_ID),
@@ -147,7 +148,7 @@ export const PAYMENT_PROVIDER_ADAPTERS: Record<string, PaymentProviderAdapter> =
       requiresManualVerification: !Boolean(process.env.FLW_SECRET_KEY),
       initialStatus: 'pending',
       instructions: process.env.FLW_SECRET_KEY
-        ? `Session Flutterwave initialisée pour ${input.grossAmount} ${input.currency}.`
+        ? `Session Flutterwave initialisée pour ${formatMoneyText(input.grossAmount, input.currency)}.`
         : 'Flutterwave nécessite FLW_SECRET_KEY.',
       checkoutUrl: null,
       isLiveConfigured: Boolean(process.env.FLW_SECRET_KEY),
@@ -171,7 +172,7 @@ export const PAYMENT_PROVIDER_ADAPTERS: Record<string, PaymentProviderAdapter> =
       requiresManualVerification: !Boolean(process.env.PAYSTACK_SECRET_KEY),
       initialStatus: 'pending',
       instructions: process.env.PAYSTACK_SECRET_KEY
-        ? `Session Paystack initialisée pour ${input.grossAmount} ${input.currency}.`
+        ? `Session Paystack initialisée pour ${formatMoneyText(input.grossAmount, input.currency)}.`
         : 'Paystack nécessite PAYSTACK_SECRET_KEY.',
       checkoutUrl: null,
       isLiveConfigured: Boolean(process.env.PAYSTACK_SECRET_KEY),

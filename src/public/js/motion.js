@@ -108,7 +108,7 @@ export function parseDisplayedNumber(text) {
 }
 
 function formatLike(n, decimals) {
-  return n.toLocaleString('fr-FR', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  return n.toLocaleString('fr-FR', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).replace(/[\u202F\u2009]/g, '\u00A0');
 }
 
 /**

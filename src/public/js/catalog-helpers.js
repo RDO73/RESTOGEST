@@ -31,7 +31,7 @@ export function isRecipeDish(p) {
 }
 
 /** Unités proposées, en français (valeur enregistrée = libellé). */
-export const UNIT_OPTIONS = ['pièce', 'portion', 'plat', 'kg', 'g', 'L', 'cl', 'ml', 'bouteille', 'canette', 'sachet', 'boîte', 'tasse', 'verre', 'bol'];
+export const UNIT_OPTIONS = ['pièce', 'portion', 'plat', 'kg', 'g', 'sac', 'L', 'cl', 'ml', 'bouteille', 'canette', 'sachet', 'boîte', 'tasse', 'verre', 'bol'];
 export const DEFAULT_UNIT = 'pièce';
 
 /** Ancienne unité par défaut « unit » (et variantes anglaises) affichée en français. */

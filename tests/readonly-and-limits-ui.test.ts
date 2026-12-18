@@ -24,7 +24,7 @@ describe('Constat 3 — limites dépassées nommées', () => {
   it('plusieurs limites, nombres formatés', () => {
     expect(describePlanOverages({ activeUsers: 5, activeTables: 15, activeProducts: 1200, activeLocations: 2 }, ESSENTIEL)).toEqual([
       '5 utilisateurs actifs pour 3 autorisés',
-      `${(1200).toLocaleString('fr-FR')} produits actifs pour 100 autorisés`,
+      '1\u00A0200 produits actifs pour 100 autorisés', // espace insécable ordinaire, visible dans toutes les polices,
       '2 sites pour 1 autorisé',
     ]);
   });

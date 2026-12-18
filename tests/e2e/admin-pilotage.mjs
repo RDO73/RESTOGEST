@@ -314,7 +314,7 @@ async function desktopRun(browser) {
     await mine().first().locator('[data-pa-confirm]').click();
     await page.waitForSelector('#sa-confirm-backdrop:not(.hidden)');
     const summary = await page.textContent('#sa-confirm-summary');
-    check('validation : résumé (client, montant, référence) avant le code', /XOF|GNF/.test(summary) && (await page.textContent('#sa-confirm-title')) === 'Valider ce paiement ?', summary.trim());
+    check('validation : résumé (client, montant, référence) avant le code', /FCFA|GNF/.test(summary) && (await page.textContent('#sa-confirm-title')) === 'Valider ce paiement ?', summary.trim());
     check('champ du code : clavier numérique', (await page.getAttribute('#sa-confirm-code', 'inputmode')) === 'numeric');
     await shot(page, 'ordinateur-4-validation-code');
     await page.fill('#sa-confirm-code', '000000');

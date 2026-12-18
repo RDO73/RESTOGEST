@@ -1,5 +1,6 @@
 import {
   apiFetch,
+  currencyLabel,
   esc,
   fmtDate,
   fmtMoney,
@@ -202,7 +203,7 @@ const ROUTE_META = {
   cash: { title: 'Trésorerie & Caisse', sub: 'Ouverture, dépenses et clôture Z détaillée' },
   customers: { title: 'Fichier Clients', sub: 'Répertoire clients, historique de commandes et points de fidélité' },
   staff: { title: 'Équipe & Employés', sub: 'Comptes individuels, rôles métiers, autorisations et suivi d’activité' },
-  subscription: { title: 'Abonnement & Licence', sub: 'Comparateur des plans, souscription SaaS et factures XOF / GNF' },
+  subscription: { title: 'Abonnement & Licence', sub: 'Comparateur des plans, souscription SaaS et factures FCFA / GNF' },
   'saas-admin': { title: 'Finances MyRestoGest', sub: 'Pilotage des revenus SaaS, abonnements clients, factures et reversements' },
 };
 
@@ -480,11 +481,34 @@ function closeModal() {
   document.getElementById('modal-body').innerHTML = '';
 }
 
-function confirmActionModal({ title, message, confirmLabel = 'Confirmer', variant = 'danger', onConfirm }) {
+const DEMO_CASH_OPENING = 50000;
+/** Message honnête après une réinitialisation de la démo : ce qui a été supprimé, la caisse, ce qui reste. */
+function demoResetMessage(summary, cur) {
+  if (!summary) return 'La démonstration vient d’être réinitialisée par un autre visiteur.';
+  const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+  const removed = [
+    summary.pendingSales ? plural(summary.pendingSales, 'ticket en attente', 'tickets en attente') : '',
+    summary.openPurchases ? plural(summary.openPurchases, 'achat non réceptionné', 'achats non réceptionnés') : '',
+    summary.qrOrders ? plural(summary.qrOrders, 'commande QR', 'commandes QR') : '',
+    summary.serviceRequests ? plural(summary.serviceRequests, 'appel de table', 'appels de table') : '',
+  ].filter(Boolean);
+  const parts = ['Démo réinitialisée.', removed.length ? `Supprimé : ${removed.join(', ')}.` : 'Rien en cours à supprimer.', 'Carte d’origine remise.'];
+  if (summary.cashClosed) {
+    const c = summary.cashClosed;
+    parts.push(c.difference === 0
+      ? `Caisse clôturée à ${fmtMoney(c.counted, cur)} (écart 0).`
+      : `Caisse négative remise à zéro : attendu ${fmtMoney(c.expected, cur)}, compté ${fmtMoney(c.counted, cur)}. L’écart de ${fmtMoney(c.difference, cur)} n’est pas un vrai excédent ; le rapport Z porte la mention « Clôture automatique de la démo ».`);
+  }
+  if (summary.newCashOpening) parts.push(`Nouvelle caisse ouverte avec ${fmtMoney(summary.newCashOpening, cur)}.`);
+  parts.push('Les ventes encaissées, dépenses et achats réceptionnés restent visibles.');
+  return parts.join(' ');
+}
+
+function confirmActionModal({ title, message, detailsHtml = '', confirmLabel = 'Confirmer', variant = 'danger', onConfirm }) {
   openModal(
     title,
     `<div class="form-stack">
-      <p class="muted-text" style="line-height:1.6;">${esc(message)}</p>
+      <p class="muted-text" style="line-height:1.6;">${esc(message)}</p>${detailsHtml}
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
         <button type="button" id="btn-confirm-cancel" class="btn btn-outline">Annuler</button>
         <button type="button" id="btn-confirm-accept" class="btn btn-${esc(variant)}">${esc(confirmLabel)}</button>
@@ -806,7 +830,7 @@ function renderChrome() {
   document.getElementById('page-subtitle').textContent = `${metaSub}${state.role?.name ? ` · Profil : ${state.role.name}` : ''}`;
 
   if (state.company && state.user) {
-    document.getElementById('sidebar-company-name').textContent = `${state.company.name} (${CURRENCY()})`;
+    document.getElementById('sidebar-company-name').textContent = `${state.company.name} (${currencyLabel(CURRENCY())})`;
     renderEstablishmentSwitcher();
     document.getElementById('user-fullname').textContent = state.user.full_name;
     document.getElementById('user-email').textContent = state.user.email;
@@ -965,17 +989,34 @@ function renderChrome() {
         </div>
       `;
       document.getElementById('btn-demo-reset')?.addEventListener('click', () => {
+        const cur = state.company?.currency || 'XOF';
         confirmActionModal({
           title: 'Réinitialiser la démonstration ?',
-          message: 'Cette action remet à zéro uniquement les données de test de l’établissement de démonstration (« Le Palais Gourmand (Démo) ») avec la carte complète par défaut.',
+          message: 'La démonstration est partagée par tous les visiteurs. Voici ce que fait la réinitialisation :',
+          detailsHtml: `<div class="demo-reset-details">
+            <p><strong>Remis à zéro</strong></p>
+            <ul>
+              <li>tickets en attente, commandes QR et appels de table ;</li>
+              <li>achats en brouillon ou commandés (pas encore réceptionnés) ;</li>
+              <li>carte, catégories et fiches recettes d’origine ; tables libérées ;</li>
+              <li>caisse en cours clôturée (montant compté = montant attendu), puis caisse neuve ouverte avec ${esc(fmtMoney(DEMO_CASH_OPENING, cur))}.</li>
+            </ul>
+            <p><strong>Conservé</strong> (ces opérations sont protégées et ne peuvent pas être effacées)</p>
+            <ul>
+              <li>ventes déjà encaissées, dépenses, achats réceptionnés et mouvements de stock ;</li>
+              <li>l’historique des actions.</li>
+            </ul>
+          </div>`,
           confirmLabel: 'Réinitialiser la démo',
           variant: 'danger',
           onConfirm: async () => {
-            await apiFetch('/api/auth/demo/reset', { method: 'POST' });
+            const res = await apiFetch('/api/auth/demo/reset', { method: 'POST' });
             state.activeSale = null;
             state.draftCart = createEmptyDraftCart();
             state.lastPosReceipt = null;
-            showToast('Données de démonstration réinitialisées', 'success');
+            // Le message s'affiche une fois la fenêtre fermée, et reste plus longtemps.
+            closeModal();
+            showToast(demoResetMessage(res?.data, cur), 'success', { duration: 12000 });
             await refreshAllData({ force: true });
           },
         });
@@ -1835,7 +1876,7 @@ function renderDashboard() {
         <button class="btn btn-outline" data-jump="catalog" type="button">Catalogue &amp; Recettes</button>
         <button class="btn btn-outline" data-jump="purchases" type="button">Achats &amp; Fournisseurs</button>
         <button class="btn btn-outline" data-jump="cash" type="button">${state.cashCurrent ? 'Rapport Z &amp; Clôture' : 'Ouvrir Caisse'}</button>
-        ${can('subscription:manage') ? `<button class="btn btn-outline" data-jump="subscription" type="button">Licence (${esc(cur)})</button>` : ''}
+        ${can('subscription:manage') ? `<button class="btn btn-outline" data-jump="subscription" type="button">Licence (${esc(currencyLabel(cur))})</button>` : ''}
       </div>
     </div>
 
@@ -2726,7 +2767,7 @@ function renderPos() {
                                 <input id="deliv-zone" data-field="deliveryZone" class="input-inline" placeholder="Ex: Almadies / Kaloum" value="${esc(meta.deliveryZone)}" />
                               </div>
                               <div class="field">
-                                <label>Frais livraison inclus (${esc(cur)})</label>
+                                <label>Frais livraison inclus (${esc(currencyLabel(cur))})</label>
                                 <input id="deliv-fee" data-field="deliveryFee" class="input-inline" type="number" min="0" step="100" value="${esc(summary.deliveryFee)}" />
                               </div>
                             </div>
@@ -2839,7 +2880,7 @@ function renderPos() {
                 </div>
 
                 <div class="field">
-                  <label>Montant remis / encaissé (${esc(cur)})</label>
+                  <label>Montant remis / encaissé (${esc(currencyLabel(cur))})</label>
                   <div class="quick-cash-row" style="margin-bottom:6px;">
                     <button type="button" class="quick-cash-btn is-exact" data-quick-cash="exact" ${summary.remaining <= 0 ? 'disabled' : ''}>Exact</button>
                     ${denoms
@@ -3816,6 +3857,20 @@ function catalogStockCell(p) {
   return esc(fmtQty(p.current_stock) + ' ' + unitLabel(p.unit));
 }
 
+/**
+ * Colonne PMP du catalogue : un plat « par recette » n'a pas de PMP propre (il n'est jamais acheté) ;
+ * on montre le coût par portion de sa fiche (« 12 150 GNF (recette) »), ou « — » si ce coût est
+ * incomplet ou sans fiche. Affichage seulement : rien n'est enregistré.
+ */
+function catalogCostCell(p, cur) {
+  if (p.inventory_tracking !== 'recipe_on_sale') return esc(fmtCost(p.cost_price, cur));
+  const rec = (state.recipes || []).find((r) => r.finished_product_id === p.id && r.is_active !== false);
+  if (!rec) return '<span class="muted-text" title="Aucune fiche recette">—</span>';
+  const c = recipeCost(rec, new Map(state.products.map((x) => [x.id, x])));
+  if (c.status !== 'ok') return `<span class="muted-text" title="${c.status === 'incomplete' ? esc(`Coût incomplet : ${c.missing.join(', ')} sans prix d’achat`) : ''}">—</span>`;
+  return `${esc(fmtCost(c.perPortion, cur))} <span class="muted-text">(recette)</span>`;
+}
+
 function renderCatalogProductList({ cur, canWrite, canDelete }) {
   const kind = state.catalogKind || 'sale';
   const active = state.products;
@@ -3869,7 +3924,7 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
               </td>
               <td data-label="Type"><span class="status-pill ${isStockItem(p) ? 'status-info' : 'status-neutral'}">${esc(productTypeLabel(p.product_type))}</span><div class="muted-text catalog-tracking">${esc(fmtTrackingLabel(p.inventory_tracking))}</div></td>
               <td data-label="Prix vente" class="mono">${isStockItem(p) ? '<span class="muted-text">— (non vendu)</span>' : esc(fmtMoney(p.selling_price, cur))}</td>
-              ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(p.cost_price, cur))}</td>` : ''}
+              ${canSeeCosts() ? `<td data-label="PMP" class="mono">${catalogCostCell(p, cur)}</td>` : ''}
               <td data-label="Stock" class="mono">${catalogStockCell(p)}</td>
               ${canWrite || canDelete ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
             </tr>`
@@ -4025,11 +4080,11 @@ function renderCatalog() {
                 </div>
                 <div class="field-row">
                   <div class="field" id="prod-sell-field">
-                    <label for="prod-sell">Prix de vente (${esc(cur)})</label>
+                    <label for="prod-sell">Prix de vente (${esc(currencyLabel(cur))})</label>
                     <input id="prod-sell" data-field="sellingPrice" type="number" step="0.01" min="0" value="0" />
                   </div>
                   ${canSeeCosts() ? `<div class="field">
-                    <label for="prod-cost">Coût unitaire initial (${esc(cur)})</label>
+                    <label for="prod-cost">Coût unitaire initial (${esc(currencyLabel(cur))})</label>
                     <input id="prod-cost" data-field="costPrice" type="number" step="0.01" min="0" value="0" />
                   </div>` : ''}
                 </div>
@@ -4172,6 +4227,33 @@ function isRecipeDishCandidate(p) {
   // (Coca-Cola), un service ni une matière première.
   return isRecipeDish(p);
 }
+/** Met à jour la fiche dans l'état local avec la réponse du serveur après « Modifier ». */
+function applySavedRecipe(rec, row, ingredients) {
+  if (!row) return;
+  const byId = new Map(state.products.map((p) => [p.id, p]));
+  const updated = {
+    ...rec,
+    recipe_name: row.name ?? rec.recipe_name,
+    output_quantity: row.output_quantity ?? rec.output_quantity,
+    instructions: row.instructions ?? null,
+    is_active: row.is_active ?? rec.is_active,
+    ingredients: ingredients.map((i) => {
+      const prev = (rec.ingredients || []).find((x) => x.ingredientId === i.ingredientId);
+      const p = byId.get(i.ingredientId);
+      return {
+        ...(prev || {}),
+        ingredientId: i.ingredientId,
+        ingredientName: p?.name ?? prev?.ingredientName,
+        ingredientActive: p ? p.is_active !== false : prev?.ingredientActive,
+        unit: p?.unit ?? prev?.unit,
+        costPrice: prev?.costPrice ?? p?.cost_price,
+        quantityRequired: i.quantityRequired,
+      };
+    }),
+  };
+  state.recipes = state.recipes.map((r) => (r.id === rec.id ? updated : r));
+}
+
 function isRecipeIngredientCandidate(p, dishId) {
   if (p.is_active === false || (dishId && p.id === dishId)) return false;
   return p.product_type === 'raw_material' || p.product_type === 'semi_finished';
@@ -4774,11 +4856,11 @@ function bindCatalog() {
                 <p class="muted-text" style="margin:8px 0;">— (non vendu : ${esc(productTypeLabel(prod.product_type).toLowerCase())})</p>
                 <input id="pe-sell" type="hidden" value="${Number(prod.selling_price || 0)}" />
               </div>` : `<div class="field">
-                <label for="pe-sell">Prix de vente (${esc(cur)})</label>
+                <label for="pe-sell">Prix de vente (${esc(currencyLabel(cur))})</label>
                 <input id="pe-sell" data-field="sellingPrice" type="number" step="0.01" min="0" value="${Number(prod.selling_price || 0)}" required />
               </div>`}
               ${canSeeCosts() ? `<div class="field">
-                <label for="pe-cost">Coût / PMP (${esc(cur)})</label>
+                <label for="pe-cost">Coût / PMP (${esc(currencyLabel(cur))})</label>
                 ${prod.cost_price === null || prod.cost_price === undefined ? `<input id="pe-cost" data-field="costPrice" type="number" value="" placeholder="Masqué (droit « prix de revient » requis)" disabled />` : `<input id="pe-cost" data-field="costPrice" type="number" step="0.01" min="0" value="${Number(prod.cost_price || 0)}" required />`}
               </div>` : ''}
             </div>
@@ -4991,7 +5073,7 @@ function bindCatalog() {
             ingredientId: row.querySelector('.re-ing-select').value,
             quantityRequired: parseFloat(row.querySelector('.re-ing-qty').value),
           }));
-          await apiFetch(`/api/catalog/recipes/${rec.id}`, {
+          const saved = await apiFetch(`/api/catalog/recipes/${rec.id}`, {
             method: 'PUT',
             body: {
               name: document.getElementById('re-name').value.trim(),
@@ -5001,7 +5083,11 @@ function bindCatalog() {
               ingredients,
             },
           });
+          // La fiche affichée reprend tout de suite ce que le serveur a enregistré (étapes, nom, portions,
+          // ingrédients), sans attendre le rechargement : s'il est lent ou échoue, rien ne reste périmé.
+          applySavedRecipe(rec, saved?.data, ingredients);
           closeModal();
+          renderRoute();
           showToast('Fiche recette mise à jour', 'success');
           await refreshAllData({ force: true });
         });
@@ -5722,6 +5808,7 @@ function formatZReportText(session) {
     `Statut : ${z.status === 'open' ? 'Session en cours' : 'Clôturée'}`,
     `Ouverture : ${fmtDate(z.openedAt)}`,
     ...(z.closedAt ? [`Clôture : ${fmtDate(z.closedAt)}`] : []),
+    ...(session.auto_close_note ? [`*** ${session.auto_close_note} ***`] : []),
     '--------------------------------',
     `Tickets validés : ${z.ticketsCount} (Annulés : ${z.cancelledCount})`,
     `Ventes brutes : ${fmtBlind(z.grossSales, cur)}`,
@@ -5765,6 +5852,7 @@ function openZReportModal(session) {
           <span>RAPPORT Z DE CAISSE</span><br/>
           <span>Ouverte : ${esc(fmtDate(z.openedAt))}</span>
           ${z.closedAt ? `<br/><span>Clôturée : ${esc(fmtDate(z.closedAt))}</span>` : ''}
+          ${session.auto_close_note ? `<br/><strong class="z-auto-note">${esc(session.auto_close_note)}</strong>` : ''}
         </div>
         <hr/>
         <div style="display:flex;justify-content:space-between;"><span>Tickets validés / annulés</span><span>${z.ticketsCount} / ${z.cancelledCount}</span></div>
@@ -5821,7 +5909,7 @@ function renderCash() {
             <p class="muted-text" style="margin-bottom:14px;">Aucune session active. Saisissez le fond de caisse initial pour encaisser et générer votre rapport Z.</p>
             <form id="cash-open-form" class="form-stack">
               <div class="field">
-                <label>Fond de caisse initial (${esc(cur)})</label>
+                <label>Fond de caisse initial (${esc(currencyLabel(cur))})</label>
                 <input id="cash-opening-amount" data-field="openingAmount" type="number" step="0.01" min="0" value="50000" required />
               </div>
               <button type="submit" class="btn btn-primary">Ouvrir la caisse</button>
@@ -5890,7 +5978,7 @@ function renderCash() {
                       <input id="exp-cat" data-field="category" required placeholder="Fournitures / Glaçons" />
                     </div>
                     <div class="field">
-                      <label>Montant (${esc(cur)})</label>
+                      <label>Montant (${esc(currencyLabel(cur))})</label>
                       <input id="exp-amount" data-field="amount" type="number" step="0.01" min="0.01" required />
                     </div>
                   </div>
@@ -5906,7 +5994,7 @@ function renderCash() {
                 <div class="section-head"><h3>Clôturer la session de caisse (Comptage à l’aveugle)</h3></div>
                 <form id="cash-close-form" class="form-stack">
                   <div class="field">
-                    <label>Montant réel compté dans le tiroir (${esc(cur)})</label>
+                    <label>Montant réel compté dans le tiroir (${esc(currencyLabel(cur))})</label>
                     <input id="cash-actual-amount" data-field="actualAmount countedAmount" type="number" step="0.01" min="0" required value="" placeholder="Saisissez le montant physique compté en espèces" />
                   </div>
                   <p class="muted-text" style="font-size:12px;">
@@ -5935,7 +6023,7 @@ function renderCash() {
                           <td data-label="Attendu" class="mono">${s.expected_closing_amount !== null ? esc(fmtMoney(s.expected_closing_amount, cur)) : '—'}</td>
                           <td data-label="Réel" class="mono">${s.actual_closing_amount !== null ? esc(fmtMoney(s.actual_closing_amount, cur)) : '—'}</td>
                           <td data-label="Écart" class="mono">${s.difference_amount !== null ? esc(fmtMoney(s.difference_amount, cur)) : '—'}</td>
-                          <td data-label="Statut">${statusBadge(s.status)}</td>
+                          <td data-label="Statut">${statusBadge(s.status)}${s.auto_close_note ? `<div class="z-auto-note">${esc(s.auto_close_note)}</div>` : ''}</td>
                           <td data-label="Rapport Z"><button class="btn btn-outline btn-sm" data-cash-detail="${esc(s.id)}" type="button">Rapport Z</button></td>
                         </tr>`
         )

@@ -158,10 +158,11 @@ authRouter.post('/demo/reset', requireAuth, guard.auth('réinitialisation : le g
       return;
     }
     lastDemoResetEpochMs = nowMs;
-    await resetDemoEnvironment(req.auth!.tokenHash);
+    const summary = await resetDemoEnvironment(req.auth!.tokenHash);
     res.json({
       success: true,
-      message: 'Environnement de démonstration réinitialisé avec des données propres.',
+      message: 'Démonstration réinitialisée.',
+      data: summary,
     });
   } catch (error) {
     next(error);
