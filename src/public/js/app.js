@@ -3924,7 +3924,7 @@ function catalogCostCell(p, cur) {
   if (p.inventory_tracking !== 'recipe_on_sale') return esc(fmtCost(p.cost_price, cur));
   const rec = (state.recipes || []).find((r) => r.finished_product_id === p.id && r.is_active !== false);
   if (!rec) return '<span class="muted-text" title="Aucune fiche recette">—</span>';
-  const c = recipeCost(rec, new Map(state.products.map((x) => [x.id, x])));
+  const c = recipeCost(rec, new Map(state.products.map((x) => [x.id, x])), cur);
   if (c.status !== 'ok') return `<span class="muted-text" title="${c.status === 'incomplete' ? esc(`Coût incomplet : ${c.missing.join(', ')} sans prix d’achat`) : ''}">—</span>`;
   return `<span class="nowrap">${esc(fmtCost(c.perPortion, cur))}</span> <span class="muted-text nowrap">(recette)</span>`;
 }
@@ -4005,7 +4005,7 @@ function recipeSteps(text) {
 
 function recipeCostHtml(r, cur) {
   if (!canSeeCosts()) return '';
-  const c = recipeCost(r, new Map(state.products.map((x) => [x.id, x])));
+  const c = recipeCost(r, new Map(state.products.map((x) => [x.id, x])), cur);
   if (c.status === 'hidden') return '';
   if (c.status === 'incomplete') {
     const names = c.missing.join(', ');

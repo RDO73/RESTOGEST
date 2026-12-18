@@ -40,6 +40,20 @@ describe('lot B : règles d’affichage du catalogue', () => {
     expect(Math.round(c.marginRate * 100)).toBe(78);
   });
 
+  it('lot C : marge calculée sur le coût arrondi affiché (FCFA et GNF)', () => {
+    // Café Touba Épicé : coût 212,5 → « 213 FCFA », prix 800 → marge 587 (et non 588).
+    const cafe = prod({ id: 'cafe', name: 'Café Touba', product_type: 'finished_good', selling_price: '800' });
+    const grain = prod({ id: 'g', name: 'Café', cost_price: '425' });
+    const rec = { finished_product_id: 'cafe', output_quantity: '2', ingredients: [{ ingredientId: 'g', quantityRequired: '1' }] };
+    for (const cur of ['XOF', 'GNF']) {
+      const c = h.recipeCost(rec, new Map([cafe, grain].map((x) => [x.id, x])), cur);
+      expect(c.perPortion).toBe(213);
+      expect(c.margin).toBe(587);
+      expect(c.perPortion + c.margin).toBe(800);
+      expect(Math.round(c.marginRate * 100)).toBe(73); // 587 / 800
+    }
+  });
+
   it('coûts masqués (droit « prix de revient » absent) : rien n’est calculé', () => {
     const map = new Map([{ ...poulet, cost_price: null }, oignon, riz, yassa].map((x) => [x.id, x]));
     expect(h.recipeCost(recipe, map).status).toBe('hidden');
