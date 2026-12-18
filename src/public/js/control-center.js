@@ -1,7 +1,7 @@
 // Étape 3, partie A — vue d'ensemble, finances, historique, « Mon compte », mot de passe obligatoire
 // et centre de contrôle de l'équipe. Toutes les décisions d'accès restent celles du serveur : ce module
 // n'affiche que ce que l'API renvoie (portée, groupes, établissements).
-import { apiFetch, esc, fmtDate, fmtMoney, roleLabel, showToast } from './api.js';
+import { apiFetch, esc, fmtDate, fmtMoney, fmtQty, roleLabel, showToast } from './api.js';
 import { fieldLabel, valueLabel } from './labels.js';
 import { skeletonHtml, reducedByDevice, reducedByUser, setReduceMotion } from './motion.js';
 
@@ -341,6 +341,12 @@ async function loadAudit(state, h, { append = false } = {}) {
 }
 
 
+// Lot B : montants affichés au format monétaire (« 300 000 GNF » au lieu de « 300000 »).
+let detailCurrency = 'XOF';
+const MONEY_KEY = /(price|amount|total|cost|paid|change_?due|balance|discount_?value)/i;
+const QTY_KEY = /^(quantity|output_?quantity|min_?stock_?alert|count)$/i;
+const NUMERIC = /^-?\d+(\.\d+)?$/;
+
 function fmtDetail(obj) {
   if (!obj) return '';
   // Le nom du poste suffit quand il est présent : son code ferait doublon.
@@ -349,7 +355,9 @@ function fmtDetail(obj) {
     .filter(([k]) => !(hasRoleName && /^role_?code$/i.test(k)))
     .map(([k, v]) => {
       let val = v;
-      if (Array.isArray(v)) val = (/role/i.test(k) ? v.map((x) => roleLabel(x)) : v).join(', ');
+      if ((typeof v === 'number' || (typeof v === 'string' && NUMERIC.test(v))) && MONEY_KEY.test(k) && !/pct|rate/i.test(k)) val = fmtMoney(v, detailCurrency);
+      else if ((typeof v === 'number' || (typeof v === 'string' && NUMERIC.test(v))) && QTY_KEY.test(k)) val = fmtQty(v);
+      else if (Array.isArray(v)) val = (/role/i.test(k) ? v.map((x) => roleLabel(x)) : v).join(', ');
       else if (v && typeof v === 'object') val = Object.keys(v).filter((x) => v[x] === true).join(', ') || JSON.stringify(v);
       else if (/^role(_?code)?$/i.test(k) && ROLE_CODE_LABELS[v]) val = ROLE_CODE_LABELS[v];
       else if (/role_?name/i.test(k) && typeof v === 'string') val = roleLabel(v);
@@ -366,6 +374,7 @@ function authorLabel(row) {
 }
 
 export function renderAudit(state) {
+  detailCurrency = state.company?.currency || 'XOF';
   const a = cc(state).audit;
   const f = a.filters;
   const scope = a.scope;
@@ -428,7 +437,7 @@ export function renderAudit(state) {
                   <td data-label="Date">${esc(fmtDate(r.createdAt))}</td>
                   <td data-label="Auteur">${esc(authorLabel(r))}</td>
                   <td data-label="Action"><strong>${esc(r.actionLabel || r.action)}</strong></td>
-                  <td data-label="Module">${esc(r.moduleLabel || '—')}${r.recordRef ? ` <span class="muted-text">#${esc(r.recordRef)}</span>` : ''}</td>
+                  <td data-label="Module">${esc(r.moduleLabel || '—')}${r.recordRef ? ` <span class="muted-text">${esc(r.recordRef)}</span>` : ''}</td>
                   ${ests.length > 1 ? `<td data-label="Établissement">${esc(r.companyName || '')}</td>` : ''}
                   <td data-label="Source">${esc(SOURCE_LABELS[r.source] || 'Application')}</td>
                   <td data-label="Détail">${r.before ? `<div class="cc-before">Avant : ${fmtDetail(r.before)}</div>` : ''}${r.after ? `<div>${r.before ? 'Après : ' : ''}${fmtDetail(r.after)}</div>` : ''}${!r.before && !r.after ? '<span class="muted-text">—</span>' : ''}</td>

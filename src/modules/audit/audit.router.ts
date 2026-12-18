@@ -31,6 +31,7 @@ export const AUDIT_GROUPS: Record<string, { label: string; sql: string; financia
   remises: { label: 'Remises', sql: `al.action IN ('sale.discount_over_cap')` },
   caisse: { label: 'Caisse', sql: `al.action IN ('cash.opened','cash.closed') OR al.table_name IN ('expenses','cash_sessions')` },
   prix: { label: 'Prix', sql: `al.action IN ('product.price_changed')` },
+  catalogue: { label: 'Catalogue et recettes', sql: `al.action LIKE 'catalog.%' OR al.action = 'product.price_changed'` },
   stocks: { label: 'Stocks et achats', sql: `al.table_name IN ('purchases','stock_movements','inventory')` },
   equipe: {
     label: 'Équipe et droits',
@@ -54,7 +55,7 @@ const TECHNICAL_SQL = `(al.action IN ('INSERT','UPDATE','DELETE') AND al.table_n
 const FINANCIAL_TABLES_SQL = `al.table_name IN ('payments','refunds','expenses')`;
 
 /** Détail d'une ligne : liste blanche de champs non sensibles. */
-const DETAIL_KEY = /^(status|state|reason|[a-z_]*reason|cancel[a-z_]*|role|roles|role_?name|role_?code|permissions|permission_?overrides|overrides|grant|deny|limits|max_?discount_?pct|is_?active|is_?primary|scope|count|self|establishments|was_?temporary|name|full_?name|payment_?method|method|quantity|[a-z_]*price[a-z_]*|[a-z_]*amount[a-z_]*|[a-z_]*total[a-z_]*|discount[a-z_]*|cap[a-z_]*|currency)$/i;
+const DETAIL_KEY = /^(dish|ingredients|steps|output_?quantity|product_?type|inventory_?tracking|unit|min_?stock_?alert|description|reference|invoice_?number|status|state|reason|[a-z_]*reason|cancel[a-z_]*|role|roles|role_?name|role_?code|permissions|permission_?overrides|overrides|grant|deny|limits|max_?discount_?pct|is_?active|is_?primary|scope|count|self|establishments|was_?temporary|name|full_?name|payment_?method|method|quantity|[a-z_]*price[a-z_]*|[a-z_]*amount[a-z_]*|[a-z_]*total[a-z_]*|discount[a-z_]*|cap[a-z_]*|currency)$/i;
 const FINANCIAL_KEY = /(price|amount|total|cost|paid|change_?due|balance|discount_?value)/i;
 
 export function whitelistAuditDetail(value: unknown, opts: { financial: boolean }): Record<string, unknown> | null {
@@ -71,6 +72,54 @@ export function whitelistAuditDetail(value: unknown, opts: { financial: boolean 
     out[k] = v;
   }
   return Object.keys(out).length ? out : null;
+}
+
+const NOISE_KEYS = /^(updated_at|created_at|last_[a-z_]*_at|version)$/i;
+
+/** Vrai si l'avant et l'après d'une modification sont identiques (hors dates techniques). */
+export function isNoopUpdate(oldV: unknown, newV: unknown): boolean {
+  if (!oldV || !newV || typeof oldV !== 'object' || typeof newV !== 'object') return false;
+  const o = oldV as Record<string, unknown>;
+  const n = newV as Record<string, unknown>;
+  const keys = new Set([...Object.keys(o), ...Object.keys(n)].filter((k) => !NOISE_KEYS.test(k)));
+  for (const k of keys) {
+    if (JSON.stringify(o[k] ?? null) !== JSON.stringify(n[k] ?? null)) return false;
+  }
+  return true;
+}
+
+/** Pour une modification, seuls les champs qui changent sont montrés (avant / après). */
+export function changedDetail(r: { action: string; old_values: unknown; new_values: unknown }, financial: boolean) {
+  const before = whitelistAuditDetail(r.old_values, { financial });
+  const after = whitelistAuditDetail(r.new_values, { financial });
+  if (r.action !== 'UPDATE' || !before || !after) return { before, after };
+  const b: Record<string, unknown> = {};
+  const a: Record<string, unknown> = {};
+  for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null)) {
+      if (k in before) b[k] = before[k];
+      if (k in after) a[k] = after[k];
+    }
+  }
+  return { before: Object.keys(b).length ? b : null, after: Object.keys(a).length ? a : null };
+}
+
+/** Référence métier d'une ligne : numéro de commande ou de ticket, sinon nom ; jamais un identifiant technique. */
+export function readableRecordRef(r: { record_id?: unknown; old_values?: any; new_values?: any }): string | null {
+  for (const v of [r.new_values, r.old_values]) {
+    if (!v || typeof v !== 'object') continue;
+    for (const k of ['reference', 'invoice_number', 'receipt_number', 'order_number']) {
+      if (typeof v[k] === 'string' && v[k].trim()) return v[k].trim().slice(0, 60);
+    }
+  }
+  // Catalogue : le nom du produit, de la catégorie ou du plat ; jamais un identifiant technique.
+  for (const v of [r.new_values, r.old_values]) {
+    if (!v || typeof v !== 'object') continue;
+    for (const k of ['dish', 'name']) {
+      if (typeof v[k] === 'string' && v[k].trim()) return v[k].trim().slice(0, 60);
+    }
+  }
+  return null;
 }
 
 const ACTION_LABELS: Record<string, string> = {
@@ -111,6 +160,18 @@ const ACTION_LABELS: Record<string, string> = {
   'session.switched': 'Changement d’établissement',
   'auth.password_changed': 'Mot de passe changé',
   'sessions.revoked_all': 'Déconnexion de toutes les sessions',
+  'catalog.category_created': 'Catégorie créée',
+  'catalog.category_updated': 'Catégorie modifiée',
+  'catalog.category_deleted': 'Catégorie supprimée',
+  'catalog.product_created': 'Produit créé',
+  'catalog.product_updated': 'Produit modifié',
+  'catalog.product_archived': 'Produit archivé',
+  'catalog.product_deleted': 'Produit supprimé',
+  'catalog.products_imported': 'Produits importés',
+  'catalog.recipe_created': 'Recette créée',
+  'catalog.recipe_updated': 'Recette modifiée',
+  'catalog.recipe_archived': 'Recette désactivée',
+  'catalog.recipe_deleted': 'Recette supprimée',
 };
 const MODULE_LABELS: Record<string, string> = {
   sales: 'Ventes',
@@ -123,6 +184,9 @@ const MODULE_LABELS: Record<string, string> = {
   roles: 'Postes',
   cash_sessions: 'Caisse',
   products: 'Catalogue',
+  categories: 'Catalogue',
+  recipes: 'Recettes',
+  product_option_values: 'Catalogue',
   user_credentials: 'Compte',
   user_sessions: 'Sessions',
   user_terms_acceptances: 'Conditions d’utilisation',
@@ -264,7 +328,10 @@ auditRouter.get(
       const last = rows[rows.length - 1];
       const nextCursor = result.rows.length > limit && last ? encodeCursor(last.created_at_raw, last.id) : null;
 
-      const items = rows.map((r: any) => ({
+      const items = rows
+        // Lot B : une « Modification » sans aucun changement réel (seule la date de mise à jour bouge) n'est pas affichée.
+        .filter((r: any) => !(r.action === 'UPDATE' && isNoopUpdate(r.old_values, r.new_values)))
+        .map((r: any) => ({
         id: r.id,
         createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
         companyId: r.company_id,
@@ -275,10 +342,10 @@ auditRouter.get(
         actionLabel: actionLabel(r.action),
         module: r.table_name || null,
         moduleLabel: MODULE_LABELS[r.table_name] || r.table_name || null,
-        recordRef: r.record_id ? String(r.record_id).slice(0, 8) : null,
+        // Lot B : référence lisible (commande ACH-…, ticket FAC-…) ou nom, au lieu d'un identifiant tronqué.
+        recordRef: readableRecordRef(r),
         source: r.source || null,
-        before: whitelistAuditDetail(r.old_values, { financial: owner }),
-        after: whitelistAuditDetail(r.new_values, { financial: owner }),
+        ...changedDetail(r, owner),
       }));
 
       if (format === 'json') {

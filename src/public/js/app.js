@@ -4387,10 +4387,7 @@ async function importCatalogBatch(itemsToCreate) {
 }
 
 function fmtImportedProductTypeLabel(pt) {
-  if (pt === 'raw_material') return 'Matière première';
-  if (pt === 'semi_finished') return 'Semi-fini';
-  if (pt === 'service') return 'Service';
-  return 'Produit fini';
+  return productTypeLabel(pt || 'finished_good');
 }
 
 const CATALOG_IMPORT_MAX_BYTES = 4 * 1024 * 1024;
