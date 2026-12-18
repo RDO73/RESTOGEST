@@ -273,7 +273,7 @@ describe('Démo — réinitialisation fiable', () => {
     let r = await api('/api/auth/demo/reset', { method: 'POST', token });
     expect(r.status).toBe(200);
     expect(r.body.data.openPurchases).toBe(1);
-    expect(r.body.data.cashClosed).toEqual({ expected: first.o - 10000, counted: first.o - 10000, difference: 0 });
+    expect(r.body.data.cashClosed).toEqual({ expected: first.o - 10000, counted: first.o - 10000, difference: 0, note: 'Clôture automatique de la démo' });
     expect(r.body.data.newCashOpening).toBe(50000);
     const closed1 = (await adminPoolRef!.query(`SELECT status, difference_amount::FLOAT AS d FROM public.cash_sessions WHERE id = $1`, [first.id])).rows[0];
     expect(closed1).toEqual({ status: 'closed', d: 0 });
@@ -288,7 +288,19 @@ describe('Démo — réinitialisation fiable', () => {
     await waitResetThrottle();
     r = await api('/api/auth/demo/reset', { method: 'POST', token });
     expect(r.status).toBe(200);
-    expect(r.body.data.cashClosed).toEqual({ expected: -150000, counted: 0, difference: 150000 });
+    expect(r.body.data.cashClosed).toEqual({ expected: -150000, counted: 0, difference: 150000, note: 'Clôture automatique de la démo — caisse négative remise à zéro' });
+    // Historique des Z : la mention est visible sur la caisse clôturée, et dans son rapport Z
+    const list = await api('/api/cash/sessions', { token });
+    expect(list.status).toBe(200);
+    const z2 = list.body.data.find((x: any) => x.id === second.id);
+    expect(z2.auto_close_note).toBe('Clôture automatique de la démo — caisse négative remise à zéro');
+    expect(list.body.data.find((x: any) => x.id === first.id).auto_close_note).toBe('Clôture automatique de la démo');
+    expect(list.body.data.find((x: any) => x.status === 'open').auto_close_note).toBeNull();
+    const detail = await api(`/api/cash/sessions/${second.id}`, { token });
+    expect(detail.body.data.auto_close_note).toBe('Clôture automatique de la démo — caisse négative remise à zéro');
+    // Le journal reçoit une ligne AJOUTÉE (aucune modification de ligne existante)
+    const logs = await adminPoolRef!.query(`SELECT COUNT(*)::INT AS n FROM public.audit_logs WHERE company_id = $1 AND action = 'demo.cash_auto_closed'`, [T]);
+    expect(logs.rows[0].n).toBeGreaterThanOrEqual(2);
     open = await openSession();
     expect(open.length).toBe(1);
     expect(open[0].o).toBe(50000);

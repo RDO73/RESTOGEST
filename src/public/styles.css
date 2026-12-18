@@ -2451,3 +2451,5 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 .demo-reset-details p { margin: 8px 0 4px; }
 .demo-reset-details ul { margin: 0 0 4px; padding-left: 20px; }
 .demo-reset-details li { margin: 2px 0; }
+/* Correction A : mention sur les Z clôturés par la réinitialisation de la démo */
+.z-auto-note { margin-top: 4px; font-size: 12px; color: var(--warning-700, #b45309); font-weight: 600; }

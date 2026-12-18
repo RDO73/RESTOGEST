@@ -496,7 +496,7 @@ function demoResetMessage(summary, cur) {
     const c = summary.cashClosed;
     parts.push(c.difference === 0
       ? `Caisse clôturée à ${fmtMoney(c.counted, cur)} (écart 0).`
-      : `Caisse clôturée : attendu ${fmtMoney(c.expected, cur)}, compté ${fmtMoney(c.counted, cur)} (une caisse ne peut pas être comptée en négatif).`);
+      : `Caisse négative remise à zéro : attendu ${fmtMoney(c.expected, cur)}, compté ${fmtMoney(c.counted, cur)}. L’écart de ${fmtMoney(c.difference, cur)} n’est pas un vrai excédent ; le rapport Z porte la mention « Clôture automatique de la démo ».`);
   }
   if (summary.newCashOpening) parts.push(`Nouvelle caisse ouverte avec ${fmtMoney(summary.newCashOpening, cur)}.`);
   parts.push('Les ventes encaissées, dépenses et achats réceptionnés restent visibles.');
@@ -5762,6 +5762,7 @@ function formatZReportText(session) {
     `Statut : ${z.status === 'open' ? 'Session en cours' : 'Clôturée'}`,
     `Ouverture : ${fmtDate(z.openedAt)}`,
     ...(z.closedAt ? [`Clôture : ${fmtDate(z.closedAt)}`] : []),
+    ...(session.auto_close_note ? [`*** ${session.auto_close_note} ***`] : []),
     '--------------------------------',
     `Tickets validés : ${z.ticketsCount} (Annulés : ${z.cancelledCount})`,
     `Ventes brutes : ${fmtBlind(z.grossSales, cur)}`,
@@ -5805,6 +5806,7 @@ function openZReportModal(session) {
           <span>RAPPORT Z DE CAISSE</span><br/>
           <span>Ouverte : ${esc(fmtDate(z.openedAt))}</span>
           ${z.closedAt ? `<br/><span>Clôturée : ${esc(fmtDate(z.closedAt))}</span>` : ''}
+          ${session.auto_close_note ? `<br/><strong class="z-auto-note">${esc(session.auto_close_note)}</strong>` : ''}
         </div>
         <hr/>
         <div style="display:flex;justify-content:space-between;"><span>Tickets validés / annulés</span><span>${z.ticketsCount} / ${z.cancelledCount}</span></div>
@@ -5975,7 +5977,7 @@ function renderCash() {
                           <td data-label="Attendu" class="mono">${s.expected_closing_amount !== null ? esc(fmtMoney(s.expected_closing_amount, cur)) : '—'}</td>
                           <td data-label="Réel" class="mono">${s.actual_closing_amount !== null ? esc(fmtMoney(s.actual_closing_amount, cur)) : '—'}</td>
                           <td data-label="Écart" class="mono">${s.difference_amount !== null ? esc(fmtMoney(s.difference_amount, cur)) : '—'}</td>
-                          <td data-label="Statut">${statusBadge(s.status)}</td>
+                          <td data-label="Statut">${statusBadge(s.status)}${s.auto_close_note ? `<div class="z-auto-note">${esc(s.auto_close_note)}</div>` : ''}</td>
                           <td data-label="Rapport Z"><button class="btn btn-outline btn-sm" data-cash-detail="${esc(s.id)}" type="button">Rapport Z</button></td>
                         </tr>`
         )

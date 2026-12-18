@@ -4,6 +4,28 @@ import { z } from 'zod';
 import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import type { IDbClient } from '../../db/pool.js';
+import { adminPool } from '../../db/pool.js';
+
+/**
+ * Correction A : mention « Clôture automatique de la démo » des caisses clôturées par la
+ * réinitialisation, lue dans les lignes ajoutées au journal (aucune colonne ni migration).
+ */
+async function autoCloseNotes(companyId: string | undefined, sessionIds: string[]): Promise<Map<string, string>> {
+  const notes = new Map<string, string>();
+  if (!companyId || sessionIds.length === 0) return notes;
+  try {
+    const r = await adminPool.query(
+      `SELECT record_id::TEXT AS id, new_values->>'note' AS note
+       FROM public.audit_logs
+       WHERE company_id = $1 AND action = 'demo.cash_auto_closed' AND record_id = ANY($2::UUID[])`,
+      [companyId, sessionIds]
+    );
+    for (const row of r.rows as any[]) if (row.note) notes.set(row.id, row.note);
+  } catch {
+    // Mention facultative : la liste des Z s'affiche même si le journal ne répond pas.
+  }
+  return notes;
+}
 import { resolveSpace } from '../../auth/spaces.js';
 
 export const cashRouter = Router();
@@ -313,7 +335,11 @@ cashRouter.get('/sessions', guard.perm(['cash:read', 'expenses:read', 'reports:r
       return result.rows;
     });
 
-    res.json({ success: true, data: sessions.map((row: any) => applyBlindCount(req.auth, row)) });
+    const notes = await autoCloseNotes(req.auth?.companyId, sessions.map((row: any) => row.id));
+    res.json({
+      success: true,
+      data: sessions.map((row: any) => ({ ...applyBlindCount(req.auth, row), auto_close_note: notes.get(row.id) || null })),
+    });
   } catch (error) {
     next(error);
   }
@@ -373,7 +399,8 @@ cashRouter.get('/sessions/:id', guard.perm(['cash:read', 'expenses:read', 'repor
       return;
     }
 
-    res.json({ success: true, data: applyBlindCount(req.auth, session) });
+    const note = (await autoCloseNotes(req.auth?.companyId, [session.id])).get(session.id) || null;
+    res.json({ success: true, data: { ...applyBlindCount(req.auth, session), auto_close_note: note } });
   } catch (error) {
     next(error);
   }

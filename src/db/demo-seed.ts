@@ -1,6 +1,7 @@
 import { describeErrorForLog } from './pg-resilience.js';
 import crypto from 'node:crypto';
 import { adminPool } from './pool.js';
+import { setAuditActor } from './audit-context.js';
 import { config } from '../config/env.js';
 import { isTokenRevoked } from '../auth/jwt.js';
 
@@ -491,9 +492,13 @@ export interface DemoResetSummary {
   qrOrders: number;
   serviceRequests: number;
   /** Caisse de démo clôturée automatiquement (null si aucune n'était ouverte ou sans session). */
-  cashClosed: { expected: number; counted: number; difference: number } | null;
+  cashClosed: { expected: number; counted: number; difference: number; note: string } | null;
   newCashOpening: number | null;
 }
+
+/** Mentions portées sur le rapport Z d'une caisse clôturée par la réinitialisation de la démo. */
+export const DEMO_AUTO_CLOSE_NOTE = 'Clôture automatique de la démo';
+export const DEMO_AUTO_CLOSE_NOTE_NEGATIVE = 'Clôture automatique de la démo — caisse négative remise à zéro';
 
 /** Montant de la caisse neuve ouverte par la réinitialisation. */
 export const DEMO_CASH_OPENING = 50000;
@@ -645,7 +650,15 @@ export async function resetDemoEnvironment(tokenHash?: string): Promise<DemoRese
             expected: Number(closed.rows[0]?.expected_closing_amount || 0),
             counted: Number(closed.rows[0]?.actual_closing_amount || 0),
             difference: Number(closed.rows[0]?.difference_amount || 0),
+            note: expected < 0 ? DEMO_AUTO_CLOSE_NOTE_NEGATIVE : DEMO_AUTO_CLOSE_NOTE,
           };
+          // Mention lisible dans l'historique des Z : ligne AJOUTÉE au journal (fonction habituelle
+          // app_audit_write), rattachée à la caisse clôturée. Aucune ligne existante n'est modifiée.
+          await setAuditActor(client, { userId: DEMO_USER_ID });
+          await client.query(
+            `SELECT public.app_audit_write($1::UUID, 'demo.cash_auto_closed', 'cash_sessions', $2::UUID, NULL, $3::jsonb)`,
+            [DEMO_TENANT_ID, row.id, JSON.stringify({ note: summary.cashClosed.note, expected_amount: summary.cashClosed.expected, actual_amount: summary.cashClosed.counted, difference_amount: summary.cashClosed.difference })]
+          );
         }
       }
 
