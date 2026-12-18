@@ -24,3 +24,15 @@ describe('Monnaie : même affichage partout (Sénégal FCFA, Guinée GNF)', () =
     expect(serverLabel('XOF')).toBe('FCFA');
   });
 });
+
+describe('Inscription : pays affichés avec « FCFA », jamais « XOF »', () => {
+  it('options statiques et options chargées depuis le serveur', async () => {
+    const fs = await import('node:fs');
+    const html = fs.readFileSync('src/public/index.html', 'utf8');
+    expect(html).toContain('Sénégal (FCFA • +221)</option>');
+    expect(html).toContain('Guinée (GNF • +224)</option>');
+    expect(html).not.toMatch(/Sénégal \(XOF/);
+    const app = fs.readFileSync('src/public/js/app.js', 'utf8');
+    expect(app).toMatch(/\$\{esc\(c\.name\)\} \(\$\{esc\(currencyLabel\(c\.currency_code\)\)\} • \$\{esc\(c\.dial_code\)\}\)/);
+  });
+});

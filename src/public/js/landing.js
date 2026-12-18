@@ -324,7 +324,7 @@ function initLegalModals() {
       } else {
         title.textContent = 'Conditions Générales de Vente (CGV) — MyRestoGest';
         body.innerHTML = `<p class="muted-text" style="line-height:1.6;">
-          Chaque nouvel établissement bénéficie de <strong>14 jours d’essai gratuit</strong>. Les abonnements <strong>MyRestoGest</strong> sont proposés au tarif officiel local en <strong>FCFA (XOF — Sénégal)</strong> ou <strong>GNF (Guinée)</strong>.<br/><br/>
+          Chaque nouvel établissement bénéficie de <strong>14 jours d’essai gratuit</strong>. Les abonnements <strong>MyRestoGest</strong> sont proposés au tarif officiel local en <strong>FCFA (Sénégal)</strong> ou <strong>GNF (Guinée)</strong>.<br/><br/>
           Consultez la page complète : <a href="/cgv">Conditions Générales de Vente (CGV)</a>.
         </p>`;
       }

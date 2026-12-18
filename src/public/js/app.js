@@ -6625,7 +6625,8 @@ async function init() {
         countrySel.innerHTML = countries
           .map(
             (c) =>
-              `<option value="${esc(c.code)}" data-currency="${esc(c.currency_code)}">${esc(c.name)} (${esc(c.currency_code)} • ${esc(c.dial_code)})</option>`
+              // Libellé affiché « FCFA » (jamais le code ISO « XOF ») ; la valeur envoyée reste le code ISO
+              `<option value="${esc(c.code)}" data-currency="${esc(c.currency_code)}">${esc(c.name)} (${esc(currencyLabel(c.currency_code))} • ${esc(c.dial_code)})</option>`
           )
           .join('');
         const curInp = document.getElementById('reg-currency');
