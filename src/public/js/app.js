@@ -3963,6 +3963,15 @@ function printRecipe(recipeId) {
   window.print();
 }
 
+// Lot B (choix a) : type de catégorie déduit de ses produits, rien n'est enregistré.
+function categoryKindBadge(categoryId) {
+  const kind = categoryKind(categoryId, state.products);
+  const n = state.products.filter((p) => p.category_id === categoryId && p.is_active !== false).length;
+  const tone = kind === 'stock' ? 'status-info' : kind === 'sale' ? 'status-open' : 'status-neutral';
+  const label = kind === 'mixed' ? 'Mixte (à vendre + matières premières)' : CATEGORY_KIND_LABELS[kind];
+  return `<span class="status-pill ${tone}">${esc(label)}</span>${n ? ` <span class="muted-text" style="font-size:11px;">${n} produit${n > 1 ? 's' : ''}</span>` : ''}`;
+}
+
 function renderCatalog() {
   const cur = CURRENCY();
   const sub = state.subtabs.catalog;
@@ -4076,16 +4085,18 @@ function renderCatalog() {
             </div>` : ''}
             <div class="card">
               <div class="section-head"><h3>Catégories enregistrées</h3></div>
+              <p class="muted-text" style="font-size:12px;margin:0 0 8px;">Le type est déduit des produits de la catégorie. Les matières premières n’apparaissent jamais en caisse ni sur le menu QR.</p>
               <div class="table-wrap">
                 <table class="responsive-table">
-                  <thead><tr><th>Nom</th><th>Description</th>${canWrite ? '<th>Actions</th>' : ''}</tr></thead>
+                  <thead><tr><th>Nom</th><th>Type</th><th>Description</th>${canWrite ? '<th>Actions</th>' : ''}</tr></thead>
                   <tbody>
                     ${state.categories.length === 0
-        ? `<tr><td colspan="${canWrite ? 3 : 2}">${emptyHtml('catalog', 'Aucune catégorie', 'Regroupez vos produits (plats, boissons…) pour les retrouver plus vite en caisse.')}</td></tr>`
+        ? `<tr><td colspan="${canWrite ? 4 : 3}">${emptyHtml('catalog', 'Aucune catégorie', 'Regroupez vos produits (plats, boissons…) pour les retrouver plus vite en caisse.')}</td></tr>`
         : state.categories
           .map(
             (c) => `<tr>
                         <td data-label="Nom"><strong>${esc(c.name)}</strong></td>
+                        <td data-label="Type">${categoryKindBadge(c.id)}</td>
                         <td data-label="Description">${esc(c.description || '—')}</td>
                         ${(canWrite || canDelete) ? `<td data-label="Actions" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-category="${esc(c.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-danger btn-sm" data-delete-category="${esc(c.id)}" data-cat-name="${esc(c.name)}">Supprimer</button>` : ''}</td>` : ''}
                       </tr>`
