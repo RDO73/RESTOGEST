@@ -4212,6 +4212,33 @@ function isRecipeDishCandidate(p) {
   // (Coca-Cola), un service ni une matière première.
   return isRecipeDish(p);
 }
+/** Met à jour la fiche dans l'état local avec la réponse du serveur après « Modifier ». */
+function applySavedRecipe(rec, row, ingredients) {
+  if (!row) return;
+  const byId = new Map(state.products.map((p) => [p.id, p]));
+  const updated = {
+    ...rec,
+    recipe_name: row.name ?? rec.recipe_name,
+    output_quantity: row.output_quantity ?? rec.output_quantity,
+    instructions: row.instructions ?? null,
+    is_active: row.is_active ?? rec.is_active,
+    ingredients: ingredients.map((i) => {
+      const prev = (rec.ingredients || []).find((x) => x.ingredientId === i.ingredientId);
+      const p = byId.get(i.ingredientId);
+      return {
+        ...(prev || {}),
+        ingredientId: i.ingredientId,
+        ingredientName: p?.name ?? prev?.ingredientName,
+        ingredientActive: p ? p.is_active !== false : prev?.ingredientActive,
+        unit: p?.unit ?? prev?.unit,
+        costPrice: prev?.costPrice ?? p?.cost_price,
+        quantityRequired: i.quantityRequired,
+      };
+    }),
+  };
+  state.recipes = state.recipes.map((r) => (r.id === rec.id ? updated : r));
+}
+
 function isRecipeIngredientCandidate(p, dishId) {
   if (p.is_active === false || (dishId && p.id === dishId)) return false;
   return p.product_type === 'raw_material' || p.product_type === 'semi_finished';
@@ -5031,7 +5058,7 @@ function bindCatalog() {
             ingredientId: row.querySelector('.re-ing-select').value,
             quantityRequired: parseFloat(row.querySelector('.re-ing-qty').value),
           }));
-          await apiFetch(`/api/catalog/recipes/${rec.id}`, {
+          const saved = await apiFetch(`/api/catalog/recipes/${rec.id}`, {
             method: 'PUT',
             body: {
               name: document.getElementById('re-name').value.trim(),
@@ -5041,7 +5068,11 @@ function bindCatalog() {
               ingredients,
             },
           });
+          // La fiche affichée reprend tout de suite ce que le serveur a enregistré (étapes, nom, portions,
+          // ingrédients), sans attendre le rechargement : s'il est lent ou échoue, rien ne reste périmé.
+          applySavedRecipe(rec, saved?.data, ingredients);
           closeModal();
+          renderRoute();
           showToast('Fiche recette mise à jour', 'success');
           await refreshAllData({ force: true });
         });
