@@ -262,7 +262,9 @@ describe('Recette complète — Persistance, Multi-utilisateurs RBAC, Isolation 
     expect(expAfter.status).toBe(200);
     expect(expAfter.body.data.some((e: any) => e.id === expenseId && Number(e.amount) === 3500)).toBe(true);
     expect(cashAfter.body.data.metrics.totalExpenses).toBe(3500);
-    expect(cashAfter.body.data.metrics.theoreticalCashInDrawer).toBe(50000 + 8000 - 3500);
+    // Comptage à l'aveugle : solde masqué avant clôture ; ses composantes restent justes
+    expect(cashAfter.body.data.metrics.theoreticalCashInDrawer).toBeNull();
+    expect(cashAfter.body.data.zReport.openingAmount + cashAfter.body.data.metrics.cashIn - cashAfter.body.data.metrics.totalExpenses).toBe(50000 + 8000 - 3500);
 
     const savedProd = prodAfter.body.data.find((p: any) => p.id === prodId);
     expect(savedProd?.name).toBe('Thiéboudienne Rouge Royal');
