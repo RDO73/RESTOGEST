@@ -3825,7 +3825,7 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
     all: active.length,
   };
   const shown = active.filter((p) => (kind === 'all' ? true : kind === 'stock' ? isStockItem(p) : !isStockItem(p)));
-  const cols = 5 + (canSeeCosts() ? 1 : 0) + (canWrite || canDelete ? 1 : 0);
+  const cols = 4 + (canSeeCosts() ? 1 : 0) + (canWrite || canDelete ? 1 : 0);
   const tab = (k, label) => `<button type="button" class="subtab ${kind === k ? 'active' : ''}" data-cat-kind="${k}" aria-pressed="${kind === k}">${label} (${counts[k]})</button>`;
   return `<div class="card">
     <div class="section-head">
@@ -3843,7 +3843,7 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
     </div>
     <div class="table-wrap">
       <table class="responsive-table" id="catalog-products-table">
-        <thead><tr><th>Nom</th><th>Type</th><th>Suivi</th><th>Prix vente</th>${canSeeCosts() ? '<th>PMP</th>' : ''}<th>Stock</th>${canWrite || canDelete ? '<th></th>' : ''}</tr></thead>
+        <thead><tr><th>Nom</th><th>Type et suivi</th><th>Prix vente</th>${canSeeCosts() ? '<th>PMP</th>' : ''}<th>Stock</th>${canWrite || canDelete ? '<th></th>' : ''}</tr></thead>
         <tbody>
           ${active.length === 0
       ? `<tr><td colspan="${cols}">${renderIllustratedEmptyState({
@@ -3867,8 +3867,7 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
                   </div>
                 </div>
               </td>
-              <td data-label="Type"><span class="status-pill ${isStockItem(p) ? 'status-info' : 'status-neutral'}">${esc(productTypeLabel(p.product_type))}</span></td>
-              <td data-label="Suivi"><span class="status-pill status-neutral">${esc(fmtTrackingLabel(p.inventory_tracking))}</span></td>
+              <td data-label="Type"><span class="status-pill ${isStockItem(p) ? 'status-info' : 'status-neutral'}">${esc(productTypeLabel(p.product_type))}</span><div class="muted-text catalog-tracking">${esc(fmtTrackingLabel(p.inventory_tracking))}</div></td>
               <td data-label="Prix vente" class="mono">${isStockItem(p) ? '<span class="muted-text">— (non vendu)</span>' : esc(fmtMoney(p.selling_price, cur))}</td>
               ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(p.cost_price, cur))}</td>` : ''}
               <td data-label="Stock" class="mono">${catalogStockCell(p)}</td>
