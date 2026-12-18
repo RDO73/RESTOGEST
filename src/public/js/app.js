@@ -3986,7 +3986,7 @@ function renderCatalog() {
     </div>
 
     ${sub === 'products'
-      ? `<div class="${canWrite ? 'two-col' : ''}">
+      ? `<div class="${canWrite ? 'two-col catalog-products-layout' : ''}">
             ${canWrite ? `<div class="card">
               <div class="section-head"><h3>Nouveau produit</h3></div>
               <form id="product-create-form" class="form-stack">

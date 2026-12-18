@@ -2436,3 +2436,12 @@ html.rg-reduce-motion .m-halo::after { display: none; }
   #catalog-products-table th, #catalog-products-table td { padding-left: 8px; padding-right: 8px; }
   #catalog-products-table td[data-label="Action"] .btn { padding-left: 10px; padding-right: 10px; }
 }
+/* Lot B : sur ordinateur, la liste du catalogue a plus de place que le formulaire ; badges et boutons compacts. */
+@media (min-width: 1025px) {
+  .two-col.catalog-products-layout { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  #catalog-products-table td[data-label="Type"] .status-pill { white-space: normal; line-height: 1.25; }
+  #catalog-products-table td[data-label="Action"] { flex-direction: column; align-items: stretch; }
+}
+@media (min-width: 1025px) and (max-width: 1279px) {
+  .two-col.catalog-products-layout { grid-template-columns: 1fr; }
+}
