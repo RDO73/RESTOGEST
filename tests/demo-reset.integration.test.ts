@@ -258,6 +258,43 @@ describe('Démo — réinitialisation fiable', () => {
     await expectExactOfficialCatalog(token);
   });
 
+  it('correction A : la caisse en cours est clôturée (compté = attendu), une caisse neuve est ouverte à 50 000, résumé honnête', async () => {
+    const token = await demoToken();
+    const T = demo.DEMO_TENANT_ID;
+    const openSession = async () =>
+      (await adminPoolRef!.query(`SELECT id, opening_amount::FLOAT AS o FROM public.cash_sessions WHERE company_id = $1 AND status = 'open'`, [T])).rows;
+    // Cas 1 : attendu positif (fond - petite dépense)
+    let open = await openSession();
+    expect(open.length).toBe(1);
+    const first = open[0];
+    expect((await api('/api/cash/expenses', { method: 'POST', token, body: { category: 'Test', amount: 10000, description: 'Essai A' } })).status).toBe(201);
+    expect((await api('/api/purchases', { method: 'POST', token, body: { reference: `ACH-A-${Date.now()}` } })).status).toBe(201);
+    await waitResetThrottle();
+    let r = await api('/api/auth/demo/reset', { method: 'POST', token });
+    expect(r.status).toBe(200);
+    expect(r.body.data.openPurchases).toBe(1);
+    expect(r.body.data.cashClosed).toEqual({ expected: first.o - 10000, counted: first.o - 10000, difference: 0 });
+    expect(r.body.data.newCashOpening).toBe(50000);
+    const closed1 = (await adminPoolRef!.query(`SELECT status, difference_amount::FLOAT AS d FROM public.cash_sessions WHERE id = $1`, [first.id])).rows[0];
+    expect(closed1).toEqual({ status: 'closed', d: 0 });
+    open = await openSession();
+    expect(open.length).toBe(1);
+    expect(open[0].o).toBe(50000);
+    expect(open[0].id).not.toBe(first.id);
+
+    // Cas 2 : dépenses > encaissements → attendu négatif ; la procédure refuse un compté négatif → compté 0
+    const second = open[0];
+    expect((await api('/api/cash/expenses', { method: 'POST', token, body: { category: 'Test', amount: 200000, description: 'Essai A négatif' } })).status).toBe(201);
+    await waitResetThrottle();
+    r = await api('/api/auth/demo/reset', { method: 'POST', token });
+    expect(r.status).toBe(200);
+    expect(r.body.data.cashClosed).toEqual({ expected: -150000, counted: 0, difference: 150000 });
+    open = await openSession();
+    expect(open.length).toBe(1);
+    expect(open[0].o).toBe(50000);
+    expect(open[0].id).not.toBe(second.id);
+  });
+
   it('la réinitialisation reste réservée à l’espace démo', async () => {
     const reg = await api('/api/auth/register', {
       method: 'POST',

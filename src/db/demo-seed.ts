@@ -484,15 +484,32 @@ export async function ensureDemoEnvironment(tokenHash?: string): Promise<void> {
  * Réinitialise exclusivement les données métier de l'établissement de démonstration
  * (DEMO_TENANT_ID) sans jamais affecter les vrais comptes clients.
  */
-export async function resetDemoEnvironment(tokenHash?: string): Promise<void> {
+/** Ce que la réinitialisation a réellement fait, pour un message honnête à l'écran. */
+export interface DemoResetSummary {
+  pendingSales: number;
+  openPurchases: number;
+  qrOrders: number;
+  serviceRequests: number;
+  /** Caisse de démo clôturée automatiquement (null si aucune n'était ouverte ou sans session). */
+  cashClosed: { expected: number; counted: number; difference: number } | null;
+  newCashOpening: number | null;
+}
+
+/** Montant de la caisse neuve ouverte par la réinitialisation. */
+export const DEMO_CASH_OPENING = 50000;
+
+export async function resetDemoEnvironment(tokenHash?: string): Promise<DemoResetSummary> {
+  const summary: DemoResetSummary = {
+    pendingSales: 0, openPurchases: 0, qrOrders: 0, serviceRequests: 0, cashClosed: null, newCashOpening: null,
+  };
   await runSerialized('demo', async () => {
     const client = await adminPool.connect();
     try {
       await client.query('BEGIN');
       // 1. Supprimer les éléments non immuables créés pendant la démo (strictement DEMO_TENANT_ID)
       await client.query(`DELETE FROM public.qr_order_items WHERE company_id = $1`, [DEMO_TENANT_ID]);
-      await client.query(`DELETE FROM public.qr_orders WHERE company_id = $1`, [DEMO_TENANT_ID]);
-      await client.query(`DELETE FROM public.table_service_requests WHERE company_id = $1`, [DEMO_TENANT_ID]);
+      summary.qrOrders = (await client.query(`DELETE FROM public.qr_orders WHERE company_id = $1 RETURNING id`, [DEMO_TENANT_ID])).rows.length;
+      summary.serviceRequests = (await client.query(`DELETE FROM public.table_service_requests WHERE company_id = $1 RETURNING id`, [DEMO_TENANT_ID])).rows.length;
       await client.query(
         `DELETE FROM public.payments p
          USING public.sales s
@@ -505,20 +522,20 @@ export async function resetDemoEnvironment(tokenHash?: string): Promise<void> {
          WHERE si.sale_id = s.id AND si.company_id = $1 AND s.status = 'pending'`,
         [DEMO_TENANT_ID]
       );
-      await client.query(
-        `DELETE FROM public.sales WHERE company_id = $1 AND status = 'pending'`,
+      summary.pendingSales = (await client.query(
+        `DELETE FROM public.sales WHERE company_id = $1 AND status = 'pending' RETURNING id`,
         [DEMO_TENANT_ID]
-      );
+      )).rows.length;
       await client.query(
         `DELETE FROM public.purchase_items pi
          USING public.purchases p
          WHERE pi.purchase_id = p.id AND pi.company_id = $1 AND p.status IN ('draft', 'ordered')`,
         [DEMO_TENANT_ID]
       );
-      await client.query(
-        `DELETE FROM public.purchases WHERE company_id = $1 AND status IN ('draft', 'ordered')`,
+      summary.openPurchases = (await client.query(
+        `DELETE FROM public.purchases WHERE company_id = $1 AND status IN ('draft', 'ordered') RETURNING id`,
         [DEMO_TENANT_ID]
-      );
+      )).rows.length;
 
       // 2. Restaurer le catalogue officiel COMPLET (source unique DEMO_CATALOG) : catégories, puis les
       //    19 produits (nom, catégorie, type, unité, prix de vente, suivi de stock, seuil, description,
@@ -594,7 +611,46 @@ export async function resetDemoEnvironment(tokenHash?: string): Promise<void> {
         [DEMO_TENANT_ID]
       );
 
-      // 4. Garantir qu'une session de caisse est ouverte si un autre visiteur simultané l'a clôturée
+      // 4. Correction A : la caisse de démo en cours est clôturée par la procédure habituelle
+      //    close_cash_session (aucun nouveau calcul : elle calcule elle-même l'attendu et l'écart),
+      //    avec un montant compté égal à l'attendu. La procédure refuse un montant compté négatif :
+      //    si les dépenses dépassent les encaissements (attendu < 0), le montant compté est 0.
+      //    Les tickets en attente ont été supprimés plus haut, donc aucun paiement ne bloque la clôture.
+      if (tokenHash) {
+        await client.query('SELECT public.set_session_context($1::VARCHAR, $2::UUID)', [tokenHash, DEMO_TENANT_ID]);
+        const openSessions = await client.query(
+          `SELECT id FROM public.cash_sessions WHERE company_id = $1 AND status = 'open' ORDER BY opened_at`,
+          [DEMO_TENANT_ID]
+        );
+        for (const row of openSessions.rows) {
+          const exp = await client.query(
+            `SELECT cs.opening_amount
+                    + COALESCE((SELECT SUM(amount) FROM public.payments
+                                WHERE company_id = cs.company_id AND cash_session_id = cs.id AND payment_method = 'cash'), 0)
+                    - COALESCE((SELECT SUM(amount) FROM public.refunds
+                                WHERE company_id = cs.company_id AND cash_session_id = cs.id AND refund_method = 'cash' AND status = 'completed'), 0)
+                    - COALESCE((SELECT SUM(amount) FROM public.expenses
+                                WHERE company_id = cs.company_id AND cash_session_id = cs.id), 0) AS expected
+             FROM public.cash_sessions cs WHERE cs.id = $1`,
+            [row.id]
+          );
+          const expected = Number(exp.rows[0]?.expected || 0);
+          const counted = Math.max(expected, 0);
+          await client.query('SELECT public.close_cash_session($1::UUID, $2::NUMERIC)', [row.id, counted]);
+          const closed = await client.query(
+            `SELECT expected_closing_amount, actual_closing_amount, difference_amount FROM public.cash_sessions WHERE id = $1`,
+            [row.id]
+          );
+          summary.cashClosed = {
+            expected: Number(closed.rows[0]?.expected_closing_amount || 0),
+            counted: Number(closed.rows[0]?.actual_closing_amount || 0),
+            difference: Number(closed.rows[0]?.difference_amount || 0),
+          };
+        }
+      }
+
+      // Garantir qu'une session de caisse est ouverte (caisse neuve après la clôture ci-dessus,
+      // ou si un autre visiteur simultané l'a clôturée)
       const openCashCheck = await client.query(
         `SELECT id FROM public.cash_sessions WHERE company_id = $1 AND status = 'open' LIMIT 1`,
         [DEMO_TENANT_ID]
@@ -602,9 +658,10 @@ export async function resetDemoEnvironment(tokenHash?: string): Promise<void> {
       if (openCashCheck.rows.length === 0) {
         await client.query(
           `INSERT INTO public.cash_sessions (id, company_id, opened_by, opening_amount, status)
-           VALUES ($1, $2, $3, 50000, 'open')`,
-          [crypto.randomUUID(), DEMO_TENANT_ID, DEMO_USER_ID]
+           VALUES ($1, $2, $3, $4, 'open')`,
+          [crypto.randomUUID(), DEMO_TENANT_ID, DEMO_USER_ID, DEMO_CASH_OPENING]
         );
+        summary.newCashOpening = DEMO_CASH_OPENING;
       }
 
       // 5. Réapprovisionner le stock démo de Croissants (cible 30) si des ventes de démonstration l'ont entamé
@@ -615,9 +672,7 @@ export async function resetDemoEnvironment(tokenHash?: string): Promise<void> {
       const currentCrQty = Number(crStockRes.rows[0]?.qty || 0);
       if (currentCrQty < 30 && tokenHash) {
         const delta = Math.round((30 - currentCrQty) * 1000) / 1000;
-        // Signature réelle de la fonction (migrations 001 / 008) : (token_hash VARCHAR, company_id UUID).
-        // L'ancien appel (UUID, UUID, TEXT) n'existait pas et faisait échouer la réinitialisation (500).
-        await client.query('SELECT public.set_session_context($1::VARCHAR, $2::UUID)', [tokenHash, DEMO_TENANT_ID]);
+        // Contexte de session déjà posé à l'étape 4 (set_session_context(token_hash VARCHAR, company_id UUID)).
         await client.query(
           `SELECT public.record_stock_adjustment($1::UUID, 'production_in', $2::NUMERIC, 'Réassort automatique démo')`,
           [DEMO_PROD_CROISSANT, delta]
@@ -634,6 +689,7 @@ export async function resetDemoEnvironment(tokenHash?: string): Promise<void> {
     demoEnvironmentSeeded = false;
   });
   await ensureDemoEnvironment(tokenHash);
+  return summary;
 }
 
 /**
