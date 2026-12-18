@@ -714,7 +714,7 @@ describe('COUT — le gérant ne reçoit ni PMP, ni coût d’achat, ni valorisa
     const src = fs.readFileSync(path.join(process.cwd(), 'src/public/js/app.js'), 'utf8');
     expect(src).toMatch(/canSeeCosts\(\) \? 'Caisse &amp; Valorisation PMP' : 'Caisse'/);
     expect(src).toMatch(/canSeeCosts\(\) \? '<th>PMP<\/th><th>Valorisation<\/th>' : ''/);
-    expect(src).toMatch(/<th>Prix Vente<\/th>\$\{canSeeCosts\(\) \? '<th>PMP<\/th>' : ''\}/);
+    expect(src).toMatch(/<th>Prix [Vv]ente<\/th>\$\{canSeeCosts\(\) \? '<th>PMP<\/th>' : ''\}/);
     expect(src).toMatch(/\$\{canSeeCosts\(\) \? `<div class="card kpi-card">\s*<div class="kpi-label">Valorisation totale/);
     expect(src).toMatch(/\$\{canSeeCosts\(\) \? `<div class="field">\s*<label for="pe-cost">/);
   });

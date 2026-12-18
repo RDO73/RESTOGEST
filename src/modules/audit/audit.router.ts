@@ -330,7 +330,8 @@ auditRouter.get(
 
       const items = rows
         // Lot B : une « Modification » sans aucun changement réel (seule la date de mise à jour bouge) n'est pas affichée.
-        .filter((r: any) => !(r.action === 'UPDATE' && isNoopUpdate(r.old_values, r.new_values)))
+        // Le mode technique (technical=1) garde toutes les lignes brutes.
+        .filter((r: any) => q.technical === '1' || !(r.action === 'UPDATE' && isNoopUpdate(r.old_values, r.new_values)))
         .map((r: any) => ({
         id: r.id,
         createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
