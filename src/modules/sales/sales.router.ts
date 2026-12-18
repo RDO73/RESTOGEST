@@ -299,7 +299,7 @@ salesRouter.get('/dashboard-metrics', guard.perm(['dashboard:read', 'reports:rea
       const topProducts = topProdRes.rows.map((r: any) => ({
         productId: r.product_id,
         productName: r.product_name,
-        unit: r.unit || 'unit',
+        unit: r.unit || 'pièce',
         quantitySold: Number(Number(r.total_qty || 0).toFixed(3)),
         revenue: roundMoney(r.total_revenue || 0),
       }));

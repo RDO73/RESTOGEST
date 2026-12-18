@@ -4328,7 +4328,7 @@ function parseCatalogCsvText(rawText) {
       category: idx.category >= 0 ? (cols[idx.category] || '').trim() : '',
       sellingPrice: Math.round(price * 100) / 100,
       costPrice: Number.isFinite(cost) && cost >= 0 ? Math.round(cost * 100) / 100 : 0,
-      unit: idx.unit >= 0 && cols[idx.unit] ? cols[idx.unit].trim() : 'unit',
+      unit: idx.unit >= 0 && cols[idx.unit] ? cols[idx.unit].trim() : 'pièce',
       inventoryTracking,
       isDuplicate,
     });
@@ -4374,7 +4374,7 @@ async function importCatalogBatch(itemsToCreate) {
           sellingPrice: item.sellingPrice,
           // Sans droit « prix de revient », le coût n'est pas envoyé (refusé par le serveur).
           costPrice: canSeeCosts() ? item.costPrice || 0 : 0,
-          unit: item.unit || 'unit',
+          unit: item.unit || 'pièce',
           minStockAlert: 5,
         },
       });

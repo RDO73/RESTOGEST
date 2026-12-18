@@ -246,7 +246,7 @@ catalogRouter.post('/products', guard.perm('catalog:write'), async (req, res, ne
       name: z.string().min(1).max(255),
       sku: z.string().max(100).optional().nullable(),
       productType: z.enum(['raw_material', 'semi_finished', 'finished_good', 'service']).default('finished_good'),
-      unit: z.string().max(20).default('unit'),
+      unit: z.string().max(20).default('pièce'),
       sellingPrice: z.number().min(0).default(0),
       costPrice: z.number().min(0).default(0),
       inventoryTracking: z.enum(['direct', 'recipe_on_sale', 'none']).default('direct'),
