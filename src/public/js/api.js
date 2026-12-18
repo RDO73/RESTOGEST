@@ -160,16 +160,39 @@ export function phoneDial(company) {
   return PHONE_FORMATS[countryOf(company)].dial;
 }
 
+/**
+ * Monnaie affichée : « FCFA » pour le Sénégal (code XOF), « GNF » pour la Guinée. Le code ISO reste
+ * celui de la base ; seul l'affichage change. Même règle partout (application, tickets, WhatsApp, menu QR).
+ */
+const CURRENCY_LABELS = { XOF: 'FCFA', GNF: 'GNF' };
+export function currencyLabel(code) {
+  const c = String(code || 'XOF').trim().toUpperCase();
+  return CURRENCY_LABELS[c] || c;
+}
+
+/**
+ * Séparateur des milliers : espace insécable ordinaire (U+00A0). Le format français du navigateur
+ * utilise une espace fine (U+202F) que certaines polices n'affichent pas (« 1500 », « -441700 »).
+ */
+export function groupDigits(text) {
+  return String(text).replace(/[\u202F\u2009]/g, '\u00A0');
+}
+
+export function fmtNumber(num, { min = 0, max = 2 } = {}) {
+  return groupDigits(Number(num).toLocaleString('fr-FR', { minimumFractionDigits: min, maximumFractionDigits: max }));
+}
+
 export function fmtMoney(val, currency = 'XOF') {
   const num = Number(val || 0);
-  if (Number.isNaN(num)) return `0 ${currency}`;
-  return `${num.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ${currency}`;
+  const label = currencyLabel(currency);
+  if (Number.isNaN(num)) return `0\u00A0${label}`;
+  return `${fmtNumber(num)}\u00A0${label}`;
 }
 
 export function fmtQty(val) {
   const num = Number(val || 0);
   if (Number.isNaN(num)) return '0';
-  return num.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 3 });
+  return fmtNumber(num, { max: 3 });
 }
 
 export function fmtDate(iso) {

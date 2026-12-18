@@ -31,9 +31,13 @@
   function formatMoney(amount, currency) {
     const cur = currency || state.establishment?.currency || 'XOF';
     const num = Math.round(Number(amount || 0));
-    const formatted = num.toLocaleString('fr-FR');
-    if (cur === 'GNF') return `${formatted} FG`;
-    return cur === 'XOF' ? `${formatted} FCFA` : `${formatted} ${cur}`;
+    // Même règle que l'application : « 1 500 FCFA » (Sénégal), « 60 000 GNF » (Guinée), espace
+    // insécable ordinaire pour les milliers (l'espace fine du format français n'existe pas dans
+    // toutes les polices).
+    const formatted = num.toLocaleString('fr-FR').replace(/[\u202F\u2009]/g, '\u00A0');
+    const code = String(cur).toUpperCase();
+    const label = code === 'XOF' ? 'FCFA' : code;
+    return `${formatted}\u00A0${label}`;
   }
 
   /**

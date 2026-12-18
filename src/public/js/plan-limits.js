@@ -8,7 +8,7 @@ const LIMITS = [
   { usageKey: 'activeLocations', planKey: 'max_locations', fallback: 1, one: 'site', many: 'sites', unlimitedFrom: Infinity },
 ];
 
-const fmtInt = (n) => Number(n).toLocaleString('fr-FR');
+const fmtInt = (n) => Number(n).toLocaleString('fr-FR').replace(/[\u202F\u2009]/g, '\u00A0');
 
 /**
  * Retourne la liste des limites dépassées, ex. ["16 tables actives pour 15 autorisées"].

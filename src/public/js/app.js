@@ -1,5 +1,6 @@
 import {
   apiFetch,
+  currencyLabel,
   esc,
   fmtDate,
   fmtMoney,
@@ -202,7 +203,7 @@ const ROUTE_META = {
   cash: { title: 'Trésorerie & Caisse', sub: 'Ouverture, dépenses et clôture Z détaillée' },
   customers: { title: 'Fichier Clients', sub: 'Répertoire clients, historique de commandes et points de fidélité' },
   staff: { title: 'Équipe & Employés', sub: 'Comptes individuels, rôles métiers, autorisations et suivi d’activité' },
-  subscription: { title: 'Abonnement & Licence', sub: 'Comparateur des plans, souscription SaaS et factures XOF / GNF' },
+  subscription: { title: 'Abonnement & Licence', sub: 'Comparateur des plans, souscription SaaS et factures FCFA / GNF' },
   'saas-admin': { title: 'Finances MyRestoGest', sub: 'Pilotage des revenus SaaS, abonnements clients, factures et reversements' },
 };
 
@@ -829,7 +830,7 @@ function renderChrome() {
   document.getElementById('page-subtitle').textContent = `${metaSub}${state.role?.name ? ` · Profil : ${state.role.name}` : ''}`;
 
   if (state.company && state.user) {
-    document.getElementById('sidebar-company-name').textContent = `${state.company.name} (${CURRENCY()})`;
+    document.getElementById('sidebar-company-name').textContent = `${state.company.name} (${currencyLabel(CURRENCY())})`;
     renderEstablishmentSwitcher();
     document.getElementById('user-fullname').textContent = state.user.full_name;
     document.getElementById('user-email').textContent = state.user.email;
@@ -1875,7 +1876,7 @@ function renderDashboard() {
         <button class="btn btn-outline" data-jump="catalog" type="button">Catalogue &amp; Recettes</button>
         <button class="btn btn-outline" data-jump="purchases" type="button">Achats &amp; Fournisseurs</button>
         <button class="btn btn-outline" data-jump="cash" type="button">${state.cashCurrent ? 'Rapport Z &amp; Clôture' : 'Ouvrir Caisse'}</button>
-        ${can('subscription:manage') ? `<button class="btn btn-outline" data-jump="subscription" type="button">Licence (${esc(cur)})</button>` : ''}
+        ${can('subscription:manage') ? `<button class="btn btn-outline" data-jump="subscription" type="button">Licence (${esc(currencyLabel(cur))})</button>` : ''}
       </div>
     </div>
 
@@ -2766,7 +2767,7 @@ function renderPos() {
                                 <input id="deliv-zone" data-field="deliveryZone" class="input-inline" placeholder="Ex: Almadies / Kaloum" value="${esc(meta.deliveryZone)}" />
                               </div>
                               <div class="field">
-                                <label>Frais livraison inclus (${esc(cur)})</label>
+                                <label>Frais livraison inclus (${esc(currencyLabel(cur))})</label>
                                 <input id="deliv-fee" data-field="deliveryFee" class="input-inline" type="number" min="0" step="100" value="${esc(summary.deliveryFee)}" />
                               </div>
                             </div>
@@ -2879,7 +2880,7 @@ function renderPos() {
                 </div>
 
                 <div class="field">
-                  <label>Montant remis / encaissé (${esc(cur)})</label>
+                  <label>Montant remis / encaissé (${esc(currencyLabel(cur))})</label>
                   <div class="quick-cash-row" style="margin-bottom:6px;">
                     <button type="button" class="quick-cash-btn is-exact" data-quick-cash="exact" ${summary.remaining <= 0 ? 'disabled' : ''}>Exact</button>
                     ${denoms
@@ -4079,11 +4080,11 @@ function renderCatalog() {
                 </div>
                 <div class="field-row">
                   <div class="field" id="prod-sell-field">
-                    <label for="prod-sell">Prix de vente (${esc(cur)})</label>
+                    <label for="prod-sell">Prix de vente (${esc(currencyLabel(cur))})</label>
                     <input id="prod-sell" data-field="sellingPrice" type="number" step="0.01" min="0" value="0" />
                   </div>
                   ${canSeeCosts() ? `<div class="field">
-                    <label for="prod-cost">Coût unitaire initial (${esc(cur)})</label>
+                    <label for="prod-cost">Coût unitaire initial (${esc(currencyLabel(cur))})</label>
                     <input id="prod-cost" data-field="costPrice" type="number" step="0.01" min="0" value="0" />
                   </div>` : ''}
                 </div>
@@ -4855,11 +4856,11 @@ function bindCatalog() {
                 <p class="muted-text" style="margin:8px 0;">— (non vendu : ${esc(productTypeLabel(prod.product_type).toLowerCase())})</p>
                 <input id="pe-sell" type="hidden" value="${Number(prod.selling_price || 0)}" />
               </div>` : `<div class="field">
-                <label for="pe-sell">Prix de vente (${esc(cur)})</label>
+                <label for="pe-sell">Prix de vente (${esc(currencyLabel(cur))})</label>
                 <input id="pe-sell" data-field="sellingPrice" type="number" step="0.01" min="0" value="${Number(prod.selling_price || 0)}" required />
               </div>`}
               ${canSeeCosts() ? `<div class="field">
-                <label for="pe-cost">Coût / PMP (${esc(cur)})</label>
+                <label for="pe-cost">Coût / PMP (${esc(currencyLabel(cur))})</label>
                 ${prod.cost_price === null || prod.cost_price === undefined ? `<input id="pe-cost" data-field="costPrice" type="number" value="" placeholder="Masqué (droit « prix de revient » requis)" disabled />` : `<input id="pe-cost" data-field="costPrice" type="number" step="0.01" min="0" value="${Number(prod.cost_price || 0)}" required />`}
               </div>` : ''}
             </div>
@@ -5908,7 +5909,7 @@ function renderCash() {
             <p class="muted-text" style="margin-bottom:14px;">Aucune session active. Saisissez le fond de caisse initial pour encaisser et générer votre rapport Z.</p>
             <form id="cash-open-form" class="form-stack">
               <div class="field">
-                <label>Fond de caisse initial (${esc(cur)})</label>
+                <label>Fond de caisse initial (${esc(currencyLabel(cur))})</label>
                 <input id="cash-opening-amount" data-field="openingAmount" type="number" step="0.01" min="0" value="50000" required />
               </div>
               <button type="submit" class="btn btn-primary">Ouvrir la caisse</button>
@@ -5977,7 +5978,7 @@ function renderCash() {
                       <input id="exp-cat" data-field="category" required placeholder="Fournitures / Glaçons" />
                     </div>
                     <div class="field">
-                      <label>Montant (${esc(cur)})</label>
+                      <label>Montant (${esc(currencyLabel(cur))})</label>
                       <input id="exp-amount" data-field="amount" type="number" step="0.01" min="0.01" required />
                     </div>
                   </div>
@@ -5993,7 +5994,7 @@ function renderCash() {
                 <div class="section-head"><h3>Clôturer la session de caisse (Comptage à l’aveugle)</h3></div>
                 <form id="cash-close-form" class="form-stack">
                   <div class="field">
-                    <label>Montant réel compté dans le tiroir (${esc(cur)})</label>
+                    <label>Montant réel compté dans le tiroir (${esc(currencyLabel(cur))})</label>
                     <input id="cash-actual-amount" data-field="actualAmount countedAmount" type="number" step="0.01" min="0" required value="" placeholder="Saisissez le montant physique compté en espèces" />
                   </div>
                   <p class="muted-text" style="font-size:12px;">

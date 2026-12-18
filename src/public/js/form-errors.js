@@ -32,7 +32,7 @@ let errorSeq = 0;
 
 const fmtNum = (v) => {
   const n = Number(v);
-  return Number.isFinite(n) ? n.toLocaleString('fr-FR', { maximumFractionDigits: 3 }) : String(v);
+  return Number.isFinite(n) ? n.toLocaleString('fr-FR', { maximumFractionDigits: 3 }).replace(/[\u202F\u2009]/g, '\u00A0') : String(v);
 };
 
 function isCheckable(el) {

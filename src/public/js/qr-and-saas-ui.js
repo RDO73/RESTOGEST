@@ -1,4 +1,4 @@
-import { apiFetch, esc, fmtDate, fmtMoney, getToken, phoneExample, showToast } from './api.js';
+import { apiFetch, currencyLabel, esc, fmtDate, fmtMoney, getToken, phoneExample, showToast } from './api.js';
 import { valueLabel } from './labels.js';
 import { renderIllustratedEmptyState, renderKdsWorkflowStripHtml } from './illustrations.js';
 import { describePlanOverages } from './plan-limits.js';
@@ -1750,8 +1750,8 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
                 ${hasOfficial
             ? `<div style="font-size:11px;color:#10b981;margin-top:2px;">✓ Tarif officiel local (${esc(selectedCountry.name)})</div>`
             : isEstimate
-              ? `<div style="font-size:11px;color:#f59e0b;margin-top:2px;">ℹ️ Estimation indicative (1 XOF ≈ ${esc(pInfo.exchangeRate)} ${esc(displayCurrency)}) — Tarif officiel local à confirmer (Réf. ${esc(fmtMoney(pInfo.referencePriceXof, 'XOF'))})</div>`
-              : `<div style="font-size:11px;color:#94a3b8;margin-top:2px;">Tarif de référence XOF (tarif local non encore configuré)</div>`
+              ? `<div style="font-size:11px;color:#f59e0b;margin-top:2px;">ℹ️ Estimation indicative (1 FCFA ≈ ${esc(pInfo.exchangeRate)} ${esc(currencyLabel(displayCurrency))}) — Tarif officiel local à confirmer (Réf. ${esc(fmtMoney(pInfo.referencePriceXof, 'XOF'))})</div>`
+              : `<div style="font-size:11px;color:#94a3b8;margin-top:2px;">Tarif de référence en FCFA (tarif local non encore configuré)</div>`
           }
                 ${setupFee > 0 ? `<div style="font-size:11px;color:#fdba74;margin-top:2px;">+ Frais d'installation initiale : ${esc(fmtMoney(setupFee, displayCurrency))}</div>` : '<div style="font-size:11px;color:#10b981;margin-top:2px;">✓ Installation & mise en service offertes</div>'}
               </div>
@@ -1854,7 +1854,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
         : safeAccounts
           .map(
             (ra) =>
-              `<div style="margin-top:6px;">• <strong>${esc(ra.account_label)}</strong> : <span class="mono">${esc(ra.merchant_number_or_iban)}</span> (${esc(ra.currency_code)})</div>`
+              `<div style="margin-top:6px;">• <strong>${esc(ra.account_label)}</strong> : <span class="mono">${esc(ra.merchant_number_or_iban)}</span> (${esc(currencyLabel(ra.currency_code))})</div>`
           )
           .join('');
     })()}
@@ -1976,12 +1976,12 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
         `Souscription SaaS • ${plan.name} (${selectedCountry.name})`,
         `<form id="form-saas-wizard" class="form-stack">
           <div class="summary-lines" id="wiz-summary-box">
-            <div class="summary-line"><span>1. Pays &amp; Devise</span><strong>${esc(selectedCountry.name)} (${esc(effectiveCurrency)})</strong></div>
+            <div class="summary-line"><span>1. Pays &amp; Devise</span><strong>${esc(selectedCountry.name)} (${esc(currencyLabel(effectiveCurrency))})</strong></div>
             <div class="summary-line"><span>2. Formule &amp; Périodicité</span><strong>${esc(plan.name)} • ${esc(cycle)}</strong></div>
             <div class="summary-line"><span>3. Prix du plan</span><span class="mono">${esc(fmtMoney(basePrice, effectiveCurrency))}</span></div>
             <div class="summary-line"><span>4. Frais d'installation</span><span class="mono">${esc(fmtMoney(setupFee, effectiveCurrency))}</span></div>
             <div class="summary-line" id="wiz-promo-discount-row" style="display:none;color:#10b981;"><span>5. Remise code promo (<span id="wiz-promo-code-badge"></span>)</span><span class="mono" id="wiz-promo-discount-val">-0</span></div>
-            <div class="summary-line"><span>Taxes / Frais supplémentaires</span><span class="mono">0 ${esc(effectiveCurrency)}</span></div>
+            <div class="summary-line"><span>Taxes / Frais supplémentaires</span><span class="mono">${esc(fmtMoney(0, effectiveCurrency))}</span></div>
             <div class="summary-line summary-total"><span>Total à payer</span><span class="mono" id="wiz-total-val">${esc(fmtMoney(total, effectiveCurrency))}</span></div>
           </div>
 
