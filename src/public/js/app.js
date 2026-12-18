@@ -242,6 +242,13 @@ function fmtBlind(val, cur) {
   return val === null || val === undefined ? 'Masqué avant clôture' : fmtMoney(val, cur);
 }
 
+/** Montant déduit (remises, dépenses, remboursements) : « -1 500 FCFA », mais « 0 FCFA » sans signe quand c'est zéro. */
+function fmtDeduction(val, cur) {
+  if (val === null || val === undefined) return fmtBlind(val, cur);
+  const amount = Math.abs(Number(val) || 0);
+  return fmtMoney(amount, cur) === fmtMoney(0, cur) ? fmtMoney(0, cur) : `-${fmtMoney(amount, cur)}`;
+}
+
 /**
  * Plafond de remise contrôlé dès la saisie (le serveur garde sa propre vérification) :
  * jamais plus que le sous-total ; sans « sales:discount_override », 10 % du sous-total au maximum.
@@ -5813,7 +5820,7 @@ function formatZReportText(session) {
     `Tickets validés : ${z.ticketsCount} (Annulés : ${z.cancelledCount})`,
     `Ventes brutes : ${fmtBlind(z.grossSales, cur)}`,
     ...(Number(z.deliveryFees || 0) > 0 ? [`Frais de livraison : ${fmtMoney(z.deliveryFees, cur)}`] : []),
-    `Remises accordées : -${fmtMoney(z.totalDiscounts, cur)}`,
+    `Remises accordées : ${fmtDeduction(z.totalDiscounts, cur)}`,
     `Chiffre d'affaires NET : ${fmtBlind(z.netSales, cur)}`,
     '--------------------------------',
     'VENTILATION PAR MOYEN DE PAIEMENT :',
@@ -5826,8 +5833,8 @@ function formatZReportText(session) {
     `Total Encaissé : ${fmtBlind(z.totalCollected, cur)}`,
     '--------------------------------',
     `Fond initial : ${fmtMoney(z.openingAmount, cur)}`,
-    `Dépenses sorties caisse : -${fmtMoney(z.totalExpenses, cur)}`,
-    `Remboursements espèces : -${fmtMoney(z.cashRefunds, cur)}`,
+    `Dépenses sorties caisse : ${fmtDeduction(z.totalExpenses, cur)}`,
+    `Remboursements espèces : ${fmtDeduction(z.cashRefunds, cur)}`,
     `Solde théorique tiroir : ${fmtBlind(z.expectedCashInDrawer, cur)}`,
     ...(z.actualClosingAmount !== null ? [`Montant réel compté : ${fmtMoney(z.actualClosingAmount, cur)}`] : []),
     ...(z.differenceAmount !== null ? [`ÉCART DE CAISSE : ${fmtMoney(z.differenceAmount, cur)}`] : []),
@@ -5858,7 +5865,7 @@ function openZReportModal(session) {
         <div style="display:flex;justify-content:space-between;"><span>Tickets validés / annulés</span><span>${z.ticketsCount} / ${z.cancelledCount}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Chiffre d'affaires NET</span><strong>${esc(fmtBlind(z.netSales, cur))}</strong></div>
         ${Number(z.deliveryFees || 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Dont frais de livraison</span><span>${esc(fmtMoney(z.deliveryFees, cur))}</span></div>` : ''}
-        <div style="display:flex;justify-content:space-between;"><span>Remises accordées</span><span>-${esc(fmtMoney(z.totalDiscounts, cur))}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Remises accordées</span><span>${esc(fmtDeduction(z.totalDiscounts, cur))}</span></div>
         <hr/>
         <div><strong>Ventilation par moyen de paiement :</strong></div>
         <div style="display:flex;justify-content:space-between;"><span>Espèces</span><span>${esc(fmtBlind(pb.especes, cur))}</span></div>
@@ -5869,7 +5876,7 @@ function openZReportModal(session) {
         <div style="display:flex;justify-content:space-between;font-weight:700;margin-top:4px;"><span>TOTAL ENCAISSÉ</span><span>${esc(fmtBlind(z.totalCollected, cur))}</span></div>
         <hr/>
         <div style="display:flex;justify-content:space-between;"><span>Fond initial</span><span>${esc(fmtMoney(z.openingAmount, cur))}</span></div>
-        <div style="display:flex;justify-content:space-between;"><span>Dépenses / Remb. cash</span><span>-${esc(fmtMoney(z.totalExpenses + z.cashRefunds, cur))}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Dépenses / Remb. cash</span><span>${esc(fmtDeduction(Number(z.totalExpenses || 0) + Number(z.cashRefunds || 0), cur))}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Solde théorique tiroir</span><strong>${esc(fmtBlind(z.expectedCashInDrawer, cur))}</strong></div>
         ${z.actualClosingAmount !== null ? `<div style="display:flex;justify-content:space-between;"><span>Montant compté</span><span>${esc(fmtMoney(z.actualClosingAmount, cur))}</span></div>` : ''}
         ${z.differenceAmount !== null ? `<div style="display:flex;justify-content:space-between;font-weight:700;"><span>ÉCART DE CAISSE</span><span>${esc(fmtMoney(z.differenceAmount, cur))}</span></div>` : ''}

@@ -603,6 +603,14 @@ describe('AVG — comptage à l’aveugle : aucun montant théorique de caisse p
     expect(src).toMatch(/Solde théorique tiroir : \$\{fmtBlind\(z\.expectedCashInDrawer, cur\)\}/);
     expect(src).not.toMatch(/fmtMoney\(z\.expectedCashInDrawer/);
   });
+
+  it('rapport Z : un montant déduit nul s’écrit « 0 », jamais « -0 »', () => {
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/public/js/app.js'), 'utf8');
+    expect(src).toMatch(/Remises accordées : \$\{fmtDeduction\(z\.totalDiscounts, cur\)\}/);
+    expect(src).toMatch(/Dépenses sorties caisse : \$\{fmtDeduction\(z\.totalExpenses, cur\)\}/);
+    expect(src).toMatch(/Remboursements espèces : \$\{fmtDeduction\(z\.cashRefunds, cur\)\}/);
+    expect(src).not.toMatch(/-\$\{(esc\()?fmtMoney\(z\./);
+  });
 });
 
 describe('ABO — l’abonnement ne concerne que le propriétaire', () => {
