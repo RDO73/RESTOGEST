@@ -4682,7 +4682,7 @@ function openStarterPacksModal() {
   openModal(
     'Packs Catalogue de démarrage (exemples modifiables)',
     `<div class="form-stack">
-      <p class="muted-text" style="margin:0;">Choisissez un pack métier pour pré-remplir rapidement votre carte en <strong>${esc(cur)}</strong>. Tous les prix et libellés sont des exemples modifiables à tout moment ; les produits déjà présents ne seront pas dupliqués.</p>
+      <p class="muted-text" style="margin:0;">Choisissez un pack métier pour pré-remplir rapidement votre carte en <strong>${esc(currencyLabel(cur))}</strong>. Tous les prix et libellés sont des exemples modifiables à tout moment ; les produits déjà présents ne seront pas dupliqués.</p>
       ${STARTER_CATALOG_PACKS.map(
         (pack) => `
         <div class="card" style="padding:12px;margin:0;border:1px solid var(--border);">

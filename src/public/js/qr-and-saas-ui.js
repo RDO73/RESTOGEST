@@ -1647,7 +1647,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
         <p style="margin:0;color:#cbd5e1;font-size:13px;">
           Établissement : <strong>${esc(state.company?.name || 'Mon Établissement')}</strong>
           • Pays : <strong>${esc(selectedCountry.name)} (${esc(activeCountryCode)})</strong>
-          • Devise : <strong>${esc(selectedCountry.currency_code || cur)}</strong>
+          • Devise : <strong>${esc(currencyLabel(selectedCountry.currency_code || cur))}</strong>
           • Jours restants : <strong>${sub?.daysRemaining ?? 14} j</strong>
           ${sub?.current_period_end ? ` • Échéance : ${esc(fmtDate(sub.current_period_end))}` : ''}
         </p>
@@ -1826,14 +1826,15 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
                 ${countries
       .map(
         (c) =>
-          `<option value="${esc(c.code)}" data-currency="${esc(c.currency_code)}" ${activeCountryCode === c.code ? 'selected' : ''}>${esc(c.name)} (${esc(c.currency_code)} • ${esc(c.dial_code)})</option>`
+          `<option value="${esc(c.code)}" data-currency="${esc(c.currency_code)}" ${activeCountryCode === c.code ? 'selected' : ''}>${esc(c.name)} (${esc(currencyLabel(c.currency_code))} • ${esc(c.dial_code)})</option>`
       )
       .join('')}
               </select>
             </div>
             <div class="field">
               <label>Devise officielle associée</label>
-              <input id="scs-currency" data-field="currency" readonly value="${esc(selectedCountry.currency_code || cur)}" />
+              <input id="scs-currency-label" readonly value="${esc(currencyLabel(selectedCountry.currency_code || cur))}" />
+              <input id="scs-currency" data-field="currency" type="hidden" value="${esc(selectedCountry.currency_code || cur)}" />
             </div>
           </div>
           <div class="field">
@@ -1882,6 +1883,8 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
     const curInp = document.getElementById('scs-currency');
     if (curInp && opt?.dataset?.currency) {
       curInp.value = opt.dataset.currency;
+      const labelInp = document.getElementById('scs-currency-label');
+      if (labelInp) labelInp.value = currencyLabel(opt.dataset.currency);
     }
   });
 
@@ -2174,7 +2177,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
         <div>
           <h3 style="margin:0;">🏦 Finances MyRestoGest — Pilotage Multi-Devises &amp; Marché Africain</h3>
           <p class="muted-text" style="margin:4px 0 0;font-size:12px;">
-            Séparation comptable stricte : chaque devise est suivie séparément (aucune addition brute XOF + GNF + NGN).
+            Séparation comptable stricte : chaque devise est suivie séparément (aucune addition brute FCFA + GNF + NGN).
           </p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -2196,7 +2199,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
 
     <div class="kpi-grid">
       <div class="card kpi-card">
-        <div class="kpi-label">Estimation Consolidée (${esc(reportingEst.reportingCurrency || 'XOF')})</div>
+        <div class="kpi-label">Estimation Consolidée (${esc(currencyLabel(reportingEst.reportingCurrency || 'XOF'))})</div>
         <div class="kpi-value" style="color:var(--success)">${esc(fmtMoney(reportingEst.consolidatedGross || 0, reportingEst.reportingCurrency || 'XOF'))}</div>
         <div class="kpi-foot">⚠️ Conversion indicative de reporting • Net : ${esc(fmtMoney(reportingEst.consolidatedNetExpected || 0, reportingEst.reportingCurrency || 'XOF'))}</div>
       </div>
@@ -2218,7 +2221,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
       : totalsByCurrency
         .map(
           (t) =>
-            `<div><strong>${esc(t.currency)}</strong> : ${esc(fmtMoney(t.grossConfirmed, t.currency))} <span class="muted-text">(Net ${esc(fmtMoney(t.netExpected, t.currency))})</span></div>`
+            `<div><strong>${esc(currencyLabel(t.currency))}</strong> : ${esc(fmtMoney(t.grossConfirmed, t.currency))} <span class="muted-text">(Net ${esc(fmtMoney(t.netExpected, t.currency))})</span></div>`
         )
         .join('')
     }
@@ -2258,7 +2261,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
           .map(
             (rc) => `<tr>
                               <td><strong>${esc(rc.country_name)} (${esc(rc.country_code)})</strong></td>
-                              <td>${esc(rc.currency)}</td>
+                              <td>${esc(currencyLabel(rc.currency))}</td>
                               <td class="mono">${rc.confirmed_count}</td>
                               <td class="mono">${esc(fmtMoney(rc.gross_confirmed, rc.currency))}</td>
                               <td class="mono">${esc(fmtMoney(rc.net_expected, rc.currency))}</td>
@@ -2347,7 +2350,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
         .map(
           (s) => `<tr>
                         <td><strong>${esc(s.company_name)}</strong></td>
-                        <td>${esc(s.country_code || 'SN')} (${esc(s.company_currency || 'XOF')})</td>
+                        <td>${esc(s.country_code || 'SN')} (${esc(currencyLabel(s.company_currency || 'XOF'))})</td>
                         <td>${esc(s.plan_name || s.plan_code)} (${esc(s.billing_period)})</td>
                         <td>${statusBadge(s.status)}</td>
                         <td>${esc(fmtDate(s.current_period_end))}</td>
@@ -2377,12 +2380,12 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                   <div class="field">
                     <label>Pays</label>
                     <select id="cp-country" data-field="countryCode">
-                      ${countries.map((c) => `<option value="${esc(c.code)}" data-cur="${esc(c.currency_code)}">${esc(c.name)} (${esc(c.currency_code)})</option>`).join('')}
+                      ${countries.map((c) => `<option value="${esc(c.code)}" data-cur="${esc(c.currency_code)}">${esc(c.name)} (${esc(currencyLabel(c.currency_code))})</option>`).join('')}
                     </select>
                   </div>
                   <div class="field">
                     <label>Devise</label>
-                    <input id="cp-currency" data-field="currencyCode" required value="XOF" />
+                    <select id="cp-currency" data-field="currencyCode" required><option value="XOF">FCFA</option><option value="GNF">GNF</option></select>
                   </div>
                 </div>
                 <div class="field-row">
@@ -2440,7 +2443,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
             </div>
 
             <div class="card">
-              <div class="section-head"><h3>Taux de Change Indicatifs (Base XOF)</h3></div>
+              <div class="section-head"><h3>Taux de Change Indicatifs (Base FCFA)</h3></div>
               <form id="form-sa-exchange-rate" class="form-stack">
                 <div class="field-row">
                   <div class="field">
@@ -2448,7 +2451,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                     <input id="er-target" data-field="targetCurrency" required placeholder="GNF, NGN, GHS, KES..." />
                   </div>
                   <div class="field">
-                    <label>Taux (1 XOF = ?)</label>
+                    <label>Taux (1 FCFA = ?)</label>
                     <input id="er-rate" data-field="rate" type="number" step="0.000001" min="0.000001" required placeholder="15" />
                   </div>
                 </div>
@@ -2468,7 +2471,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                       ${exchangeRates
         .map(
           (er) => `<tr>
-                            <td class="mono"><strong>${esc(er.base_currency)} → ${esc(er.target_currency)}</strong></td>
+                            <td class="mono"><strong>${esc(currencyLabel(er.base_currency))} → ${esc(currencyLabel(er.target_currency))}</strong></td>
                             <td class="mono">${esc(er.rate)}</td>
                             <td>${esc(er.source)}</td>
                             <td>${esc(fmtDate(er.updated_at))}</td>
@@ -2497,7 +2500,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                     ${receptionAccounts
         .map(
           (ra) => `<tr>
-                          <td><strong>${esc(ra.country_code)}</strong> (${esc(ra.currency_code)})</td>
+                          <td><strong>${esc(ra.country_code)}</strong> (${esc(currencyLabel(ra.currency_code))})</td>
                           <td>${esc(ra.account_label)}</td>
                           <td class="mono"><strong>${esc(ra.merchant_number_or_iban)}</strong></td>
                           <td><span class="status-pill status-pending">${esc(ra.verification_status)}</span></td>
@@ -2518,7 +2521,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                   </div>
                   <div class="field">
                     <label>Devise</label>
-                    <input id="ra-currency" data-field="currencyCode" required value="XOF" />
+                    <select id="ra-currency" data-field="currencyCode" required><option value="XOF">FCFA</option><option value="GNF">GNF</option></select>
                   </div>
                 </div>
                 <div class="field-row">
@@ -2584,7 +2587,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                 </div>
                 <div class="field">
                   <label>Devise</label>
-                  <input id="po-currency" data-field="currency" required value="XOF" />
+                  <select id="po-currency" data-field="currency" required><option value="XOF">FCFA</option><option value="GNF">GNF</option></select>
                 </div>
               </div>
               <div class="field-row">

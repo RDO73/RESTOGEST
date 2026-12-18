@@ -253,7 +253,7 @@ export async function computeConsolidatedMultiCurrencyFinances(
     });
   }
 
-  const targetRateInfo = rateFromXof.get(reportingCurrency) || { rate: 1, source: 'Parité XOF', updatedAt: new Date().toISOString() };
+  const targetRateInfo = rateFromXof.get(reportingCurrency) || { rate: 1, source: 'Parité FCFA', updatedAt: new Date().toISOString() };
 
   let consolidatedGross = 0;
   let consolidatedNetExpected = 0;

@@ -1,4 +1,4 @@
-import { esc, fmtDate, fmtMoney, showToast } from '/js/api.js';
+import { currencyLabel, esc, fmtDate, fmtMoney, showToast } from '/js/api.js';
 import '/js/form-errors.js';
 import { setPasswordVisibility } from '/js/password-toggle.js';
 import {
@@ -397,7 +397,7 @@ async function loadDashboard() {
     if (!r) return '';
     return `
       <div class="card">
-        <div class="kpi-label">${cur === 'GNF' ? '🇬🇳 Guinée' : '🇸🇳 Sénégal'} · ${cur}</div>
+        <div class="kpi-label">${cur === 'GNF' ? '🇬🇳 Guinée' : '🇸🇳 Sénégal'} · ${currencyLabel(cur)}</div>
         <div class="pa-kpi-value">${esc(fmtMoney(r.validated, cur))}</div>
         <div class="pa-kpi-line"><span>Paiements validés</span><strong>${r.validatedCount}</strong></div>
         <div class="pa-kpi-line"><span>Remboursés</span><strong>${esc(fmtMoney(r.refunded, cur))}</strong></div>
@@ -624,7 +624,7 @@ function demoSection() {
           <div class="field">
             <label for="demo-country">Pays et devise</label>
             <select id="demo-country" data-field="countryCode">
-              <option value="SN">🇸🇳 Sénégal (XOF)</option>
+              <option value="SN">🇸🇳 Sénégal (FCFA)</option>
               <option value="GN">🇬🇳 Guinée (GNF)</option>
             </select>
           </div>
@@ -737,7 +737,7 @@ function renderSheet(root, d) {
         <h2 style="margin:0;font-size:20px;overflow-wrap:anywhere;">${esc(e.name)}</h2>
         ${categoryPill(sub.category)}
       </div>
-      <div class="pa-meta" style="margin-top:4px;">${flag(e.countryCode)} ${countryName(e.countryCode)} · ${esc(e.businessType || 'restaurant')} · ${esc(e.currency)} · inscrit le ${esc(fmtDay(e.createdAt))}</div>
+      <div class="pa-meta" style="margin-top:4px;">${flag(e.countryCode)} ${countryName(e.countryCode)} · ${esc(e.businessType || 'restaurant')} · ${esc(currencyLabel(e.currency))} · inscrit le ${esc(fmtDay(e.createdAt))}</div>
       <div style="margin-top:6px;font-weight:600;">${sub.rawStatus === 'trial' ? 'Essai' : 'Formule'} ${esc(planLabel(sub.planCode))} ${esc(periodLabel(sub.billingPeriod))} · ${endLabel}</div>
       ${isSecondary ? `<div class="pa-notice" style="margin-top:10px;">Site rattaché à un autre établissement : l’abonnement se gère sur l’<button type="button" class="pa-link" data-pa-open-client="${esc(e.parentCompanyId)}">établissement principal</button>.</div>` : ''}
     </section>
@@ -1001,7 +1001,7 @@ async function loadTarifs() {
             .map(
               (ra) => `<div class="pa-card-item">
                 <div class="pa-row"><strong>${flag(ra.country_code)} ${esc(ra.account_label)}</strong><span class="status-pill ${ra.is_active ? 'status-open' : 'status-closed'}">${ra.is_active ? 'Actif' : 'Inactif'}</span></div>
-                <div class="pa-meta mono">${esc(ra.merchant_number_or_iban)} · ${esc(ra.currency_code)}</div>
+                <div class="pa-meta mono">${esc(ra.merchant_number_or_iban)} · ${esc(currencyLabel(ra.currency_code))}</div>
               </div>`
             )
             .join('')
@@ -1015,7 +1015,7 @@ async function loadTarifs() {
           <form id="form-sa-exchange-rate" class="form-stack" style="margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid var(--border);">
             <div class="field-row">
               <div class="field">
-                <label for="sa-fx-rate">Taux 1 XOF → GNF</label>
+                <label for="sa-fx-rate">Taux 1 FCFA → GNF</label>
                 <input id="sa-fx-rate" data-field="rate" type="number" step="0.01" min="0.01" required value="${esc(String(mc.exchangeRates?.find((r) => r.base_currency === 'XOF' && r.target_currency === 'GNF')?.rate || 15))}" />
               </div>
               <div class="field">
@@ -1023,14 +1023,14 @@ async function loadTarifs() {
                 <input id="sa-fx-source" data-field="source" type="text" required value="Référence Super-Admin" />
               </div>
             </div>
-            <button type="submit" class="btn btn-outline btn-sm">Mettre à jour le taux XOF → GNF</button>
+            <button type="submit" class="btn btn-outline btn-sm">Mettre à jour le taux FCFA → GNF</button>
           </form>
           <form id="form-sa-country-price" class="form-stack">
             <div class="field-row">
               <div class="field">
                 <label for="sa-cp-country">Pays</label>
                 <select id="sa-cp-country" data-field="countryCode">
-                  <option value="SN">🇸🇳 Sénégal (XOF)</option>
+                  <option value="SN">🇸🇳 Sénégal (FCFA)</option>
                   <option value="GN">🇬🇳 Guinée (GNF)</option>
                 </select>
               </div>
@@ -1058,7 +1058,7 @@ async function loadTarifs() {
       const rate = Number(document.getElementById('sa-fx-rate').value);
       const source = document.getElementById('sa-fx-source').value.trim();
       await saFetch('/api/admin/finance/exchange-rates', { method: 'PUT', body: { baseCurrency: 'XOF', targetCurrency: 'GNF', rate, source } });
-      showToast(`Taux mis à jour : 1 XOF = ${rate} GNF`, 'success');
+      showToast(`Taux mis à jour : 1 FCFA = ${rate} GNF`, 'success');
       await loadTarifs();
     } catch (err) {
       reportError(err);
@@ -1075,7 +1075,7 @@ async function loadTarifs() {
         method: 'PUT',
         body: { countryCode, planCode, billingPeriod: 'monthly', referencePrice: localPrice, localPrice, currencyCode, setupFee: 0 },
       });
-      showToast(`Tarif ${planLabel(planCode)} (${countryCode}) mis à jour : ${localPrice} ${currencyCode}`, 'success');
+      showToast(`Tarif ${planLabel(planCode)} (${countryCode}) mis à jour : ${localPrice} ${currencyLabel(currencyCode)}`, 'success');
       await loadTarifs();
     } catch (err) {
       reportError(err);
