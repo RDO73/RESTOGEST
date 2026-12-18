@@ -549,7 +549,10 @@ describe('AVG — comptage à l’aveugle : aucun montant théorique de caisse p
     const mgr = (await api('/api/cash/sessions/current', { token: manager.token })).body.data;
     expect(mgr.metrics.theoreticalCashInDrawer).toBeNull();
     expect(mgr.zReport.expectedCashInDrawer).toBeNull();
-    expect(mgr.blindCount).toBeUndefined();
+    // Lot C : le gérant voit exactement ce que voit le caissier (espèces, total encaissé, ventes masqués).
+    expect(mgr.blindCount).toBe(true);
+    expect(mgr.zReport.totalCollected).toBeNull();
+    expect(mgr.zReport.paymentBreakdown.especes).toBeNull();
     const ownDetail = (await api(`/api/cash/sessions/${own.id}`, { token: ownerA })).body.data;
     expect(ownDetail.zReport.expectedCashInDrawer).toBeNull();
     expect(ownDetail.metrics.theoreticalCashInDrawer).toBeNull();

@@ -78,19 +78,19 @@ cashRouter.use(requireAuth);
 /**
  * Comptage à l'aveugle : avant la clôture, PERSONNE ne reçoit le solde théorique du tiroir (correction
  * après lot B : il fuyait dans le texte WhatsApp / e-mail / export du Z en cours et dans l'en-tête).
- * L'espace employé ne reçoit pas non plus les totaux qui permettent de le recalculer (espèces encaissées,
- * total encaissé, ventes de la session). Après la clôture, le rapport Z complet est rendu à tous.
+ * Seul le propriétaire (dans son espace) reçoit les totaux de la session. Tous les autres — gérant compris
+ * (lot C), caissier, espace employé — ne reçoivent pas les totaux qui permettent de le recalculer (espèces
+ * encaissées, total encaissé, ventes de la session). Après la clôture, le rapport Z complet est rendu à tous.
  */
 export function applyBlindCount<T extends Record<string, any> | null>(
-  auth: { space?: string; permissions?: any } | undefined,
+  auth: { space?: string; permissions?: any; role?: string } | undefined,
   session: T
 ): T {
-  const space = auth?.space ?? resolveSpace(auth?.permissions);
   if (!session || session.status !== 'open') return session;
   // Comptage à l'aveugle, pour TOUS les rôles : tant que la caisse est ouverte, le solde théorique
   // du tiroir ne quitte jamais le serveur (écran, en-tête, WhatsApp, e-mail, impression, export).
   // Il apparaît sur le rapport Z une fois la caisse clôturée.
-  if (space !== 'staff') {
+  if (canSeeDrawerAmount(auth)) {
     const owner: Record<string, any> = { ...session, expectedHidden: true, expected_closing_amount: null };
     if (owner.metrics) owner.metrics = { ...owner.metrics, theoreticalCashInDrawer: null, pendingCashInDrawer: null };
     if (owner.zReport) owner.zReport = { ...owner.zReport, expectedCashInDrawer: null };
