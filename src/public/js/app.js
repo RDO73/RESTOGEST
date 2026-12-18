@@ -5328,6 +5328,27 @@ function bindInventory() {
 }
 
 // ---------------- 5. ACHATS & FOURNISSEURS ----------------
+// Lot B : type visible dans les achats (matière première, boisson / produit revendu).
+function purchaseItemTypeHtml(it) {
+  const prod = state.products.find((p) => p.id === it.product_id);
+  const type = it.product_type || prod?.product_type;
+  if (!type) return '';
+  return `<div class="muted-text" style="font-size:11px;">${esc(type === 'finished_good' ? 'Boisson / produit revendu' : productTypeLabel(type))}</div>`;
+}
+
+function purchaseProductOptionsHtml() {
+  const list = state.products.filter((p) => p.inventory_tracking === 'direct' && p.is_active !== false);
+  const groups = [
+    ['Matières premières', list.filter((p) => p.product_type === 'raw_material')],
+    ['Préparations intermédiaires', list.filter((p) => p.product_type === 'semi_finished')],
+    ['Boissons et produits revendus en l’état', list.filter((p) => p.product_type !== 'raw_material' && p.product_type !== 'semi_finished')],
+  ];
+  return groups
+    .filter(([, items]) => items.length)
+    .map(([label, items]) => `<optgroup label="${esc(label)}">${items.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(unitLabel(p.unit))})</option>`).join('')}</optgroup>`)
+    .join('');
+}
+
 function renderPurchases() {
   const cur = CURRENCY();
   const sub = state.subtabs.purchases;
@@ -5410,8 +5431,8 @@ function renderPurchases() {
           : ap.items
             .map(
               (it) => `<tr>
-                                      <td data-label="Produit"><strong>${esc(it.product_name)}</strong></td>
-                                      <td data-label="Qté" class="mono">${esc(fmtQty(it.quantity))} ${esc(it.unit)}</td>
+                                      <td data-label="Produit"><strong>${esc(it.product_name)}</strong>${purchaseItemTypeHtml(it)}</td>
+                                      <td data-label="Qté" class="mono">${esc(fmtQty(it.quantity))} ${esc(unitLabel(it.unit))}</td>
                                       <td data-label="Coût unit." class="mono">${esc(fmtMoney(it.unit_cost, cur))}</td>
                                       <td data-label="Sous-total" class="mono">${esc(fmtMoney(it.subtotal, cur))}</td>
                                       <td data-label="Action">${ap.status === 'ordered' || ap.status === 'draft'
@@ -5432,10 +5453,7 @@ function renderPurchases() {
                               <label>Ajouter un article</label>
                               <select id="purch-item-prod" data-field="productId" required>
                                 <option value="">Choisir un produit...</option>
-                                ${state.products
-            .filter((p) => p.inventory_tracking === 'direct')
-            .map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.unit)})</option>`)
-            .join('')}
+                                ${purchaseProductOptionsHtml()}
                               </select>
                             </div>
                             <div class="field-row">
@@ -5675,17 +5693,26 @@ function bindPurchases() {
     });
   });
 
-  document.getElementById('btn-cancel-purch')?.addEventListener('click', async () => {
-    try {
-      await apiFetch(`/api/purchases/${state.activePurchase.id}/cancel`, {
-        method: 'POST',
-        body: { reason: 'Annulé depuis interface web' },
-      });
-      showToast('Commande annulée', 'success');
-      await refreshAllData();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
+  // Lot B : annulation confirmée, puis message de résultat (avec la référence de la commande).
+  document.getElementById('btn-cancel-purch')?.addEventListener('click', () => {
+    const purchase = state.activePurchase;
+    if (!purchase) return;
+    const ref = purchase.reference || 'sans référence';
+    confirmActionModal({
+      title: 'Annuler la commande',
+      message: `Annuler la commande ${ref} ? Elle ne pourra plus être réceptionnée. Aucun stock n’est modifié.`,
+      confirmLabel: 'Oui, annuler la commande',
+      variant: 'danger',
+      onConfirm: async () => {
+        await apiFetch(`/api/purchases/${purchase.id}/cancel`, {
+          method: 'POST',
+          body: { reason: 'Annulé depuis interface web' },
+        });
+        closeModal();
+        showToast(`Commande ${ref} annulée.`, 'success');
+        await refreshAllData();
+      },
+    });
   });
 }
 
