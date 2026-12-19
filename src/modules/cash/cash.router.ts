@@ -351,7 +351,9 @@ cashRouter.get('/sessions/current/drawer', guard.owner({ readOnly: 'not-applicab
       return {
         sessionId: sRes.rows[0].id,
         openingAmount: computed.openingAmount,
-        expectedCashInDrawer: computed.metrics.theoreticalCashInDrawer,
+        // Même chiffre que le message de refus d'une dépense ou d'un remboursement (« Il y a … dans la
+        // caisse ») : jamais en dessous de 0. Affichage seulement, aucune donnée modifiée.
+        expectedCashInDrawer: Math.max(0, Number(computed.metrics.theoreticalCashInDrawer) || 0),
         asOf: new Date().toISOString(),
       };
     });
