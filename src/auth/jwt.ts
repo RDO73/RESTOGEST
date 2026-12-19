@@ -37,6 +37,17 @@ export interface VerifiedSession extends TokenPayload {
 export const SESSION_COOKIE_NAME = 'restogest_session';
 export const CSRF_COOKIE_NAME = 'restogest_csrf';
 
+/**
+ * Connexion restaurant (décision du 19/12/2026) : 30 jours sur le même appareil, prolongés à chaque jour
+ * d'utilisation ; fin automatique après 30 jours sans aucune utilisation. Les coupures immédiates
+ * (déconnexion, mot de passe, employé suspendu ou modifié, compte désactivé, Super-Admin) restent.
+ * La démo partagée garde la durée par défaut (24 h). Le Super-Admin a son propre système, inchangé.
+ */
+export const RESTAURANT_SESSION_DAYS = 30;
+export const RESTAURANT_SESSION_MS = RESTAURANT_SESSION_DAYS * 24 * 60 * 60 * 1000;
+/** Prolongation au plus une fois par jour d'utilisation (la fin est repoussée à « maintenant + 30 jours »). */
+export const RESTAURANT_SESSION_RENEW_AFTER_MS = 24 * 60 * 60 * 1000;
+
 const revokedTokenHashes = new Set<string>();
 
 /**
@@ -81,35 +92,51 @@ export function clearInMemoryRevocationForTests(tokenHash?: string): void {
   else revokedTokenHashes.clear();
 }
 
-export function getSessionCookieOptions() {
+export function getSessionCookieOptions(maxAgeMs?: number) {
   return {
     path: '/',
     sameSite: 'strict' as const,
     httpOnly: true,
     secure: isSecureCookieEnv(),
-    maxAge: parseExpiresInToMs(config.jwt.expiresIn),
+    maxAge: maxAgeMs ?? parseExpiresInToMs(config.jwt.expiresIn),
   };
 }
 
-export function getCsrfCookieOptions() {
+export function getCsrfCookieOptions(maxAgeMs?: number) {
   return {
     path: '/',
     sameSite: 'strict' as const,
     httpOnly: false,
     secure: isSecureCookieEnv(),
-    maxAge: parseExpiresInToMs(config.jwt.expiresIn),
+    maxAge: maxAgeMs ?? parseExpiresInToMs(config.jwt.expiresIn),
   };
 }
 
-export function setCsrfCookie(res: Response): string {
+export function setCsrfCookie(res: Response, maxAgeMs?: number): string {
   const csrfToken = crypto.randomBytes(32).toString('hex');
-  res.cookie(CSRF_COOKIE_NAME, csrfToken, getCsrfCookieOptions());
+  res.cookie(CSRF_COOKIE_NAME, csrfToken, getCsrfCookieOptions(maxAgeMs));
   return csrfToken;
 }
 
-export function setSessionCookie(res: Response, token: string): void {
-  res.cookie(SESSION_COOKIE_NAME, token, getSessionCookieOptions());
-  setCsrfCookie(res);
+/** maxAgeMs : durée du cookie (connexion restaurant : RESTAURANT_SESSION_MS ; sinon durée par défaut). */
+export function setSessionCookie(res: Response, token: string, maxAgeMs?: number): void {
+  res.cookie(SESSION_COOKIE_NAME, token, getSessionCookieOptions(maxAgeMs));
+  setCsrfCookie(res, maxAgeMs);
+}
+
+/**
+ * Prolongation d'une connexion restaurant : nouveau jeton (même identifiant de session, donc même
+ * ligne en base) valable 30 jours, cookies renouvelés pour 30 jours. Le jeton CSRF garde sa valeur,
+ * pour ne pas faire échouer les requêtes de l'écran déjà parties.
+ */
+export function renewRestaurantSessionCookies(res: Response, token: string, csrfValue: string | null): string {
+  const decoded = jwt.verify(token, config.jwt.secret, { algorithms: ['HS256'] }) as Record<string, unknown>;
+  const { iat: _iat, exp: _exp, nbf: _nbf, ...payload } = decoded;
+  const renewed = jwt.sign(payload, config.jwt.secret, { algorithm: 'HS256', expiresIn: `${RESTAURANT_SESSION_DAYS}d` });
+  res.cookie(SESSION_COOKIE_NAME, renewed, getSessionCookieOptions(RESTAURANT_SESSION_MS));
+  if (csrfValue) res.cookie(CSRF_COOKIE_NAME, csrfValue, getCsrfCookieOptions(RESTAURANT_SESSION_MS));
+  else setCsrfCookie(res, RESTAURANT_SESSION_MS);
+  return renewed;
 }
 
 export function clearSessionCookie(res: Response): void {
@@ -157,7 +184,8 @@ export function verifyCsrfTokenMatch(headerToken: string | undefined, cookieToke
 export function generateSessionToken(
   userId: string,
   companyId: string,
-  meta?: Partial<Omit<TokenPayload, 'userId' | 'companyId' | 'jti'>>
+  meta?: Partial<Omit<TokenPayload, 'userId' | 'companyId' | 'jti'>>,
+  opts?: { expiresIn?: string }
 ): { token: string; jti: string; tokenHash: string } {
   const jti = crypto.randomUUID();
   const payload: TokenPayload = {
@@ -178,7 +206,7 @@ export function generateSessionToken(
 
   const token = jwt.sign(payload, config.jwt.secret, {
     algorithm: 'HS256',
-    expiresIn: config.jwt.expiresIn as any,
+    expiresIn: (opts?.expiresIn || config.jwt.expiresIn) as any,
   });
   const tokenHash = hashJti(jti);
   return { token, jti, tokenHash };

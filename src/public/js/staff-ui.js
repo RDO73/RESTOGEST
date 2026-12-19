@@ -180,6 +180,7 @@ const AUDIT_ACTION_LABELS = {
   'session.switched': 'Changement d’établissement',
   // Étape 3
   'auth.password_changed': 'Mot de passe changé',
+  'auth.all_devices_logged_out': 'Tous les appareils déconnectés',
   'sessions.revoked_all': 'Déconnexion de toutes les sessions',
   'sale.cancelled': 'Vente annulée',
   'sale.refunded': 'Vente remboursée',

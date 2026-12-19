@@ -35,6 +35,7 @@ import {
   clearSessionCookie,
   generateSessionToken,
   markTokenRevoked,
+  RESTAURANT_SESSION_MS,
   setSessionCookie,
 } from '../../auth/jwt.js';
 import { requireAuth } from '../../middlewares/auth-middleware.js';
@@ -314,16 +315,16 @@ authRouter.post('/register', guard.public('inscription d’un nouvel établissem
       businessType: data.businessType,
       currency: resolvedCurrency,
       isDemo: false,
-    });
+    }, { expiresIn: '30d' });
 
     // Insertion du token_hash dans user_sessions via adminPool
     await adminPool.query(
       `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at, last_seen_at, user_agent_short, ip_hash, device_label)
-       VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours', NOW(), $4, public.app_ip_hash($5), $6)`,
+       VALUES ($1, $2, $3, NOW() + INTERVAL '30 days', NOW(), $4, public.app_ip_hash($5), $6)`,
       [user_id, company_id, session.tokenHash, ...restaurantSessionDevice(req)]
     );
 
-    setSessionCookie(res, session.token);
+    setSessionCookie(res, session.token, RESTAURANT_SESSION_MS);
 
     res.status(201).json({
       success: true,
@@ -449,12 +450,12 @@ authRouter.post('/login', guard.public('connexion (limitation de débit)'), chec
       businessType: targetCompany.business_type,
       currency: targetCompany.currency,
       isDemo,
-    });
+    }, isDemo ? undefined : { expiresIn: '30d' });
 
     await adminPool.query(
       `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at, last_seen_at, user_agent_short, ip_hash, device_label)
-       VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours', NOW(), $4, public.app_ip_hash($5), $6)`,
-      [user.id, targetCompanyId, session.tokenHash, ...restaurantSessionDevice(req)]
+       VALUES ($1, $2, $3, NOW() + ($7::text)::interval, NOW(), $4, public.app_ip_hash($5), $6)`,
+      [user.id, targetCompanyId, session.tokenHash, ...restaurantSessionDevice(req), isDemo ? '24 hours' : '30 days']
     );
 
     try {
@@ -467,7 +468,7 @@ authRouter.post('/login', guard.public('connexion (limitation de débit)'), chec
       // non-blocking
     }
 
-    setSessionCookie(res, session.token);
+    setSessionCookie(res, session.token, isDemo ? undefined : RESTAURANT_SESSION_MS);
 
     res.json({
       success: true,
@@ -758,11 +759,11 @@ authRouter.post('/switch-establishment', requireAuth, guard.auth('bascule : affe
         businessType: t.business_type,
         currency: t.currency,
         isDemo: false,
-      });
+      }, { expiresIn: '30d' });
 
       await client.query(
         `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at, last_seen_at, user_agent_short, ip_hash, device_label)
-         VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours', NOW(), $4, public.app_ip_hash($5), $6)`,
+         VALUES ($1, $2, $3, NOW() + INTERVAL '30 days', NOW(), $4, public.app_ip_hash($5), $6)`,
         [auth.userId, targetCompanyId, session.tokenHash, ...restaurantSessionDevice(req)]
       );
       await client.query(
@@ -805,7 +806,7 @@ authRouter.post('/switch-establishment', requireAuth, guard.auth('bascule : affe
 
     markTokenRevoked(auth.tokenHash);
     evictHydratedSession(auth.tokenHash);
-    setSessionCookie(res, issued!.token);
+    setSessionCookie(res, issued!.token, RESTAURANT_SESSION_MS);
     res.json({ success: true, data: payload });
   } catch (error) {
     next(error);
@@ -1094,6 +1095,56 @@ authRouter.post('/logout', requireAuth, guard.auth('déconnexion', { allowDuring
   }
 });
 
+// « Déconnecter tous les appareils » (propriétaire, réglages du compte) : toutes les connexions de
+// l'établissement sont fermées, la sienne comprise ; chacun devra se reconnecter (téléphones et caisses).
+authRouter.post('/logout-all', requireAuth, guard.owner({ readOnly: 'allow', message: 'Seul le propriétaire peut déconnecter tous les appareils.' }), async (req, res, next) => {
+  try {
+    await ensureDatabaseReady();
+    const auth = req.auth!;
+    if (auth.companyId === DEMO_TENANT_ID || auth.isDemo === true) {
+      res.status(403).json({ success: false, error: 'Action indisponible sur la démo.' });
+      return;
+    }
+    const client = await adminPool.connect();
+    let revoked: string[] = [];
+    try {
+      await client.query('BEGIN');
+      await setAuditActor(client, {
+        userId: auth.userId,
+        sessionId: auth.sessionId,
+        auditIp: auth.auditIp,
+        auditUserAgent: auth.auditUserAgent,
+      });
+      const upd = await client.query(
+        `UPDATE public.user_sessions SET revoked_at = NOW()
+          WHERE company_id = $1 AND revoked_at IS NULL
+          RETURNING token_hash`,
+        [auth.companyId]
+      );
+      revoked = upd.rows.map((r: { token_hash: string }) => r.token_hash);
+      await client.query(
+        `SELECT public.app_audit_write($1::UUID, 'auth.all_devices_logged_out', 'user_sessions', $2::UUID, NULL, $3::jsonb)`,
+        [auth.companyId, auth.userId, JSON.stringify({ count: revoked.length })]
+      );
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    for (const h of revoked) {
+      markTokenRevoked(h);
+      evictHydratedSession(h);
+    }
+    markTokenRevoked(auth.tokenHash);
+    clearSessionCookie(res);
+    res.json({ success: true, message: 'Tous les appareils ont été déconnectés.', data: { revoked: revoked.length } });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // Liste des employés actifs avec PIN activé sur le terminal de l'établissement authentifié
 authRouter.get('/terminal-staff', requireAuth, guard.auth('liste des membres ayant un PIN sur ce terminal (noms et postes)'), async (req, res, next) => {
   try {
@@ -1330,12 +1381,12 @@ authRouter.post('/pin-switch', requireAuth, guard.auth('bascule par PIN : règle
       businessType: m.business_type,
       currency: m.currency,
       isDemo,
-    });
+    }, isDemo ? undefined : { expiresIn: '30d' });
 
     await adminPool.query(
       `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at, last_seen_at, user_agent_short, ip_hash, device_label)
-       VALUES ($1, $2, $3, NOW() + INTERVAL '12 hours', NOW(), $4, public.app_ip_hash($5), $6)`,
-      [m.id, companyId, session.tokenHash, ...restaurantSessionDevice(req)]
+       VALUES ($1, $2, $3, NOW() + ($7::text)::interval, NOW(), $4, public.app_ip_hash($5), $6)`,
+      [m.id, companyId, session.tokenHash, ...restaurantSessionDevice(req), isDemo ? '12 hours' : '30 days']
     );
 
     await adminPool.query(
@@ -1355,7 +1406,7 @@ authRouter.post('/pin-switch', requireAuth, guard.auth('bascule par PIN : règle
       evictHydratedSession(req.auth!.tokenHash);
     }
 
-    setSessionCookie(res, session.token);
+    setSessionCookie(res, session.token, isDemo ? undefined : RESTAURANT_SESSION_MS);
 
     res.json({
       success: true,

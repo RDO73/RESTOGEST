@@ -6,6 +6,9 @@ import {
   extractTokenFromCookieHeader,
   isTokenRevoked,
   markTokenRevoked,
+  RESTAURANT_SESSION_MS,
+  RESTAURANT_SESSION_RENEW_AFTER_MS,
+  renewRestaurantSessionCookies,
   verifyCsrfTokenMatch,
   verifySessionToken,
   type VerifiedSession,
@@ -177,6 +180,27 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
                 [row.session_id, SESSION_TOUCH_INTERVAL_SECONDS]
               )
               .catch(() => undefined);
+          }
+          // Connexion restaurant de 30 jours, prolongée à chaque jour d'utilisation (pas la démo partagée) :
+          // au plus une prolongation par jour, la fin est repoussée à « maintenant + 30 jours ».
+          const isDemoRow = session.isDemo === true || session.companyId === DEMO_TENANT_ID;
+          const expiresAtMs = row.expires_at ? new Date(row.expires_at).getTime() : 0;
+          if (!isDemoRow && expiresAtMs - Date.now() < RESTAURANT_SESSION_MS - RESTAURANT_SESSION_RENEW_AFTER_MS) {
+            const renewed = await adminPool
+              .query(
+                `UPDATE public.user_sessions SET expires_at = NOW() + INTERVAL '30 days'
+                  WHERE id = $1 AND revoked_at IS NULL AND expires_at < NOW() + INTERVAL '29 days'
+                  RETURNING id`,
+                [row.session_id]
+              )
+              .catch(() => null);
+            if (renewed && renewed.rows.length > 0 && authenticatedViaCookie) {
+              try {
+                renewRestaurantSessionCookies(res, token, extractNamedCookie(req.headers.cookie, CSRF_COOKIE_NAME) || null);
+              } catch {
+                // Cookie non renouvelé : la connexion reste valable jusqu'à l'échéance du jeton actuel.
+              }
+            }
           }
         }
       } catch {

@@ -562,7 +562,18 @@ export function renderAccount(state) {
         }
       </div>
     </div>
+    ${logoutAllHtml(state)}
     ${displaySettingsHtml()}`;
+}
+
+/** Propriétaire seulement (hors démo) : fermer toutes les connexions de l'établissement. */
+function logoutAllHtml(state) {
+  if (!isOwner(state) || state.isDemo) return '';
+  return `<div class="card" style="margin-top:16px;" id="logout-all-card">
+      <div class="section-head"><h3>Appareils connectés</h3></div>
+      <p class="muted-text" style="font-size:13px;margin-bottom:12px;">Un téléphone perdu ou une caisse prêtée ? Fermez toutes les connexions de l’établissement, la vôtre comprise.</p>
+      <button type="button" class="btn btn-outline" id="btn-logout-all">Déconnecter tous les appareils</button>
+    </div>`;
 }
 
 /** Étape 3B : « Réduire les animations », enregistré sur CET appareil (aucune donnée envoyée au serveur). */
@@ -614,6 +625,18 @@ export function bindAccount(state, h, { onPasswordChanged, onLogout } = {}) {
     });
   });
   document.getElementById('btn-forced-logout')?.addEventListener('click', () => onLogout?.());
+  document.getElementById('btn-logout-all')?.addEventListener('click', () => {
+    h.confirmActionModal?.({
+      title: 'Déconnecter tous les appareils',
+      message: 'Tous les téléphones et caisses devront se reconnecter. Continuer ?',
+      confirmLabel: 'Déconnecter',
+      variant: 'danger',
+      onConfirm: async () => {
+        await apiFetch('/api/auth/logout-all', { method: 'POST' });
+        document.getElementById('btn-logout')?.click();
+      },
+    });
+  });
   document.getElementById('pref-reduce-motion')?.addEventListener('change', (e) => {
     setReduceMotion(e.target.checked);
     showToast(e.target.checked ? 'Animations réduites sur cet appareil.' : 'Animations réactivées sur cet appareil.', 'success');

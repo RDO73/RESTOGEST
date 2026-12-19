@@ -40,7 +40,7 @@ export const AUDIT_GROUPS: Record<string, { label: string; sql: string; financia
   },
   connexions: {
     label: 'Connexions et PIN',
-    sql: `al.action LIKE 'AUTH\\_%' OR al.action LIKE 'TERMS\\_%' OR al.action IN ('session.switched','auth.password_changed')`,
+    sql: `al.action LIKE 'AUTH\\_%' OR al.action LIKE 'TERMS\\_%' OR al.action IN ('session.switched','auth.password_changed','auth.all_devices_logged_out')`,
   },
   abonnement: {
     label: 'Abonnement',
@@ -164,6 +164,7 @@ const ACTION_LABELS: Record<string, string> = {
   'product.price_changed': 'Prix modifié',
   'session.switched': 'Changement d’établissement',
   'auth.password_changed': 'Mot de passe changé',
+  'auth.all_devices_logged_out': 'Tous les appareils déconnectés',
   'sessions.revoked_all': 'Déconnexion de toutes les sessions',
   'catalog.category_created': 'Catégorie créée',
   'catalog.category_updated': 'Catégorie modifiée',
