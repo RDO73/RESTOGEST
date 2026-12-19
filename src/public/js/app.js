@@ -2073,10 +2073,14 @@ function renderDashboard() {
         .slice(0, 6)
         .map((s) => {
           const m = parseSaleMeta(s.notes);
+          // Lot C : caisse ouverte, hors propriétaire → montant masqué pour les tickets encaissés de la caisse
+          // en cours (tout moyen de paiement). Commandes en attente et caisses clôturées : montant visible.
+          // Affichage seulement : Caisse & POS (remboursement, réimpression) garde les montants.
+          const hideAmount = !!state.cashCurrent && !canSeeDrawerAmount() && s.status === 'completed' && s.cash_session_id === state.cashCurrent.id;
           return `<tr>
                           <td data-label="Facture" class="mono"><strong>${esc(s.invoice_number)}</strong></td>
                           <td data-label="Service">${esc(serviceModeSummary(m))}</td>
-                          <td data-label="Montant" class="mono">${esc(fmtMoney(s.total_amount, cur))}</td>
+                          <td data-label="Montant" class="mono">${hideAmount ? '<span class="muted-text">Masqué avant clôture</span>' : esc(fmtMoney(s.total_amount, cur))}</td>
                           <td data-label="Statut">${statusBadge(s.status)}</td>
                         </tr>`;
         })
