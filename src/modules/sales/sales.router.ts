@@ -428,7 +428,8 @@ salesRouter.get('/', guard.perm(['dashboard:read', 'pos:read', 'reports:read', '
                cs.id as cash_session_id,
                COALESCE((SELECT SUM(amount) FROM public.payments WHERE sale_id = s.id), 0) as paid_amount,
                COALESCE((SELECT SUM(change_amount) FROM public.payments WHERE sale_id = s.id), 0) as change_amount,
-               COUNT(si.id)::INT as total_items_count
+               COUNT(si.id)::INT as total_items_count,
+               COALESCE(SUM(si.subtotal), 0) as items_subtotal
         FROM public.sales s
         LEFT JOIN public.customers c ON c.id = s.customer_id
         LEFT JOIN public.users u ON u.id = s.user_id
@@ -478,7 +479,26 @@ salesRouter.get('/', guard.perm(['dashboard:read', 'pos:read', 'reports:read', '
       query += ` OFFSET $${params.length}`;
 
       const result = await client.query(query, params);
-      return result.rows;
+      // Commande en attente : son total n'est enregistré qu'à l'encaissement. Pour l'affichage, on donne
+      // le montant de la note en cours (live_total), calculé comme au ticket. Aucune donnée modifiée.
+      const hasPending = result.rows.some((r: any) => r.status === 'pending');
+      let taxRate = 0;
+      if (hasPending) {
+        const comp = await client.query(`SELECT default_tax_rate FROM public.companies WHERE id = $1`, [req.auth!.companyId]);
+        taxRate = parseFloat(comp.rows[0]?.default_tax_rate || 0);
+      }
+      return result.rows.map((r: any) => {
+        const { items_subtotal, ...row } = r;
+        if (row.status !== 'pending') return row;
+        const t = computeSaleTotals({
+          subtotal: parseFloat(items_subtotal || 0),
+          discountAmount: parseFloat(row.discount_amount || 0),
+          deliveryFee: parseFloat(row.delivery_fee || 0),
+          taxRate,
+          paidAmount: parseFloat(row.paid_amount || 0),
+        });
+        return { ...row, live_total: t.totalDue };
+      });
     });
 
     res.json({ success: true, data: sales });

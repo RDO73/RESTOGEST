@@ -448,6 +448,12 @@ function statusBadge(status) {
   return `<span class="status-pill status-${esc(status)}">${esc(valueLabel(status))}</span>`;
 }
 
+/** Montant affiché d'une commande : note en cours pour une commande en attente (calculée par le serveur). */
+function saleDisplayTotal(s) {
+  if (s.status === 'pending' && s.live_total !== undefined && s.live_total !== null) return Number(s.live_total) || 0;
+  return parseFloat(s.total_amount || 0) > 0 ? s.total_amount : s.subtotal || 0;
+}
+
 function methodLabel(m, ref = '') {
   if (m === 'mobile_money') {
     const low = String(ref || '').toLowerCase();
@@ -2080,7 +2086,7 @@ function renderDashboard() {
           return `<tr>
                           <td data-label="Facture" class="mono"><strong>${esc(s.invoice_number)}</strong></td>
                           <td data-label="Service">${esc(serviceModeSummary(m))}</td>
-                          <td data-label="Montant" class="mono">${hideAmount ? '<span class="muted-text">Masqué avant clôture</span>' : esc(fmtMoney(s.total_amount, cur))}</td>
+                          <td data-label="Montant" class="mono">${hideAmount ? '<span class="muted-text">Masqué avant clôture</span>' : esc(fmtMoney(s.status === 'pending' ? saleDisplayTotal(s) : s.total_amount, cur))}</td>
                           <td data-label="Statut">${statusBadge(s.status)}</td>
                         </tr>`;
         })
@@ -2749,7 +2755,7 @@ function renderPos() {
         .slice(0, 15)
         .map((s) => {
           const sMeta = parseSaleMeta(s.notes);
-          const sTotal = parseFloat(s.total_amount || 0) > 0 ? s.total_amount : s.subtotal || 0;
+          const sTotal = saleDisplayTotal(s);
           return `<tr>
                             <td data-label="Facture" class="mono"><strong>${esc(s.invoice_number)}</strong></td>
                             <td data-label="Service">${esc(serviceModeSummary(sMeta))}</td>
