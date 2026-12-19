@@ -1,5 +1,5 @@
 import { apiFetch, currencyLabel, esc, fmtDate, fmtMoney, getToken, phoneExample, showToast } from './api.js';
-import { valueLabel, companyCountry, paymentChannelsFor } from './labels.js';
+import { valueLabel, companyCountry, paymentChannelsFor, paymentCodeLabel } from './labels.js';
 import { renderIllustratedEmptyState, renderKdsWorkflowStripHtml } from './illustrations.js';
 import { describePlanOverages } from './plan-limits.js';
 import { orderAnimations } from './motion.js';
@@ -1145,7 +1145,7 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
 
                               <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
                                 <span style="font-size:12px;font-weight:700;color:${o.payment_status === 'paid' ? '#10b981' : '#f59e0b'};">
-                                  ${o.payment_status === 'paid' ? `✅ Payée (${esc(o.payment_method || '')})` : '⏳ Non encaissée'}
+                                  ${o.payment_status === 'paid' ? `✅ Payée (${esc(paymentCodeLabel(o.payment_method, o.payment_reference))})` : '⏳ Non encaissée'}
                                 </span>
                                 <strong class="mono" style="font-size:16px;">${esc(fmtMoney(o.total_amount, cur))}</strong>
                               </div>

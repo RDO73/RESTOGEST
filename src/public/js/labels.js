@@ -178,6 +178,12 @@ export function paymentChannelsFor(country) {
   return (COUNTRY_CHANNELS[country] || COUNTRY_CHANNELS.SN).map((id) => CHANNELS[id]);
 }
 
+/** Nom lisible d'un code de moyen (commande QR : wave, mtn_momo…), sinon du paiement enregistré. */
+export function paymentCodeLabel(code, reference = '') {
+  const named = { wave: 'Wave', orange_money: 'Orange Money', free_money: 'Free Money', mtn_momo: 'MTN MoMo' }[String(code || '')];
+  return named || paymentMethodLabel(code, reference);
+}
+
 /** Nom lisible d'un paiement enregistré (anciennes ventes comprises : elles gardent leur moyen). */
 export function paymentMethodLabel(method, reference = '') {
   if (method === 'mobile_money') {
