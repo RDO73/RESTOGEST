@@ -29,6 +29,7 @@ async function autoCloseNotes(companyId: string | undefined, sessionIds: string[
 import { resolveSpace } from '../../auth/spaces.js';
 import { formatMoneyText } from '../shared/money.js';
 import { writeAppAudit } from '../shared/app-audit.js';
+import { classifyMobileMoney } from '../shared/payment-channels.js';
 
 export const cashRouter = Router();
 
@@ -160,9 +161,8 @@ async function buildZReportForSession(client: IDbClient, sessionRow: any) {
     other: 0,
   };
 
-  let wave = 0;
-  let orangeMoney = 0;
-  let otherMobileMoney = 0;
+  // Ventilation des paiements mobiles (Wave, Orange Money, Free Money, MTN MoMo, autre).
+  const mobile = { wave: 0, orangeMoney: 0, freeMoney: 0, mtnMomo: 0, otherMobileMoney: 0 };
   let pendingPaymentsTotal = 0;
   let pendingCashInDrawer = 0;
 
@@ -185,13 +185,7 @@ async function buildZReportForSession(client: IDbClient, sessionRow: any) {
     paymentMap[method] = (paymentMap[method] || 0) + amt;
 
     if (method === 'mobile_money') {
-      if (ref.includes('wave')) {
-        wave += amt;
-      } else if (ref.includes('orange') || ref.includes('om')) {
-        orangeMoney += amt;
-      } else {
-        otherMobileMoney += amt;
-      }
+      mobile[classifyMobileMoney(ref)] += amt;
     }
   }
 
@@ -281,9 +275,11 @@ async function buildZReportForSession(client: IDbClient, sessionRow: any) {
       totalExpenses,
       paymentBreakdown: {
         especes: paymentMap.cash,
-        wave,
-        orangeMoney,
-        otherMobileMoney,
+        wave: mobile.wave,
+        orangeMoney: mobile.orangeMoney,
+        freeMoney: mobile.freeMoney,
+        mtnMomo: mobile.mtnMomo,
+        otherMobileMoney: mobile.otherMobileMoney,
         mobileMoneyTotal: paymentMap.mobile_money,
         carteBancaire: paymentMap.card,
         virementChequeAutres: paymentMap.transfer + paymentMap.check + paymentMap.other,

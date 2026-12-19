@@ -16,6 +16,7 @@ import {
   resolveOpenCashSessionId,
   roundMoney,
 } from './payment-calc.js';
+import { classifyMobileMoney, paymentReference } from '../shared/payment-channels.js';
 import { canSeeDrawerAmount, lockDrawerAndReadCash } from '../cash/cash.router.js';
 import { writeAppAudit } from '../shared/app-audit.js';
 import { formatMoneyText } from '../shared/money.js';
@@ -183,15 +184,14 @@ function detectServiceModeFromNotes(notes: string | null | undefined): 'dine_in'
   return 'dine_in';
 }
 
-function classifyPaymentChannel(method: string, reference: string | null | undefined): 'especes' | 'wave' | 'orangeMoney' | 'carteBancaire' | 'autres' {
+function classifyPaymentChannel(
+  method: string,
+  reference: string | null | undefined
+): 'especes' | 'wave' | 'orangeMoney' | 'freeMoney' | 'mtnMomo' | 'otherMobileMoney' | 'carteBancaire' | 'autres' {
   const m = String(method || '').toLowerCase();
-  const ref = String(reference || '').toLowerCase();
   if (m === 'cash') return 'especes';
   if (m === 'card') return 'carteBancaire';
-  if (m === 'mobile_money') {
-    if (ref.includes('orange') || ref.startsWith('om')) return 'orangeMoney';
-    return 'wave';
-  }
+  if (m === 'mobile_money') return classifyMobileMoney(reference);
   return 'autres';
 }
 
@@ -354,6 +354,9 @@ salesRouter.get('/dashboard-metrics', guard.perm(['dashboard:read', 'reports:rea
         especes: 0,
         wave: 0,
         orangeMoney: 0,
+        freeMoney: 0,
+        mtnMomo: 0,
+        otherMobileMoney: 0,
         carteBancaire: 0,
         autres: 0,
       };
@@ -631,7 +634,7 @@ salesRouter.post('/', guard.perm('pos:write'), async (req, res, next) => {
 // 3B. VENTE EXPRESS ATOMIQUE (Création + Articles + Paiement(s) + Finalisation)
 // -------------------------------------------------------------
 const expressPaymentLineSchema = z.object({
-  paymentMethod: z.enum(['cash', 'card', 'mobile_money', 'wave', 'orange_money', 'transfer', 'check', 'other']),
+  paymentMethod: z.enum(['cash', 'card', 'mobile_money', 'wave', 'orange_money', 'free_money', 'mtn_momo', 'transfer', 'check', 'other']),
   amount: z.number().positive({ message: 'Le montant encaissé doit être supérieur à 0' }),
   tenderedAmount: z.number().positive().optional(),
   reference: z.string().max(120).optional().nullable(),
@@ -654,7 +657,7 @@ const expressCheckoutBodySchema = z.object({
     )
     .min(1, { message: 'Ajoutez au moins un article avant d’encaisser.' }),
   paymentMethod: z
-    .enum(['cash', 'card', 'mobile_money', 'wave', 'orange_money', 'transfer', 'check', 'other'])
+    .enum(['cash', 'card', 'mobile_money', 'wave', 'orange_money', 'free_money', 'mtn_momo', 'transfer', 'check', 'other'])
     .optional(),
   amount: z.number().positive().optional(),
   tenderedAmount: z.number().positive().optional(),
@@ -751,7 +754,7 @@ async function applyMultiOrSinglePaymentsAndComplete(
       return {
         ...norm,
         rawAmount: raw,
-        reference: line.reference?.trim() || norm.inferredReference || null,
+        reference: paymentReference(norm.inferredReference, line.reference),
       };
     });
     const orderedLines = [
@@ -1160,7 +1163,7 @@ salesRouter.post('/:id/payments', guard.perm(['pos:pay', 'cash:write']), async (
     const schema = z.object({
       amount: z.number().positive({ message: 'Le montant du paiement doit être supérieur à 0' }),
       tenderedAmount: z.number().positive().optional(),
-      paymentMethod: z.enum(['cash', 'card', 'mobile_money', 'wave', 'orange_money', 'transfer', 'check', 'other']),
+      paymentMethod: z.enum(['cash', 'card', 'mobile_money', 'wave', 'orange_money', 'free_money', 'mtn_momo', 'transfer', 'check', 'other']),
       reference: z.string().max(120).optional().nullable(),
       cashSessionId: z.string().uuid().optional().nullable(),
     });
@@ -1206,7 +1209,7 @@ salesRouter.post('/:id/payments', guard.perm(['pos:pay', 'cash:write']), async (
         appliedAmount: split.appliedAmount,
         tenderedAmount: split.tenderedAmount,
         changeAmount: split.changeAmount,
-        reference: data.reference?.trim() || norm.inferredReference || null,
+        reference: paymentReference(norm.inferredReference, data.reference),
       });
 
       return {
@@ -1269,7 +1272,7 @@ salesRouter.post('/:id/checkout-express', guard.perm(['pos:pay', 'cash:write']),
       discountAmount: z.number().min(0).optional(),
       deliveryFee: z.number().min(0).optional(),
       paymentMethod: z
-        .enum(['cash', 'card', 'mobile_money', 'wave', 'orange_money', 'transfer', 'check', 'other'])
+        .enum(['cash', 'card', 'mobile_money', 'wave', 'orange_money', 'free_money', 'mtn_momo', 'transfer', 'check', 'other'])
         .optional(),
       amount: z.number().positive().optional(),
       tenderedAmount: z.number().positive().optional(),

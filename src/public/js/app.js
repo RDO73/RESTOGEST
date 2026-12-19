@@ -31,7 +31,7 @@ import {
   bindCustomersModule,
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
-import { valueLabel } from './labels.js';
+import { valueLabel, companyCountry, paymentChannelsFor, paymentMethodLabel, paymentBreakdownRows } from './labels.js';
 import {
   productTypeLabel,
   isSellableProduct,
@@ -84,13 +84,17 @@ function getActiveFloorTables() {
   return liveTables.length > 0 ? liveTables : FLOOR_TABLES;
 }
 
-const PAYMENT_CHANNELS = [
-  { id: 'cash', apiMethod: 'cash', label: 'Espèces', ref: 'Espèces' },
-  { id: 'wave', apiMethod: 'mobile_money', label: 'Wave', ref: 'Wave' },
-  { id: 'orange_money', apiMethod: 'mobile_money', label: 'Orange Money', ref: 'Orange Money' },
-  { id: 'card', apiMethod: 'card', label: 'Carte Bancaire', ref: 'Carte Bancaire' },
-  { id: 'transfer', apiMethod: 'transfer', label: 'Virement / Chèque', ref: 'Virement' },
-];
+/** Moyens de paiement du pays de l'établissement (Sénégal ou Guinée), même liste partout. */
+function payCountry() {
+  return companyCountry(state.company, CURRENCY());
+}
+function payChannels() {
+  return paymentChannelsFor(payCountry());
+}
+function currentPayChannel() {
+  const list = payChannels();
+  return list.find((c) => c.id === state.payChannel) || list[0];
+}
 
 function createEmptyDraftCart() {
   return {
@@ -455,22 +459,7 @@ function saleDisplayTotal(s) {
 }
 
 function methodLabel(m, ref = '') {
-  if (m === 'mobile_money') {
-    const low = String(ref || '').toLowerCase();
-    if (low.includes('wave')) return 'Wave';
-    if (low.includes('orange') || low.includes('om')) return 'Orange Money';
-    return 'Mobile Money';
-  }
-  return (
-    {
-      cash: 'Espèces',
-      card: 'Carte Bancaire',
-      mobile_money: 'Mobile Money',
-      transfer: 'Virement',
-      check: 'Chèque',
-      other: 'Autre',
-    }[m] || m
-  );
+  return paymentMethodLabel(m, ref);
 }
 
 // -------------------------------------------------------------
@@ -1824,13 +1813,10 @@ function renderDashboard() {
 
   // Répartition nette des encaissements réalisés (ventes validées uniquement, hors paiements en attente, remboursements déduits)
   const pb = dm?.paymentBreakdown || state.cashCurrent?.zReport?.paymentBreakdown || {};
-  const paymentBars = [
-    { label: 'Espèces (net rendu)', value: pb.especes === null ? null : Number(pb.especes || 0), color: '#059669' },
-    { label: 'Wave', value: Number(pb.wave || 0), color: '#0284c7' },
-    { label: 'Orange Money', value: Number(pb.orangeMoney || 0), color: '#f97316' },
-    { label: 'Carte bancaire', value: Number(pb.carteBancaire || 0), color: '#7c3aed' },
-    { label: 'Virement / Autres', value: Number(pb.autres ?? pb.virementChequeAutres ?? 0), color: '#d97706' },
-  ].filter((r) => r.value === null || r.value > 0);
+  const PAY_COLORS = { especes: '#059669', wave: '#0284c7', orangeMoney: '#f97316', freeMoney: '#dc2626', mtnMomo: '#ca8a04', otherMobileMoney: '#64748b', carteBancaire: '#7c3aed', virement: '#d97706' };
+  const paymentBars = paymentBreakdownRows(pb, payCountry())
+    .map((r) => ({ label: r.key === 'especes' ? 'Espèces (net rendu)' : r.label, value: r.value, color: PAY_COLORS[r.key] }))
+    .filter((r) => r.value === null || r.value > 0);
 
   const topProducts = dm?.topProducts || [];
 
@@ -3001,11 +2987,11 @@ function renderPos() {
         ${ctx.status === 'pending'
       ? `<form id="sale-payment-form" class="form-stack">
                 <div class="field">
-                  <label>Mode de règlement (Sénégal / Guinée)</label>
+                  <label>Mode de règlement</label>
                   <div class="method-pills">
-                    ${PAYMENT_CHANNELS.map(
+                    ${payChannels().map(
         (ch) =>
-          `<button type="button" class="method-pill ${state.payChannel === ch.id ? 'active' : ''}" data-pay-channel="${ch.id}">${esc(ch.label)}</button>`
+          `<button type="button" class="method-pill ${currentPayChannel().id === ch.id ? 'active' : ''}" data-pay-channel="${ch.id}">${esc(ch.label)}</button>`
       ).join('')}
                   </div>
                 </div>
@@ -3884,7 +3870,7 @@ function bindPos() {
   document.getElementById('btn-partial-payment')?.addEventListener('click', async () => {
     if (!state.activeSale || state.isPosSubmitting) return;
     const tenderedAmount = parseFloat(document.getElementById('pay-amount')?.value || '0');
-    const ch = PAYMENT_CHANNELS.find((c) => c.id === state.payChannel) || PAYMENT_CHANNELS[0];
+    const ch = currentPayChannel();
     if (!Number.isFinite(tenderedAmount) || tenderedAmount <= 0) {
       showToast('Saisissez un montant valide pour l’acompte.', 'warning');
       return;
@@ -3924,7 +3910,7 @@ function bindPos() {
     }
 
     const tenderedAmount = parseFloat(document.getElementById('pay-amount')?.value || '0');
-    const ch = PAYMENT_CHANNELS.find((c) => c.id === state.payChannel) || PAYMENT_CHANNELS[0];
+    const ch = currentPayChannel();
 
     if (ctx.summary.remaining > 0) {
       if (!Number.isFinite(tenderedAmount) || tenderedAmount <= 0) {
@@ -3940,7 +3926,7 @@ function bindPos() {
       }
       if (ch.apiMethod !== 'cash' && tenderedAmount > ctx.summary.remaining + 0.01) {
         showToast(
-          'Pour Wave, Orange Money, Carte ou Virement, saisissez le montant exact (le rendu de monnaie est réservé aux espèces).',
+          `Pour ${ch.label}, saisissez le montant exact (le rendu de monnaie est réservé aux espèces).`,
           'warning'
         );
         return;
@@ -6251,12 +6237,7 @@ function formatZReportText(session) {
     `Chiffre d'affaires NET : ${fmtBlind(z.netSales, cur)}`,
     '--------------------------------',
     'VENTILATION PAR MOYEN DE PAIEMENT :',
-    `- Espèces : ${fmtBlind(pb.especes, cur)}`,
-    `- Wave : ${fmtMoney(pb.wave, cur)}`,
-    `- Orange Money : ${fmtMoney(pb.orangeMoney, cur)}`,
-    ...(pb.otherMobileMoney > 0 ? [`- Autre Mobile Money : ${fmtMoney(pb.otherMobileMoney, cur)}`] : []),
-    `- Carte Bancaire : ${fmtMoney(pb.carteBancaire, cur)}`,
-    `- Virement / Chèque / Autres : ${fmtMoney(pb.virementChequeAutres, cur)}`,
+    ...paymentBreakdownRows(pb, payCountry()).map((r) => `- ${r.label} : ${r.key === 'especes' ? fmtBlind(pb.especes, cur) : fmtMoney(r.value, cur)}`),
     `Total Encaissé : ${fmtBlind(z.totalCollected, cur)}`,
     '--------------------------------',
     `Fond initial : ${fmtMoney(z.openingAmount, cur)}`,
@@ -6295,11 +6276,9 @@ function openZReportModal(session) {
         <div style="display:flex;justify-content:space-between;"><span>Remises accordées</span><span>${esc(fmtDeduction(z.totalDiscounts, cur))}</span></div>
         <hr/>
         <div><strong>Ventilation par moyen de paiement :</strong></div>
-        <div style="display:flex;justify-content:space-between;"><span>Espèces</span><span>${esc(fmtBlind(pb.especes, cur))}</span></div>
-        <div style="display:flex;justify-content:space-between;"><span>Wave</span><span>${esc(fmtMoney(pb.wave, cur))}</span></div>
-        <div style="display:flex;justify-content:space-between;"><span>Orange Money</span><span>${esc(fmtMoney(pb.orangeMoney, cur))}</span></div>
-        <div style="display:flex;justify-content:space-between;"><span>Carte Bancaire</span><span>${esc(fmtMoney(pb.carteBancaire, cur))}</span></div>
-        <div style="display:flex;justify-content:space-between;"><span>Virement / Autres</span><span>${esc(fmtMoney(pb.virementChequeAutres, cur))}</span></div>
+        ${paymentBreakdownRows(pb, payCountry())
+          .map((r) => `<div style="display:flex;justify-content:space-between;"><span>${esc(r.label)}</span><span>${esc(r.key === 'especes' ? fmtBlind(pb.especes, cur) : fmtMoney(r.value, cur))}</span></div>`)
+          .join('')}
         <div style="display:flex;justify-content:space-between;font-weight:700;margin-top:4px;"><span>TOTAL ENCAISSÉ</span><span>${esc(fmtBlind(z.totalCollected, cur))}</span></div>
         <hr/>
         <div style="display:flex;justify-content:space-between;"><span>Fond initial</span><span>${esc(fmtMoney(z.openingAmount, cur))}</span></div>
@@ -6390,11 +6369,9 @@ function renderCash() {
                 </div>
               </div>
               <div class="z-breakdown-list">
-                <div class="z-breakdown-row"><span>Espèces</span><strong class="mono">${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(pb.especes || 0, cur))}</strong></div>
-                <div class="z-breakdown-row"><span>Wave</span><strong class="mono">${esc(fmtMoney(pb.wave || 0, cur))}</strong></div>
-                <div class="z-breakdown-row"><span>Orange Money</span><strong class="mono">${esc(fmtMoney(pb.orangeMoney || 0, cur))}</strong></div>
-                <div class="z-breakdown-row"><span>Carte Bancaire</span><strong class="mono">${esc(fmtMoney(pb.carteBancaire || 0, cur))}</strong></div>
-                <div class="z-breakdown-row"><span>Virement / Chèque / Autres</span><strong class="mono">${esc(fmtMoney(pb.virementChequeAutres || 0, cur))}</strong></div>
+                ${paymentBreakdownRows(pb, payCountry())
+                  .map((r) => `<div class="z-breakdown-row"><span>${esc(r.label)}</span><strong class="mono">${esc(r.key === 'especes' ? (cs.blindCount ? fmtBlind(null, cur) : fmtMoney(pb.especes || 0, cur)) : fmtMoney(r.value, cur))}</strong></div>`)
+                  .join('')}
               </div>
               <div class="toolbar" style="margin-top:14px;">
                 <a href="${esc(`https://wa.me/?text=${encodeURIComponent(formatZReportText(cs))}`)}" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm" style="text-decoration:none;flex:1;">Envoyer Z sur WhatsApp</a>

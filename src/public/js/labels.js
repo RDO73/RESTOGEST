@@ -146,3 +146,76 @@ export function valueLabel(value) {
   if (typeof value === 'string' && Object.prototype.hasOwnProperty.call(VALUE_LABELS, value)) return VALUE_LABELS[value];
   return value;
 }
+
+// =====================================================================
+// Moyens de paiement par pays (décision du 20/12/2026), même liste partout :
+// POS, encaissement QR, Z (écran, WhatsApp, e-mail, .TXT), tableau de bord, ticket.
+// =====================================================================
+
+/** Pays de l'établissement : code enregistré, sinon déduit de la monnaie (GNF → Guinée). */
+export function companyCountry(company, currency) {
+  const code = String(company?.country_code || '').toUpperCase();
+  if (code === 'SN' || code === 'GN') return code;
+  return String(currency || company?.currency || '').toUpperCase() === 'GNF' ? 'GN' : 'SN';
+}
+
+const CHANNELS = {
+  cash: { id: 'cash', apiMethod: 'cash', label: 'Espèces', ref: 'Espèces' },
+  wave: { id: 'wave', apiMethod: 'mobile_money', label: 'Wave', ref: 'Wave' },
+  orange_money: { id: 'orange_money', apiMethod: 'mobile_money', label: 'Orange Money', ref: 'Orange Money' },
+  free_money: { id: 'free_money', apiMethod: 'mobile_money', label: 'Free Money', ref: 'Free Money' },
+  mtn_momo: { id: 'mtn_momo', apiMethod: 'mobile_money', label: 'MTN MoMo', ref: 'MTN MoMo' },
+  card: { id: 'card', apiMethod: 'card', label: 'Carte bancaire', ref: 'Carte bancaire' },
+  transfer: { id: 'transfer', apiMethod: 'transfer', label: 'Virement / Chèque', ref: 'Virement' },
+};
+const COUNTRY_CHANNELS = {
+  SN: ['cash', 'wave', 'orange_money', 'free_money', 'card', 'transfer'],
+  GN: ['cash', 'orange_money', 'mtn_momo', 'card', 'transfer'],
+};
+
+/** Moyens de paiement proposés à l'encaissement, dans l'ordre, pour le pays. */
+export function paymentChannelsFor(country) {
+  return (COUNTRY_CHANNELS[country] || COUNTRY_CHANNELS.SN).map((id) => CHANNELS[id]);
+}
+
+/** Nom lisible d'un paiement enregistré (anciennes ventes comprises : elles gardent leur moyen). */
+export function paymentMethodLabel(method, reference = '') {
+  if (method === 'mobile_money') {
+    const low = String(reference || '').toLowerCase();
+    // MTN MoMo d'abord : « momo » contient « om » (ancienne abréviation d'Orange Money).
+    if (low.includes('mtn') || low.includes('momo')) return 'MTN MoMo';
+    if (low.includes('free')) return 'Free Money';
+    if (low.includes('wave')) return 'Wave';
+    if (low.includes('orange') || low.includes('om')) return 'Orange Money';
+    return 'Mobile Money';
+  }
+  return (
+    { cash: 'Espèces', card: 'Carte bancaire', transfer: 'Virement', check: 'Chèque', other: 'Autre' }[method] || method
+  );
+}
+
+/**
+ * Lignes de la ventilation par moyen de paiement pour le pays : les moyens du pays toujours, ceux d'un
+ * autre pays ou « autre mobile money » seulement s'ils ont un montant (anciennes ventes), pour que le
+ * total reste juste. `especes` peut valoir null (montant masqué avant clôture).
+ */
+export function paymentBreakdownRows(pb, country) {
+  const p = pb || {};
+  const g = country === 'GN' ? 'GN' : 'SN';
+  const rows = [
+    { key: 'especes', label: 'Espèces', value: p.especes === null ? null : Number(p.especes || 0), always: true },
+    { key: 'wave', label: 'Wave', value: Number(p.wave || 0), always: g === 'SN' },
+    { key: 'orangeMoney', label: 'Orange Money', value: Number(p.orangeMoney || 0), always: true },
+    { key: 'freeMoney', label: 'Free Money', value: Number(p.freeMoney || 0), always: g === 'SN' },
+    { key: 'mtnMomo', label: 'MTN MoMo', value: Number(p.mtnMomo || 0), always: g === 'GN' },
+    { key: 'otherMobileMoney', label: 'Autre mobile money', value: Number(p.otherMobileMoney || 0), always: false },
+    { key: 'carteBancaire', label: 'Carte bancaire', value: Number(p.carteBancaire || 0), always: true },
+    {
+      key: 'virement',
+      label: 'Virement / Chèque',
+      value: Number(p.virementChequeAutres ?? p.autres ?? 0),
+      always: true,
+    },
+  ];
+  return rows.filter((r) => r.always || (r.value !== null && r.value > 0));
+}

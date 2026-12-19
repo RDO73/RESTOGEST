@@ -1,5 +1,5 @@
 import { apiFetch, currencyLabel, esc, fmtDate, fmtMoney, getToken, phoneExample, showToast } from './api.js';
-import { valueLabel } from './labels.js';
+import { valueLabel, companyCountry, paymentChannelsFor } from './labels.js';
 import { renderIllustratedEmptyState, renderKdsWorkflowStripHtml } from './illustrations.js';
 import { describePlanOverages } from './plan-limits.js';
 import { orderAnimations } from './motion.js';
@@ -1469,16 +1469,14 @@ export function bindQrOrdersAndKdsModule(state, { cur, openModal, closeModal, re
           <div class="field">
             <label>Moyen de paiement</label>
             <select id="qro-pay-method" data-field="paymentMethod">
-              <option value="cash">💵 Espèces (Caisse)</option>
-              <option value="wave">🌊 Wave Mobile Money</option>
-              <option value="orange_money">🍊 Orange Money</option>
-              <option value="card">💳 Carte Bancaire</option>
-              <option value="mobile_money">📱 Autre Mobile Money</option>
+              ${paymentChannelsFor(companyCountry(state.company, cur))
+                .map((ch) => `<option value="${esc(ch.apiMethod === 'mobile_money' ? ch.id : ch.apiMethod)}">${esc(ch.label)}</option>`)
+                .join('')}
             </select>
           </div>
           <div class="field">
             <label>Référence transaction (optionnel)</label>
-            <input id="qro-pay-ref" data-field="reference" placeholder="Ex: Réf Wave ou ticket TPE..." />
+            <input id="qro-pay-ref" data-field="reference" placeholder="Ex : numéro de transaction ou ticket TPE" />
           </div>
           <p class="muted-text" style="font-size:12px;">
             L'encaissement valide définitivement la vente dans la session de caisse ouverte et déduit les stocks (directs ou par recette) une seule fois.
