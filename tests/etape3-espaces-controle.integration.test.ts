@@ -549,7 +549,10 @@ describe('AVG — comptage à l’aveugle : aucun montant théorique de caisse p
     const mgr = (await api('/api/cash/sessions/current', { token: manager.token })).body.data;
     expect(mgr.metrics.theoreticalCashInDrawer).toBeNull();
     expect(mgr.zReport.expectedCashInDrawer).toBeNull();
-    expect(mgr.blindCount).toBeUndefined();
+    // Lot C : le gérant voit exactement ce que voit le caissier (espèces, total encaissé, ventes masqués).
+    expect(mgr.blindCount).toBe(true);
+    expect(mgr.zReport.totalCollected).toBeNull();
+    expect(mgr.zReport.paymentBreakdown.especes).toBeNull();
     const ownDetail = (await api(`/api/cash/sessions/${own.id}`, { token: ownerA })).body.data;
     expect(ownDetail.zReport.expectedCashInDrawer).toBeNull();
     expect(ownDetail.metrics.theoreticalCashInDrawer).toBeNull();
@@ -598,7 +601,11 @@ describe('AVG — comptage à l’aveugle : aucun montant théorique de caisse p
 
   it('interface : l’en-tête de l’espace employé n’affiche jamais de montant de caisse', () => {
     const src = fs.readFileSync(path.join(process.cwd(), 'src/public/js/app.js'), 'utf8');
-    expect(src).toMatch(/state\.space === 'staff' \|\| drawer === null \|\| drawer === undefined \? 'Caisse ouverte'/);
+    // Lot C : la pastille affiche toujours « Caisse ouverte » ; seul le propriétaire, hors espace employé,
+    // peut la toucher pour voir le montant (route réservée, testée dans lot-c-etape1.integration.test.ts).
+    expect(src).toMatch(/cashPill\.textContent = 'Caisse ouverte';/);
+    expect(src).toMatch(/state\.role\?\.isOwner === true && state\.space !== 'staff'/);
+    expect(src).not.toMatch(/`Caisse : \$\{fmtMoney\(/);
     // Rapport Z en cours : les montants masqués par le serveur s'affichent « Masqué avant clôture »
     expect(src).toMatch(/Solde théorique tiroir : \$\{fmtBlind\(z\.expectedCashInDrawer, cur\)\}/);
     expect(src).not.toMatch(/fmtMoney\(z\.expectedCashInDrawer/);
@@ -736,7 +743,10 @@ describe('COUT — le gérant ne reçoit ni PMP, ni coût d’achat, ni valorisa
     expect(src).toMatch(/canSeeCosts\(\) \? '<th>PMP<\/th><th>Valorisation<\/th>' : ''/);
     expect(src).toMatch(/<th>Prix [Vv]ente<\/th>\$\{canSeeCosts\(\) \? '<th>PMP<\/th>' : ''\}/);
     expect(src).toMatch(/\$\{canSeeCosts\(\) \? `<div class="card kpi-card">\s*<div class="kpi-label">Valorisation totale/);
-    expect(src).toMatch(/\$\{canSeeCosts\(\) \? `<div class="field">\s*<label for="pe-cost">/);
+    // Lot C : le PMP n'est plus un champ de la fiche ; affiché en lecture seule avec catalog:cost,
+    // « Corriger le PMP » réservé au propriétaire.
+    expect(src).toMatch(/\$\{canSeeCosts\(\) && prod\.cost_price !== null && prod\.cost_price !== undefined \? `<div class="field">\s*<label>PMP \(coût moyen\)<\/label>/);
+    expect(src).toMatch(/state\.role\?\.isOwner === true \? '<button type="button" class="btn btn-outline btn-sm" id="pe-cost-correct"/);
   });
 });
 

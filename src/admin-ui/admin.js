@@ -1,4 +1,4 @@
-import { esc, fmtDate, fmtMoney, showToast } from '/js/api.js';
+import { currencyLabel, esc, fmtDate, fmtMoney, showToast } from '/js/api.js';
 import '/js/form-errors.js';
 import { setPasswordVisibility } from '/js/password-toggle.js';
 import {
@@ -73,6 +73,7 @@ const ACTION_LABELS = {
   'client.plan_changed': 'Formule changée',
   'client.suspended': 'Établissement suspendu',
   'client.reactivated': 'Établissement réactivé',
+  'client.country_unlocked': 'Changement de pays autorisé',
   'client.note_added': 'Note ajoutée',
   'client.note_hidden': 'Note masquée',
   'finance.transaction.confirmed': 'Paiement validé',
@@ -397,7 +398,7 @@ async function loadDashboard() {
     if (!r) return '';
     return `
       <div class="card">
-        <div class="kpi-label">${cur === 'GNF' ? '🇬🇳 Guinée' : '🇸🇳 Sénégal'} · ${cur}</div>
+        <div class="kpi-label">${cur === 'GNF' ? '🇬🇳 Guinée' : '🇸🇳 Sénégal'} · ${currencyLabel(cur)}</div>
         <div class="pa-kpi-value">${esc(fmtMoney(r.validated, cur))}</div>
         <div class="pa-kpi-line"><span>Paiements validés</span><strong>${r.validatedCount}</strong></div>
         <div class="pa-kpi-line"><span>Remboursés</span><strong>${esc(fmtMoney(r.refunded, cur))}</strong></div>
@@ -624,7 +625,7 @@ function demoSection() {
           <div class="field">
             <label for="demo-country">Pays et devise</label>
             <select id="demo-country" data-field="countryCode">
-              <option value="SN">🇸🇳 Sénégal (XOF)</option>
+              <option value="SN">🇸🇳 Sénégal (FCFA)</option>
               <option value="GN">🇬🇳 Guinée (GNF)</option>
             </select>
           </div>
@@ -737,7 +738,7 @@ function renderSheet(root, d) {
         <h2 style="margin:0;font-size:20px;overflow-wrap:anywhere;">${esc(e.name)}</h2>
         ${categoryPill(sub.category)}
       </div>
-      <div class="pa-meta" style="margin-top:4px;">${flag(e.countryCode)} ${countryName(e.countryCode)} · ${esc(e.businessType || 'restaurant')} · ${esc(e.currency)} · inscrit le ${esc(fmtDay(e.createdAt))}</div>
+      <div class="pa-meta" style="margin-top:4px;">${flag(e.countryCode)} ${countryName(e.countryCode)} · ${esc(e.businessType || 'restaurant')} · ${esc(currencyLabel(e.currency))} · inscrit le ${esc(fmtDay(e.createdAt))}</div>
       <div style="margin-top:6px;font-weight:600;">${sub.rawStatus === 'trial' ? 'Essai' : 'Formule'} ${esc(planLabel(sub.planCode))} ${esc(periodLabel(sub.billingPeriod))} · ${endLabel}</div>
       ${isSecondary ? `<div class="pa-notice" style="margin-top:10px;">Site rattaché à un autre établissement : l’abonnement se gère sur l’<button type="button" class="pa-link" data-pa-open-client="${esc(e.parentCompanyId)}">établissement principal</button>.</div>` : ''}
     </section>
@@ -771,7 +772,9 @@ function renderSheet(root, d) {
                 ${e.isActive
                   ? '<button type="button" class="btn btn-danger btn-sm" data-pa-act="suspend">Suspendre</button>'
                   : '<button type="button" class="btn btn-success btn-sm" data-pa-act="reactivate">Réactiver</button>'}
+                ${d.countryChange === 'locked' ? '<button type="button" class="btn btn-outline btn-sm" data-pa-act="country-unlock">Autoriser un changement de pays</button>' : ''}
               </div>
+              ${d.countryChange && d.countryChange !== 'free' ? `<div class="pa-meta" style="margin-top:8px;">Pays et devise : ${d.countryChange === 'allowed_once' ? 'un changement est autorisé (pas encore fait).' : 'bloqués depuis la première vente.'}</div>` : ''}
             </section>`
           : ''}
       </div>
@@ -874,6 +877,7 @@ const ACTIONS = {
   'change-plan': { title: 'Changer de formule', button: 'Changer', done: () => 'Formule changée.' },
   suspend: { title: 'Suspendre l’établissement', button: 'Suspendre', quick: ['Paiement frauduleux', 'Demande du client', 'Abus'], done: () => 'Établissement suspendu : ses sessions sont fermées.' },
   reactivate: { title: 'Réactiver l’établissement', button: 'Réactiver', quick: ['Paiement régularisé', 'Demande du client'], done: () => 'Établissement réactivé.' },
+  'country-unlock': { title: 'Autoriser un changement de pays', button: 'Autoriser', quick: ['Erreur de pays à l’inscription', 'Demande du client'], done: () => 'Le client peut changer son pays et sa devise une fois.' },
 };
 
 function openAction(kind, d) {
@@ -903,6 +907,8 @@ function openAction(kind, d) {
       <p class="muted-text" style="margin:0;font-size:13px;">L’échéance et le prix déjà payé ne changent pas. Les quotas de la nouvelle formule s’appliquent tout de suite.</p>`;
   } else if (kind === 'suspend') {
     extra = '<p class="muted-text" style="margin:0;font-size:13px;">Tous les comptes de l’établissement sont déconnectés et ne peuvent plus se connecter.</p>';
+  } else if (kind === 'country-unlock') {
+    extra = `<p class="muted-text" style="margin:0;font-size:13px;">Pays actuel : ${esc(countryName(e.countryCode))} (${esc(currencyLabel(e.currency))}). Le propriétaire pourra changer son pays et sa devise une seule fois, depuis l’écran Abonnement. Les ventes déjà enregistrées gardent leurs montants.</p>`;
   }
   const body = openSaModal(a.title, `
     <div class="form-stack">
@@ -1001,7 +1007,7 @@ async function loadTarifs() {
             .map(
               (ra) => `<div class="pa-card-item">
                 <div class="pa-row"><strong>${flag(ra.country_code)} ${esc(ra.account_label)}</strong><span class="status-pill ${ra.is_active ? 'status-open' : 'status-closed'}">${ra.is_active ? 'Actif' : 'Inactif'}</span></div>
-                <div class="pa-meta mono">${esc(ra.merchant_number_or_iban)} · ${esc(ra.currency_code)}</div>
+                <div class="pa-meta mono">${esc(ra.merchant_number_or_iban)} · ${esc(currencyLabel(ra.currency_code))}</div>
               </div>`
             )
             .join('')
@@ -1015,7 +1021,7 @@ async function loadTarifs() {
           <form id="form-sa-exchange-rate" class="form-stack" style="margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid var(--border);">
             <div class="field-row">
               <div class="field">
-                <label for="sa-fx-rate">Taux 1 XOF → GNF</label>
+                <label for="sa-fx-rate">Taux 1 FCFA → GNF</label>
                 <input id="sa-fx-rate" data-field="rate" type="number" step="0.01" min="0.01" required value="${esc(String(mc.exchangeRates?.find((r) => r.base_currency === 'XOF' && r.target_currency === 'GNF')?.rate || 15))}" />
               </div>
               <div class="field">
@@ -1023,14 +1029,14 @@ async function loadTarifs() {
                 <input id="sa-fx-source" data-field="source" type="text" required value="Référence Super-Admin" />
               </div>
             </div>
-            <button type="submit" class="btn btn-outline btn-sm">Mettre à jour le taux XOF → GNF</button>
+            <button type="submit" class="btn btn-outline btn-sm">Mettre à jour le taux FCFA → GNF</button>
           </form>
           <form id="form-sa-country-price" class="form-stack">
             <div class="field-row">
               <div class="field">
                 <label for="sa-cp-country">Pays</label>
                 <select id="sa-cp-country" data-field="countryCode">
-                  <option value="SN">🇸🇳 Sénégal (XOF)</option>
+                  <option value="SN">🇸🇳 Sénégal (FCFA)</option>
                   <option value="GN">🇬🇳 Guinée (GNF)</option>
                 </select>
               </div>
@@ -1058,7 +1064,7 @@ async function loadTarifs() {
       const rate = Number(document.getElementById('sa-fx-rate').value);
       const source = document.getElementById('sa-fx-source').value.trim();
       await saFetch('/api/admin/finance/exchange-rates', { method: 'PUT', body: { baseCurrency: 'XOF', targetCurrency: 'GNF', rate, source } });
-      showToast(`Taux mis à jour : 1 XOF = ${rate} GNF`, 'success');
+      showToast(`Taux mis à jour : 1 FCFA = ${rate} GNF`, 'success');
       await loadTarifs();
     } catch (err) {
       reportError(err);
@@ -1075,7 +1081,7 @@ async function loadTarifs() {
         method: 'PUT',
         body: { countryCode, planCode, billingPeriod: 'monthly', referencePrice: localPrice, localPrice, currencyCode, setupFee: 0 },
       });
-      showToast(`Tarif ${planLabel(planCode)} (${countryCode}) mis à jour : ${localPrice} ${currencyCode}`, 'success');
+      showToast(`Tarif ${planLabel(planCode)} (${countryCode}) mis à jour : ${localPrice} ${currencyLabel(currencyCode)}`, 'success');
       await loadTarifs();
     } catch (err) {
       reportError(err);

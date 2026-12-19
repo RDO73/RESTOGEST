@@ -16,8 +16,35 @@ import {
   resolveOpenCashSessionId,
   roundMoney,
 } from './payment-calc.js';
+import { canSeeDrawerAmount, lockDrawerAndReadCash } from '../cash/cash.router.js';
+import { writeAppAudit } from '../shared/app-audit.js';
+import { formatMoneyText } from '../shared/money.js';
 
 export const salesRouter = Router();
+
+/** Lot C : masque les montants du jour du tableau de bord tant que la caisse est ouverte (hors propriétaire). */
+function applyCashBlindToDashboard(m: Record<string, any>, period: string, start: string, end: string, today: string) {
+  m.cashBlind = true;
+  m.todayRevenue = null;
+  m.todayVsYesterdayPct = null;
+  m.total7d = null;
+  m.total30d = null;
+  const hideToday = (series: any[]) =>
+    (series || []).map((p) => (p.date === today ? { ...p, revenue: null } : p));
+  m.series7d = hideToday(m.series7d);
+  m.series30d = hideToday(m.series30d);
+  const includesToday =
+    period === 'custom' && /^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(end)
+      ? start <= today && today <= end
+      : true;
+  if (!includesToday) return;
+  m.periodRevenue = null;
+  m.averageBasket = null;
+  m.refundedOnCompleted = null;
+  m.topProducts = (m.topProducts || []).map((tp: any) => ({ ...tp, revenue: null }));
+  for (const k of Object.keys(m.serviceBreakdown || {})) m.serviceBreakdown[k] = { ...m.serviceBreakdown[k], revenue: null };
+  m.paymentBreakdown = { ...m.paymentBreakdown, especes: null };
+}
 
 async function enrichInsufficientStockError(auth: any, error: any): Promise<any> {
   const msg = typeof error?.message === 'string' ? error.message : '';
@@ -342,7 +369,7 @@ salesRouter.get('/dashboard-metrics', guard.perm(['dashboard:read', 'reports:rea
         paymentBreakdown[ch] = Math.max(0, roundMoney(paymentBreakdown[ch] - amt));
       }
 
-      return {
+      const result: Record<string, any> = {
         todayStr,
         yesterdayStr,
         todayRevenue,
@@ -366,6 +393,16 @@ salesRouter.get('/dashboard-metrics', guard.perm(['dashboard:read', 'reports:rea
         serviceBreakdown,
         paymentBreakdown,
       };
+
+      // Lot C : caisse ouverte → seul le propriétaire voit les montants du jour. Pour les autres (gérant…),
+      // les espèces du jour et tout total qui permettrait de les retrouver (CA du jour ou de la période,
+      // panier moyen, montants par mode de service ou par produit) sont masqués jusqu'à la clôture.
+      // Restent visibles : nombres de tickets, quantités vendues, Wave / Orange Money / carte / autres.
+      if (!canSeeDrawerAmount(req.auth)) {
+        const open = await client.query(`SELECT 1 FROM public.cash_sessions WHERE status = 'open' LIMIT 1`);
+        if (open.rows.length > 0) applyCashBlindToDashboard(result, rawPeriod, rawStart, rawEnd, todayStr);
+      }
+      return result;
     });
 
     res.json({ success: true, data: metrics });
@@ -1328,10 +1365,11 @@ salesRouter.post('/:id/cancel', guard.perm(['pos:pay', 'cash:write']), async (re
     });
     const data = schema.parse(req.body);
 
+    let refused: { available: number; currency: string; amount: number; invoice: string } | null = null;
     const cancelled = await withTenantContext(req.auth!, async (client) => {
       // Lot 1 / étape 1 (M4) : une vente non encaissée s'annule avec sales:cancel ;
       // une vente déjà encaissée (remboursement) exige sales:refund (propriétaire / gérant).
-      const cur = await client.query(`SELECT status FROM public.sales WHERE id = $1 FOR UPDATE`, [saleId]);
+      const cur = await client.query(`SELECT status, invoice_number FROM public.sales WHERE id = $1 FOR UPDATE`, [saleId]);
       if (cur.rows.length === 0) {
         throw createHttpError(404, 'Vente introuvable', 'SALE_NOT_FOUND');
       }
@@ -1348,6 +1386,33 @@ salesRouter.post('/:id/cancel', guard.perm(['pos:pay', 'cash:write']), async (re
         throw createHttpError(403, 'Vous n’avez pas le droit d’annuler cette vente.', 'SALE_CANCEL_FORBIDDEN');
       }
 
+      // Lot C : vente payée en espèces et caisse fermée → message clair ; l'écran propose
+      // « Ouvrir la caisse et rembourser » (le remboursement est alors noté sur la nouvelle caisse).
+      if (currentStatus === 'completed') {
+        const cashPaid = await client.query(
+          `SELECT COUNT(*)::INT AS n, COALESCE(SUM(amount), 0) AS total
+           FROM public.payments WHERE sale_id = $1 AND payment_method = 'cash'`,
+          [saleId]
+        );
+        if (Number(cashPaid.rows[0]?.n || 0) > 0) {
+          const open = await client.query(`SELECT id FROM public.cash_sessions WHERE status = 'open' LIMIT 1`);
+          if (open.rows.length === 0) {
+            throw createHttpError(
+              409,
+              `La caisse est fermée : ouvrez la caisse pour rendre les espèces de la vente ${cur.rows[0].invoice_number}.`,
+              'CASH_SESSION_REQUIRED_FOR_REFUND'
+            );
+          }
+          // Lot C : même règle que les dépenses — on ne rend pas plus d'espèces qu'il n'y en a dans la caisse.
+          const cashBack = roundMoney(Number(cashPaid.rows[0].total) || 0);
+          const drawer = await lockDrawerAndReadCash(client, req.auth!.companyId, open.rows[0].id);
+          if (drawer && cashBack > drawer.available + 1e-9) {
+            refused = { ...drawer, amount: cashBack, invoice: String(cur.rows[0].invoice_number || '') };
+            return null;
+          }
+        }
+      }
+
       await client.query(
         `SELECT public.cancel_sale($1::UUID, $2::TEXT)`,
         [saleId, data.reason]
@@ -1359,6 +1424,27 @@ salesRouter.post('/:id/cancel', guard.perm(['pos:pay', 'cash:write']), async (re
       );
       return sRes.rows[0];
     });
+
+    if (refused) {
+      const r = refused as { available: number; currency: string; amount: number; invoice: string };
+      // Historique : qui, quel montant, quand (comme une dépense refusée).
+      await writeAppAudit(req, 'cash.refund_refused', 'sales', saleId, null, {
+        invoice_number: r.invoice,
+        amount: r.amount,
+        reason: 'Pas assez d’espèces en caisse',
+        cancel_reason: data.reason,
+      });
+      // Propriétaire seul : les chiffres. Gérant : aucun montant (comptage à l'aveugle).
+      const message = canSeeDrawerAmount(req.auth)
+        ? `Il y a ${formatMoneyText(Math.max(0, r.available), r.currency)} dans la caisse. Ce remboursement de ${formatMoneyText(r.amount, r.currency)} ne peut pas être payé par la caisse.`
+        : 'Il n’y a pas assez d’espèces en caisse pour ce remboursement.';
+      res.status(400).json({
+        success: false,
+        error: { code: 'INSUFFICIENT_CASH_IN_DRAWER', message },
+        fields: [{ field: 'reason', message }],
+      });
+      return;
+    }
 
     res.json({
       success: true,

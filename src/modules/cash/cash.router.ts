@@ -27,8 +27,21 @@ async function autoCloseNotes(companyId: string | undefined, sessionIds: string[
   return notes;
 }
 import { resolveSpace } from '../../auth/spaces.js';
+import { formatMoneyText } from '../shared/money.js';
+import { writeAppAudit } from '../shared/app-audit.js';
 
 export const cashRouter = Router();
+
+/**
+ * Lot C : le montant des espèces attendues n'est montré qu'au propriétaire, dans son espace
+ * (jamais au gérant, au caissier, ni sur la tablette de l'espace employé).
+ */
+export function canSeeDrawerAmount(auth: { space?: string; permissions?: any; role?: string } | undefined): boolean {
+  if (!auth || auth.permissions?.all !== true) return false;
+  if (String(auth.role || '').toUpperCase() === 'SUPER_ADMIN') return false;
+  const space = auth.space ?? resolveSpace(auth.permissions);
+  return space !== 'staff';
+}
 
 /** Seule écriture permise en lecture seule : la clôture d'une caisse déjà ouverte (et son Z). */
 export function isCashCloseRequest(req: { method: string; path: string }): boolean {
@@ -65,19 +78,19 @@ cashRouter.use(requireAuth);
 /**
  * Comptage à l'aveugle : avant la clôture, PERSONNE ne reçoit le solde théorique du tiroir (correction
  * après lot B : il fuyait dans le texte WhatsApp / e-mail / export du Z en cours et dans l'en-tête).
- * L'espace employé ne reçoit pas non plus les totaux qui permettent de le recalculer (espèces encaissées,
- * total encaissé, ventes de la session). Après la clôture, le rapport Z complet est rendu à tous.
+ * Seul le propriétaire (dans son espace) reçoit les totaux de la session. Tous les autres — gérant compris
+ * (lot C), caissier, espace employé — ne reçoivent pas les totaux qui permettent de le recalculer (espèces
+ * encaissées, total encaissé, ventes de la session). Après la clôture, le rapport Z complet est rendu à tous.
  */
 export function applyBlindCount<T extends Record<string, any> | null>(
-  auth: { space?: string; permissions?: any } | undefined,
+  auth: { space?: string; permissions?: any; role?: string } | undefined,
   session: T
 ): T {
-  const space = auth?.space ?? resolveSpace(auth?.permissions);
   if (!session || session.status !== 'open') return session;
   // Comptage à l'aveugle, pour TOUS les rôles : tant que la caisse est ouverte, le solde théorique
   // du tiroir ne quitte jamais le serveur (écran, en-tête, WhatsApp, e-mail, impression, export).
   // Il apparaît sur le rapport Z une fois la caisse clôturée.
-  if (space !== 'staff') {
+  if (canSeeDrawerAmount(auth)) {
     const owner: Record<string, any> = { ...session, expectedHidden: true, expected_closing_amount: null };
     if (owner.metrics) owner.metrics = { ...owner.metrics, theoreticalCashInDrawer: null, pendingCashInDrawer: null };
     if (owner.zReport) owner.zReport = { ...owner.zReport, expectedCashInDrawer: null };
@@ -100,6 +113,29 @@ export function applyBlindCount<T extends Record<string, any> | null>(
   }
   if ('total_collected' in copy) copy.total_collected = null;
   return copy as T;
+}
+
+/**
+ * Lot C : espèces qui doivent être dans le tiroir, pour plafonner une sortie d'espèces (dépense,
+ * remboursement). Verrou de transaction sur la caisse (libéré au COMMIT / ROLLBACK), sans droit
+ * d'écriture sur la table des caisses : les sorties d'une même caisse sont contrôlées l'une après
+ * l'autre, deux sorties simultanées ne passent pas toutes les deux. Même calcul que le rapport Z.
+ * Renvoie null si la caisse n'est pas ouverte.
+ */
+export async function lockDrawerAndReadCash(
+  client: IDbClient,
+  companyId: string,
+  sessionId: string
+): Promise<{ available: number; currency: string } | null> {
+  await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT, 0))`, [`cash-drawer:${sessionId}`]);
+  const locked = await client.query(
+    `SELECT * FROM public.cash_sessions WHERE id = $1 AND company_id = $2 AND status = 'open'`,
+    [sessionId, companyId]
+  );
+  if (locked.rows.length === 0) return null;
+  const computed = await buildZReportForSession(client, locked.rows[0]);
+  const cur = await client.query(`SELECT currency FROM public.companies WHERE id = $1`, [companyId]);
+  return { available: Number(computed.metrics.theoreticalCashInDrawer) || 0, currency: cur.rows[0]?.currency || 'XOF' };
 }
 
 async function buildZReportForSession(client: IDbClient, sessionRow: any) {
@@ -285,6 +321,41 @@ cashRouter.get('/sessions/current', guard.perm(['cash:read', 'expenses:read', 'r
     });
 
     res.json({ success: true, data: applyBlindCount(req.auth, session) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// -------------------------------------------------------------
+// 1 bis. LOT C : ESPÈCES ATTENDUES DANS LE TIROIR, POUR LE PROPRIÉTAIRE SEUL
+// -------------------------------------------------------------
+// Un seul endroit (la pastille « Caisse ouverte » de l'en-tête) : le Z en cours, WhatsApp, l'e-mail,
+// l'impression et l'export restent masqués pour tous. Refusé au gérant, au caissier et à l'espace
+// employé (tablette de caisse partagée), même ouvert par le propriétaire. Consultation non journalisée.
+cashRouter.get('/sessions/current/drawer', guard.owner({ readOnly: 'not-applicable' }), async (req, res, next) => {
+  try {
+    if (!canSeeDrawerAmount(req.auth)) {
+      res.status(403).json({
+        success: false,
+        error: { code: 'OWNER_PERMISSION_REQUIRED', message: 'Montant visible seulement depuis l’espace du propriétaire.' },
+      });
+      return;
+    }
+    const drawer = await withTenantContext(req.auth!, async (client) => {
+      const sRes = await client.query(
+        `SELECT * FROM public.cash_sessions WHERE company_id = $1 AND status = 'open' ORDER BY opened_at DESC LIMIT 1`,
+        [req.auth!.companyId]
+      );
+      if (sRes.rows.length === 0) return null;
+      const computed = await buildZReportForSession(client, sRes.rows[0]);
+      return {
+        sessionId: sRes.rows[0].id,
+        openingAmount: computed.openingAmount,
+        expectedCashInDrawer: computed.metrics.theoreticalCashInDrawer,
+        asOf: new Date().toISOString(),
+      };
+    });
+    res.json({ success: true, data: drawer });
   } catch (error) {
     next(error);
   }
@@ -583,6 +654,7 @@ cashRouter.post('/expenses', guard.perm('expenses:write'), async (req, res, next
     });
     const data = schema.parse(req.body);
 
+    let refused: { available: number; currency: string; sessionId: string } | null = null;
     const expense = await withTenantContext(req.auth!, async (client) => {
       // Déterminer la session de caisse
       let sessionId = data.cashSessionId;
@@ -593,6 +665,15 @@ cashRouter.post('/expenses', guard.perm('expenses:write'), async (req, res, next
         );
         if (active.rows.length > 0) {
           sessionId = active.rows[0].id;
+        }
+      }
+
+      // Lot C : une dépense payée par la caisse ne peut pas dépasser les espèces du tiroir.
+      if (sessionId) {
+        const drawer = await lockDrawerAndReadCash(client, req.auth!.companyId, sessionId);
+        if (drawer && data.amount > drawer.available + 1e-9) {
+          refused = { ...drawer, sessionId };
+          return null;
         }
       }
 
@@ -611,6 +692,27 @@ cashRouter.post('/expenses', guard.perm('expenses:write'), async (req, res, next
       );
       return result.rows[0];
     });
+
+    if (refused) {
+      const r = refused as { available: number; currency: string; sessionId: string };
+      // Historique : qui, quel montant, quand (sans le montant du tiroir, que le gérant peut lire).
+      await writeAppAudit(req, 'cash.expense_refused', 'expenses', null, null, {
+        amount: data.amount,
+        category: data.category,
+        description: data.description,
+        reason: 'Pas assez d’espèces en caisse',
+      });
+      // Propriétaire seul : les chiffres. Gérant et caissier : aucun montant (comptage à l'aveugle).
+      const message = canSeeDrawerAmount(req.auth)
+        ? `Il y a ${formatMoneyText(Math.max(0, r.available), r.currency)} dans la caisse. Cette dépense de ${formatMoneyText(data.amount, r.currency)} ne peut pas être payée par la caisse.`
+        : 'Il n’y a pas assez d’espèces en caisse pour cette dépense.';
+      res.status(400).json({
+        success: false,
+        error: { code: 'INSUFFICIENT_CASH_IN_DRAWER', message },
+        fields: [{ field: 'amount', message }],
+      });
+      return;
+    }
 
     res.status(201).json({
       success: true,

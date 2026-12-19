@@ -1,6 +1,7 @@
 import type { IDbClient } from '../../db/pool.js';
 import { DEMO_TENANT_ID } from '../../db/demo-seed.js';
 import { PLAN_QUOTA_DEFAULTS } from '../subscriptions/subscription-guard.service.js';
+import { readCountryLock } from '../shared/country-lock.js';
 
 /**
  * Super-Admin lot 2 — poste de pilotage (docs/chantier-espaces/SUPER-ADMIN-LOT2-PLAN.md § 2).
@@ -446,6 +447,9 @@ export async function loadClientSheet(db: IDbClient, companyId: string, opts: { 
     },
     team: { activeAccounts: num(u.users_active), inactiveAccounts: num(u.users_inactive) },
     secondarySites: sites,
+    // Lot C : seulement l'état du changement de pays (aucun chiffre ni détail des ventes) :
+    // « free » (aucune vente encore), « locked » (bloqué), « allowed_once » (un changement autorisé).
+    countryChange: await readCountryLock(db, companyId).then((l) => (l.locked ? 'locked' : l.unlocked && l.hasSales ? 'allowed_once' : 'free')),
     payments: txRes.rows.map((r: any) => ({
       id: r.id,
       transactionRef: r.transaction_ref,

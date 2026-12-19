@@ -15,12 +15,27 @@ import {
 import { getPaymentProviderAdapter } from './providers/payment-adapters.js';
 import { resolveCompanySubscriptionState } from './subscription-guard.service.js';
 import { hasPermission } from '../../auth/permissions.js';
+import { auditActorOf, setAuditActor } from '../../db/audit-context.js';
+import { COUNTRY_CHANGED_ACTION, COUNTRY_LOCKED_MESSAGE, readCountryLock } from '../shared/country-lock.js';
+import { checkCountryPhone } from '../shared/country-phone.js';
+import { notifyPaymentRequest } from '../../admin/payment-request-mail.js';
+
+/**
+ * Lot C : référence de transaction lisible (Wave, Orange Money, MTN MoMo, virement…) : 6 à 60 caractères,
+ * lettres, chiffres, espaces et . - _ / #, avec au moins un chiffre.
+ */
+export function isPlausibleTransactionReference(raw: string): boolean {
+  const ref = raw.trim();
+  return ref.length >= 6 && ref.length <= 60 && /^[A-Za-z0-9 ._\-/#]+$/.test(ref) && /\d/.test(ref);
+}
 
 /** Erreurs de paiement d’abonnement liées à un champ du formulaire (ajout de `fields`, sans changer `error`). */
 const SUBSCRIPTION_ERROR_FIELDS: Record<string, string> = {
   INVALID_PROMO_CODE: 'promoCode',
   PROMO_ALREADY_USED: 'promoCode',
   MANUAL_REFERENCE_REQUIRED: 'manualReference',
+  MANUAL_REFERENCE_INVALID: 'manualReference',
+  PAYER_PHONE_INVALID: 'payerPhone',
   INVALID_COUNTRY_PAYMENT_METHOD: 'paymentMethod',
 };
 function subscriptionErrorFields(code?: string, message?: string): { fields?: Array<{ field: string; message: string }> } {
@@ -966,6 +981,8 @@ subscriptionsRouter.get('/current', guard.auth('état de l’abonnement de l’�
         countryPaymentMethods: paymentCtx.paymentMethods,
         countryReceptionAccounts: paymentCtx.receptionAccounts,
         settings,
+        // Lot C : pays et devise bloqués après la première vente (sauf autorisation du support).
+        countryLock: await readCountryLock(client, req.auth!.companyId),
         transactions: transactionsRes.rows,
         invoices: invoicesRes.rows,
         merchantPaymentInfo: sanitizeMerchantRow(merchRes.rows[0]),
@@ -1007,6 +1024,33 @@ subscriptionsRouter.put('/settings', guard.perm('settings:manage', { readOnly: '
     const updated = await withAdminTransaction(async (client) => {
       const countryRow = await getCountryByCode(client, countryCode);
       const resolvedCurrency = parsed.currency?.trim().toUpperCase() || countryRow?.currency_code || 'XOF';
+
+      // Lot C : pays et devise bloqués dès la première vente (sauf autorisation du Super-Admin, pour un
+      // seul changement). Le numéro WhatsApp reste modifiable.
+      const current = await client.query(
+        `SELECT country_code, currency FROM public.companies WHERE id = $1 FOR UPDATE`,
+        [req.auth!.companyId]
+      );
+      const before = {
+        country: String(current.rows[0]?.country_code || '').toUpperCase(),
+        currency: String(current.rows[0]?.currency || '').toUpperCase(),
+      };
+      const changing = before.country !== countryCode || before.currency !== resolvedCurrency;
+      if (changing) {
+        const lock = await readCountryLock(client, req.auth!.companyId);
+        if (lock.locked) {
+          const err = new Error(COUNTRY_LOCKED_MESSAGE) as Error & { statusCode: number; code: string };
+          err.statusCode = 409;
+          err.code = 'COUNTRY_LOCKED';
+          throw err;
+        }
+        // Historique : avant / après. Cette ligne referme une éventuelle autorisation du Super-Admin.
+        await setAuditActor(client, auditActorOf(req as any));
+        await client.query(
+          `SELECT public.app_audit_write($1::UUID, $2::TEXT, 'companies', $1::UUID, $3::jsonb, $4::jsonb)`,
+          [req.auth!.companyId, COUNTRY_CHANGED_ACTION, JSON.stringify(before), JSON.stringify({ country: countryCode, currency: resolvedCurrency })]
+        );
+      }
 
       await client.query(
         `UPDATE public.companies SET country_code = $2, currency = $3, updated_at = NOW() WHERE id = $1`,
@@ -1195,6 +1239,22 @@ subscriptionsRouter.post('/transactions', guard.perm('subscription:manage', { re
           errorMessage: 'Veuillez saisir la référence du transfert ou du virement pour vérification.',
         };
       }
+      // Lot C : référence lisible et numéro du payeur au format du pays (+221 Sénégal, +224 Guinée).
+      if (parsed.manualReference && parsed.manualReference.trim() && !isPlausibleTransactionReference(parsed.manualReference)) {
+        return {
+          errorStatus: 400,
+          errorCode: 'MANUAL_REFERENCE_INVALID',
+          errorMessage: 'Référence de transaction invalide : recopiez la référence reçue par SMS ou sur le reçu (6 caractères au moins, avec des chiffres).',
+        };
+      }
+      let payerPhoneValue: string | null = parsed.payerPhone?.trim() || null;
+      if (payerPhoneValue) {
+        const phoneCheck = checkCountryPhone(payerPhoneValue, effectiveCountry, 'Téléphone du payeur');
+        if (phoneCheck && 'error' in phoneCheck) {
+          return { errorStatus: 400, errorCode: 'PAYER_PHONE_INVALID', errorMessage: phoneCheck.error };
+        }
+        if (phoneCheck) payerPhoneValue = phoneCheck.value;
+      }
 
       const txRef = `TX-SAAS-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
       const initiation = adapter.initiatePayment({
@@ -1240,7 +1300,7 @@ subscriptionsRouter.post('/transactions', guard.perm('subscription:manage', { re
           netExpectedAmount,
           providerCode,
           parsed.paymentMethod,
-          parsed.payerPhone?.trim() || null,
+          payerPhoneValue,
           parsed.payerName?.trim() || null,
           parsed.manualReference?.trim() || null,
           parsed.manualProofNote?.trim() || null,
@@ -1293,6 +1353,10 @@ subscriptionsRouter.post('/transactions', guard.perm('subscription:manage', { re
       });
       return;
     }
+
+    // Lot C : e-mail aux administrateurs qui valident les paiements (aucun secret, aucun mot de passe).
+    // Un échec d'envoi ne bloque jamais la demande.
+    await notifyPaymentRequest(req.auth!.companyId, (result as any).transaction).catch(() => undefined);
 
     res.status(201).json({ data: result });
   } catch (err) {

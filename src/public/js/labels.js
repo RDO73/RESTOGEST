@@ -37,7 +37,7 @@ export const FIELD_LABELS = {
   // Catalogue et stock
   selling_price: 'Prix de vente',
   sellingPrice: 'Prix de vente',
-  cost_price: 'Coût unitaire',
+  cost_price: 'PMP',
   costPrice: 'Coût unitaire',
   unit_cost: 'Coût unitaire',
   unit: 'Unité',
@@ -80,6 +80,9 @@ export const FIELD_LABELS = {
   scope: 'Portée',
   count: 'Nombre',
   wasTemporary: 'Mot de passe provisoire',
+  // Lot C
+  category: 'Catégorie',
+  stock_rule: 'Si le stock manque',
 };
 
 /** Valeurs techniques (statuts, périodes, types) */

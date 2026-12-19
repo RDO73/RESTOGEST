@@ -104,6 +104,8 @@ function createEmptyDraftCart() {
     deliveryFee: 0,
     courierName: '',
     discountAmount: 0,
+    // Lot C : client fidèle rattaché à la vente (facultatif), choisi par son téléphone ou son nom.
+    customer: null,
     items: [],
   };
 }
@@ -528,6 +530,36 @@ function cleanWaDigits(phone) {
 // -------------------------------------------------------------
 // MODALE, DRAWER & NAVIGATION
 // -------------------------------------------------------------
+/** Lot C : seul le propriétaire, dans son espace (pas sur la tablette de l'espace employé). */
+function canSeeDrawerAmount() {
+  return state.role?.isOwner === true && state.space !== 'staff' && !!state.cashCurrent;
+}
+
+async function showDrawerAmount() {
+  if (!canSeeDrawerAmount()) return;
+  const cur = CURRENCY();
+  try {
+    const res = await apiFetch('/api/cash/sessions/current/drawer');
+    const d = res?.data;
+    if (!d) {
+      showToast('La caisse est fermée.', 'info');
+      return;
+    }
+    const time = new Date(d.asOf).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    openModal(
+      'Caisse ouverte',
+      `<div class="drawer-amount">
+        <p class="muted-text" style="margin:0;">Espèces qui doivent être dans la caisse à ${esc(time)}</p>
+        <p class="drawer-amount-value mono" id="drawer-amount-value">${esc(fmtMoney(d.expectedCashInDrawer, cur))}</p>
+        <p class="muted-text" style="margin:0;">Fond de caisse : ${esc(fmtMoney(d.openingAmount, cur))}</p>
+        <p class="muted-text" style="margin:10px 0 0;font-size:12.5px;">Visible par vous seul. Vos employés ne le voient pas, et il n’apparaît pas sur le Z en cours (WhatsApp, e-mail, impression).</p>
+      </div>`
+    );
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
 function openModal(title, html) {
   document.getElementById('modal-title').textContent = title;
   document.getElementById('modal-body').innerHTML = html;
@@ -909,10 +941,19 @@ function renderChrome() {
   if (cashPill && !cashPill.classList.contains('hidden')) {
     if (state.cashCurrent) {
       cashPill.className = 'status-pill status-open';
-      const drawer = state.cashCurrent.metrics?.theoreticalCashInDrawer;
-      // Espace employé : comptage à l'aveugle, jamais de montant dans l'en-tête.
-      cashPill.textContent =
-        state.space === 'staff' || drawer === null || drawer === undefined ? 'Caisse ouverte' : `Caisse : ${fmtMoney(drawer, CURRENCY())}`;
+      // Comptage à l'aveugle : jamais de montant dans l'en-tête. Lot C : le propriétaire touche la
+      // pastille pour voir les espèces attendues (seul endroit où ce montant apparaît avant la clôture).
+      cashPill.textContent = 'Caisse ouverte';
+      if (canSeeDrawerAmount()) {
+        cashPill.classList.add('is-clickable');
+        cashPill.setAttribute('role', 'button');
+        cashPill.setAttribute('tabindex', '0');
+        cashPill.title = 'Voir les espèces dans la caisse';
+      } else {
+        cashPill.removeAttribute('role');
+        cashPill.removeAttribute('tabindex');
+        cashPill.removeAttribute('title');
+      }
     } else {
       cashPill.className = 'status-pill status-closed';
       cashPill.textContent = 'Caisse fermée';
@@ -1624,15 +1665,17 @@ function renderHorizontalBars(rows, cur) {
   if (!rows.length) {
     return '<p class="muted-text" style="margin:6px 0 0;">Aucune donnée sur cette période.</p>';
   }
-  const maxVal = Math.max(...rows.map((r) => r.value), 1);
+  // Lot C : montant masqué avant la clôture (value null) → la barre suit barValue (quantité, tickets).
+  const barOf = (r) => Number(r.barValue ?? r.value ?? 0);
+  const maxVal = Math.max(...rows.map(barOf), 1);
   return `<div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
     ${rows
       .map((r) => {
-        const pct = Math.max(4, Math.round((r.value / maxVal) * 100));
+        const pct = r.value === null && !r.barValue ? 0 : Math.max(4, Math.round((barOf(r) / maxVal) * 100));
         return `<div>
           <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
             <span><strong>${esc(r.label)}</strong>${r.sub ? ` <span class="muted-text">(${esc(r.sub)})</span>` : ''}</span>
-            <span class="mono">${esc(fmtMoney(r.value, cur))}</span>
+            <span class="mono">${r.value === null ? '<span class="muted-text">Masqué avant clôture</span>' : esc(fmtMoney(r.value, cur))}</span>
           </div>
           <div style="height:8px;background:#f1f5f9;border-radius:999px;overflow:hidden;">
             <div style="width:${pct}%;height:100%;background:${esc(r.color || '#ea580c')};border-radius:999px;"></div>
@@ -1716,11 +1759,14 @@ function renderDashboard() {
   const completedSalesFallback = filterSalesByDashboardPeriod(completedSalesAll, period === 'custom' ? 'all' : period);
   const pendingSales = state.sales.filter((s) => s.status === 'pending');
 
-  const periodRevenue = dm ? Number(dm.periodRevenue || 0) : completedSalesFallback.reduce((acc, s) => acc + parseFloat(s.total_amount || 0), 0);
+  // Lot C : caisse ouverte, hors propriétaire → montants du jour masqués par le serveur (null).
+  const cashBlind = dm?.cashBlind === true;
+  const money = (v) => (v === null ? 'Masqué avant clôture' : fmtMoney(v, cur));
+  const periodRevenue = dm ? (dm.periodRevenue === null ? null : Number(dm.periodRevenue || 0)) : completedSalesFallback.reduce((acc, s) => acc + parseFloat(s.total_amount || 0), 0);
   const periodTickets = dm ? Number(dm.periodTickets || 0) : completedSalesFallback.length;
-  const avgBasket = dm ? Number(dm.averageBasket || 0) : (periodTickets > 0 ? periodRevenue / periodTickets : 0);
+  const avgBasket = dm ? (dm.averageBasket === null ? null : Number(dm.averageBasket || 0)) : (periodTickets > 0 ? periodRevenue / periodTickets : 0);
 
-  const todayRevenue = dm ? Number(dm.todayRevenue || 0) : filterSalesByDashboardPeriod(completedSalesAll, 'today').reduce((a, s) => a + parseFloat(s.total_amount || 0), 0);
+  const todayRevenue = dm ? (dm.todayRevenue === null ? null : Number(dm.todayRevenue || 0)) : filterSalesByDashboardPeriod(completedSalesAll, 'today').reduce((a, s) => a + parseFloat(s.total_amount || 0), 0);
   const todayTickets = dm ? Number(dm.todayTickets || 0) : filterSalesByDashboardPeriod(completedSalesAll, 'today').length;
   const yesterdayRevenue = dm ? Number(dm.yesterdayRevenue || 0) : 0;
   const todayVsYesterdayPct = dm ? Number(dm.todayVsYesterdayPct || 0) : 0;
@@ -1738,10 +1784,10 @@ function renderDashboard() {
   if (dm?.serviceBreakdown) {
     const sb = dm.serviceBreakdown;
     serviceBars = [
-      { label: 'Sur place', sub: `${sb.dine_in?.count || 0} ticket(s)`, value: Number(sb.dine_in?.revenue || 0), color: '#ea580c' },
-      { label: 'À emporter', sub: `${sb.takeaway?.count || 0} ticket(s)`, value: Number(sb.takeaway?.revenue || 0), color: '#0284c7' },
-      { label: 'Livraison', sub: `${sb.delivery?.count || 0} ticket(s)`, value: Number(sb.delivery?.revenue || 0), color: '#059669' },
-    ].filter((r) => r.value > 0);
+      { label: 'Sur place', sub: `${sb.dine_in?.count || 0} ticket(s)`, value: sb.dine_in?.revenue === null ? null : Number(sb.dine_in?.revenue || 0), barValue: sb.dine_in?.revenue === null ? sb.dine_in?.count || 0 : undefined, color: '#ea580c' },
+      { label: 'À emporter', sub: `${sb.takeaway?.count || 0} ticket(s)`, value: sb.takeaway?.revenue === null ? null : Number(sb.takeaway?.revenue || 0), barValue: sb.takeaway?.revenue === null ? sb.takeaway?.count || 0 : undefined, color: '#0284c7' },
+      { label: 'Livraison', sub: `${sb.delivery?.count || 0} ticket(s)`, value: sb.delivery?.revenue === null ? null : Number(sb.delivery?.revenue || 0), barValue: sb.delivery?.revenue === null ? sb.delivery?.count || 0 : undefined, color: '#059669' },
+    ].filter((r) => (r.value === null ? r.barValue > 0 : r.value > 0));
   } else {
     const serviceTotals = { dine_in: { total: 0, count: 0 }, takeaway: { total: 0, count: 0 }, delivery: { total: 0, count: 0 } };
     for (const s of completedSalesFallback) {
@@ -1760,12 +1806,12 @@ function renderDashboard() {
   // Répartition nette des encaissements réalisés (ventes validées uniquement, hors paiements en attente, remboursements déduits)
   const pb = dm?.paymentBreakdown || state.cashCurrent?.zReport?.paymentBreakdown || {};
   const paymentBars = [
-    { label: 'Espèces (net rendu)', value: Number(pb.especes || 0), color: '#059669' },
+    { label: 'Espèces (net rendu)', value: pb.especes === null ? null : Number(pb.especes || 0), color: '#059669' },
     { label: 'Wave', value: Number(pb.wave || 0), color: '#0284c7' },
     { label: 'Orange Money', value: Number(pb.orangeMoney || 0), color: '#f97316' },
     { label: 'Carte bancaire', value: Number(pb.carteBancaire || 0), color: '#7c3aed' },
     { label: 'Virement / Autres', value: Number(pb.autres ?? pb.virementChequeAutres ?? 0), color: '#d97706' },
-  ].filter((r) => r.value > 0);
+  ].filter((r) => r.value === null || r.value > 0);
 
   const topProducts = dm?.topProducts || [];
 
@@ -1868,8 +1914,8 @@ function renderDashboard() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
           </span>
         </div>
-        <div class="kpi-value" ${onEnter('data-count')}>${esc(fmtMoney(todayRevenue, cur))}</div>
-        <div class="kpi-foot"><span style="font-weight:700;color:${cmpColor};">${cmpSign}${todayVsYesterdayPct}%</span> vs veille (${esc(fmtMoney(yesterdayRevenue, cur))})</div>
+        <div class="kpi-value" ${todayRevenue === null ? 'style="font-size:18px;color:var(--text-secondary);"' : onEnter('data-count')}>${esc(money(todayRevenue))}</div>
+        <div class="kpi-foot">${cashBlind ? 'Révélé après la clôture de la caisse' : `<span style="font-weight:700;color:${cmpColor};">${cmpSign}${todayVsYesterdayPct}%</span> vs veille (${esc(fmtMoney(yesterdayRevenue, cur))})`}</div>
       </div>
 
       <div class="card kpi-card">
@@ -1879,8 +1925,8 @@ function renderDashboard() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/></svg>
           </span>
         </div>
-        <div class="kpi-value" ${onEnter('data-count')}>${esc(fmtMoney(periodRevenue, cur))}</div>
-        <div class="kpi-foot">Panier moyen : <strong>${esc(fmtMoney(avgBasket, cur))}</strong> • ${pendingSales.length} en cours</div>
+        <div class="kpi-value" ${periodRevenue === null ? 'style="font-size:18px;color:var(--text-secondary);"' : onEnter('data-count')}>${esc(money(periodRevenue))}</div>
+        <div class="kpi-foot">Panier moyen : <strong>${esc(money(avgBasket))}</strong> • ${pendingSales.length} en cours</div>
       </div>
 
       <div class="card kpi-card">
@@ -1910,17 +1956,18 @@ function renderDashboard() {
       <div class="card">
         <div class="section-head">
           <h3>Courbe des ventes — 7 derniers jours</h3>
-          <strong class="mono" style="font-size:13px;color:var(--primary);">${esc(fmtMoney(dm?.total7d || 0, cur))}</strong>
+          <strong class="mono" style="font-size:13px;color:var(--primary);">${esc(cashBlind ? 'Masqué avant clôture' : fmtMoney(dm?.total7d || 0, cur))}</strong>
         </div>
-        ${renderSvgTrendChart(dm?.series7d || [], cur, { title: 'Ventes sur 7 jours', color: '#ea580c', fill: 'rgba(234, 88, 12, 0.12)' })}
+        ${cashBlind ? '<p class="muted-text" style="margin:4px 0 0;font-size:12px;">Aujourd’hui : montant révélé après la clôture de la caisse.</p>' : ''}
+        ${renderSvgTrendChart((dm?.series7d || []).filter((p) => p.revenue !== null), cur, { title: 'Ventes sur 7 jours', color: '#ea580c', fill: 'rgba(234, 88, 12, 0.12)' })}
       </div>
 
       <div class="card">
         <div class="section-head">
           <h3>Évolution des ventes — 30 jours</h3>
-          <strong class="mono" style="font-size:13px;color:#0284c7;">${esc(fmtMoney(dm?.total30d || 0, cur))}</strong>
+          <strong class="mono" style="font-size:13px;color:#0284c7;">${esc(cashBlind ? 'Masqué avant clôture' : fmtMoney(dm?.total30d || 0, cur))}</strong>
         </div>
-        ${renderSvgTrendChart(dm?.series30d || [], cur, { title: 'Évolution sur 30 jours', color: '#0284c7', fill: 'rgba(2, 132, 199, 0.11)' })}
+        ${renderSvgTrendChart((dm?.series30d || []).filter((p) => p.revenue !== null), cur, { title: 'Évolution sur 30 jours', color: '#0284c7', fill: 'rgba(2, 132, 199, 0.11)' })}
       </div>
     </div>
 
@@ -1951,6 +1998,7 @@ function renderDashboard() {
                 label: `${idx + 1}. ${tp.productName}`,
                 sub: `${fmtQty(tp.quantitySold)} ${tp.unit || 'vendu(s)'}`,
                 value: tp.revenue,
+                barValue: tp.revenue === null ? Number(tp.quantitySold || 0) : undefined,
                 color: CATEGORY_ACCENT_PALETTE[idx % CATEGORY_ACCENT_PALETTE.length],
               })),
               cur
@@ -2779,6 +2827,8 @@ function renderPos() {
       : ''
     }
 
+        ${ctx.status === 'pending' ? posCustomerHtml(sale) : ''}
+
         ${ctx.status === 'pending'
       ? `<div class="delivery-box">
               <div class="service-mode-pills">
@@ -3165,8 +3215,115 @@ async function openQuickReceipt(saleId) {
   }
 }
 
+/** Lot C : client de la vente (facultatif) : recherche par téléphone ou nom, création rapide. */
+function posSelectedCustomer(sale) {
+  if (state.draftCart?.customer) return state.draftCart.customer;
+  if (sale?.customer_id) return { id: sale.customer_id, full_name: sale.customer_name || 'Client', phone: sale.customer_phone || '' };
+  return null;
+}
+
+function posCustomerHtml(sale) {
+  if (!can('customers:read')) return '';
+  const c = posSelectedCustomer(sale);
+  if (c) {
+    return `<div class="pos-customer" id="pos-customer-box">
+      <span class="pos-customer-chip">👤 <strong>${esc(c.full_name)}</strong>${c.phone ? ` · <span class="mono">${esc(c.phone)}</span>` : ''}</span>
+      ${state.draftCart?.customer ? '<button type="button" class="btn btn-outline btn-sm" id="pos-customer-clear">Retirer</button>' : ''}
+    </div>`;
+  }
+  return `<div class="pos-customer" id="pos-customer-box">
+    <div class="pos-customer-search">
+      <input id="pos-customer-search" class="input-inline" type="search" inputmode="search" autocomplete="off"
+        placeholder="Client (facultatif) : téléphone ou nom" aria-label="Rechercher un client par téléphone ou nom" />
+      ${can('customers:write') ? '<button type="button" class="btn btn-outline btn-sm" id="pos-customer-new">Nouveau client</button>' : ''}
+    </div>
+    <div id="pos-customer-results" class="pos-customer-results"></div>
+  </div>`;
+}
+
+function bindPosCustomer() {
+  const select = (c) => {
+    state.draftCart = { ...state.draftCart, customer: { id: c.id, full_name: c.full_name, phone: c.phone || '' } };
+    // Vente à emporter ou livraison : nom et téléphone repris dans les infos de la commande s'ils sont vides.
+    if (!state.draftCart.customerName) state.draftCart.customerName = c.full_name;
+    if (!state.draftCart.customerPhone && c.phone) state.draftCart.customerPhone = c.phone;
+    renderRoute();
+  };
+  document.getElementById('pos-customer-clear')?.addEventListener('click', () => {
+    state.draftCart = { ...state.draftCart, customer: null };
+    renderRoute();
+  });
+  const input = document.getElementById('pos-customer-search');
+  const results = document.getElementById('pos-customer-results');
+  let timer = null;
+  let lastQuery = '';
+  input?.addEventListener('input', () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 3) {
+      results.innerHTML = '';
+      return;
+    }
+    timer = setTimeout(async () => {
+      lastQuery = q;
+      try {
+        const res = await apiFetch(`/api/customers?search=${encodeURIComponent(q)}`);
+        if (lastQuery !== q || !document.body.contains(results)) return;
+        const list = (res?.data || []).slice(0, 5);
+        results.innerHTML = list.length
+          ? list
+            .map(
+              (c) => `<button type="button" class="pos-customer-hit" data-customer-id="${esc(c.id)}">
+                <strong>${esc(c.full_name)}</strong>${c.phone ? ` <span class="mono muted-text">${esc(c.phone)}</span>` : ''}
+                ${Number(c.orders_count) > 0 ? `<span class="muted-text"> · ${esc(c.orders_count)} vente${Number(c.orders_count) > 1 ? 's' : ''}</span>` : ''}
+              </button>`
+            )
+            .join('')
+          : '<p class="muted-text" style="margin:4px 0;font-size:12.5px;">Aucun client trouvé.</p>';
+        results.querySelectorAll('[data-customer-id]').forEach((b) =>
+          b.addEventListener('click', () => select(list.find((c) => c.id === b.dataset.customerId)))
+        );
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }, 300);
+  });
+  document.getElementById('pos-customer-new')?.addEventListener('click', () => {
+    const typed = input?.value.trim() || '';
+    const looksLikePhone = /^[+\d\s]{6,}$/.test(typed);
+    openModal(
+      'Nouveau client',
+      `<form id="pos-customer-form" class="form-stack">
+        <div class="field">
+          <label for="pc-name">Nom du client</label>
+          <input id="pc-name" data-field="fullName" required minlength="2" value="${looksLikePhone ? '' : esc(typed)}" />
+        </div>
+        <div class="field">
+          <label for="pc-phone">Téléphone</label>
+          <input id="pc-phone" data-field="phone" type="tel" inputmode="tel" placeholder="${esc(phoneExample(state.company))}" value="${looksLikePhone ? esc(typed) : ''}" />
+        </div>
+        <button type="submit" class="btn btn-primary">Enregistrer et choisir ce client</button>
+      </form>`
+    );
+    const form = document.getElementById('pos-customer-form');
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await withFormSubmit(form, async () => {
+        const res = await apiFetch('/api/customers', {
+          method: 'POST',
+          body: { fullName: document.getElementById('pc-name').value.trim(), phone: document.getElementById('pc-phone').value.trim() },
+        });
+        closeModal();
+        showToast('Client enregistré.', 'success');
+        select(res.data);
+      });
+    });
+  });
+}
+
 function bindPos() {
   const cur = CURRENCY();
+  bindPosCustomer();
 
   const readCurrentDeliveryFields = (baseMeta) => ({
     ...baseMeta,
@@ -3809,6 +3966,7 @@ function bindPos() {
             amount: tenderedAmount,
             tenderedAmount,
             reference: ch.ref,
+            ...(state.draftCart.customer?.id ? { customerId: state.draftCart.customer.id } : {}),
           },
         });
       } else {
@@ -3822,6 +3980,7 @@ function bindPos() {
             amount: ctx.summary.remaining > 0 ? tenderedAmount : undefined,
             tenderedAmount: ctx.summary.remaining > 0 ? tenderedAmount : undefined,
             reference: ch.ref,
+            ...(state.draftCart?.customer?.id ? { customerId: state.draftCart.customer.id } : {}),
           },
         });
       }
@@ -3870,31 +4029,74 @@ function bindPos() {
   document.querySelectorAll('[data-cancel-sale]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const saleId = btn.dataset.cancelSale;
+      const sale = (state.sales || []).find((s) => s.id === saleId);
+      const paid = sale?.status === 'completed';
+      const saleTotal = sale ? (parseFloat(sale.total_amount || 0) > 0 ? sale.total_amount : sale.subtotal || 0) : null;
+      const finish = async () => {
+        if (state.activeSale?.id === saleId) state.activeSale = null;
+        closeModal();
+        showToast(paid ? 'Vente annulée et remboursée' : 'Vente annulée', 'success');
+        await refreshAllData();
+      };
+      // Lot C : caisse fermée et vente payée en espèces → « Ouvrir la caisse et rembourser ».
+      const offerOpenAndRefund = (reason, message) => {
+        openModal(
+          'Caisse fermée',
+          `<form id="modal-open-refund-form" class="form-stack">
+            <p style="margin:0;line-height:1.55;">${esc(message)}</p>
+            <p class="muted-text" style="margin:0;">Vente d’origine : <strong class="mono">${esc(sale?.invoice_number || '')}</strong>${saleTotal !== null ? ` · ${esc(fmtMoney(saleTotal, CURRENCY()))}` : ''}. Motif : « ${esc(reason)} ».</p>
+            <div class="field">
+              <label for="refund-opening">Fond de caisse à l’ouverture (${esc(currencyLabel(CURRENCY()))})</label>
+              <input id="refund-opening" data-field="openingAmount reason" type="number" min="0" step="1" required inputmode="numeric" />
+            </div>
+            <p class="muted-text" style="margin:0;font-size:12.5px;">Le remboursement sera noté sur cette nouvelle caisse et apparaîtra dans son rapport Z.</p>
+            <button type="submit" class="btn btn-danger">Ouvrir la caisse et rembourser</button>
+          </form>`
+        );
+        const f = document.getElementById('modal-open-refund-form');
+        // Caisse déjà ouverte par ce formulaire (remboursement refusé faute d'espèces) : ne pas la rouvrir.
+        let opened = false;
+        f?.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          await withFormSubmit(f, async () => {
+            if (!state.cashCurrent && !opened) {
+              await apiFetch('/api/cash/sessions/open', {
+                method: 'POST',
+                body: { openingAmount: parseFloat(document.getElementById('refund-opening').value || '0') },
+              });
+              opened = true;
+              document.getElementById('refund-opening').readOnly = true;
+            }
+            await apiFetch(`/api/sales/${saleId}/cancel`, { method: 'POST', body: { reason } });
+            await finish();
+          });
+        });
+      };
       openModal(
-        'Annuler une vente',
+        paid ? 'Annuler et rembourser une vente' : 'Annuler une vente',
         `<form id="modal-cancel-sale-form" class="form-stack">
+          ${sale ? `<p class="muted-text" style="margin:0;">Vente <strong class="mono">${esc(sale.invoice_number)}</strong>${saleTotal !== null ? ` · ${esc(fmtMoney(saleTotal, CURRENCY()))}` : ''}</p>` : ''}
           <div class="field">
-            <label>Motif d'annulation (3 caractères min.)</label>
+            <label>Motif (obligatoire)</label>
             <input id="cancel-sale-reason" data-field="reason" required minlength="3" placeholder="Ex: Erreur de saisie client" />
           </div>
-          <button type="submit" class="btn btn-danger">Confirmer l'annulation</button>
+          <button type="submit" class="btn btn-danger">${paid ? 'Confirmer l’annulation et le remboursement' : 'Confirmer l’annulation'}</button>
         </form>`
       );
       document.getElementById('modal-cancel-sale-form').addEventListener('submit', async (e) => {
         e.preventDefault();
+        const reason = document.getElementById('cancel-sale-reason').value.trim();
         try {
-          const reason = document.getElementById('cancel-sale-reason').value;
           await apiFetch(`/api/sales/${saleId}/cancel`, {
             method: 'POST',
             body: { reason },
           });
-          if (state.activeSale?.id === saleId) {
-            state.activeSale = null;
-          }
-          closeModal();
-          showToast('Vente annulée', 'success');
-          await refreshAllData();
+          await finish();
         } catch (err) {
+          if (err?.code === 'CASH_SESSION_REQUIRED_FOR_REFUND' && can('cash:write')) {
+            offerOpenAndRefund(reason, err.message);
+            return;
+          }
           showToast(err.message, 'error');
         }
       });
@@ -3924,9 +4126,84 @@ function catalogCostCell(p, cur) {
   if (p.inventory_tracking !== 'recipe_on_sale') return esc(fmtCost(p.cost_price, cur));
   const rec = (state.recipes || []).find((r) => r.finished_product_id === p.id && r.is_active !== false);
   if (!rec) return '<span class="muted-text" title="Aucune fiche recette">—</span>';
-  const c = recipeCost(rec, new Map(state.products.map((x) => [x.id, x])));
+  const c = recipeCost(rec, new Map(state.products.map((x) => [x.id, x])), cur);
   if (c.status !== 'ok') return `<span class="muted-text" title="${c.status === 'incomplete' ? esc(`Coût incomplet : ${c.missing.join(', ')} sans prix d’achat`) : ''}">—</span>`;
   return `<span class="nowrap">${esc(fmtCost(c.perPortion, cur))}</span> <span class="muted-text nowrap">(recette)</span>`;
+}
+
+/** Lot C : restaurer un produit archivé (place reprise dans le quota de la formule). */
+async function restoreArchivedProduct(id) {
+  await apiFetch(`/api/catalog/products/${id}`, { method: 'PUT', body: { isActive: true } });
+  showToast('Produit restauré dans le catalogue.', 'success');
+  await refreshAllData({ force: true });
+}
+
+function openArchivedTwinModal(twin, createBody) {
+  openModal(
+    'Produit déjà archivé',
+    `<div class="form-stack">
+      <p style="margin:0;line-height:1.55;">« <strong>${esc(twin.name)}</strong> » existe déjà dans les produits archivés, avec son historique de ventes et de stock.</p>
+      <p style="margin:0;line-height:1.55;">Restaurez-le plutôt que de créer un doublon.</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+        <button type="button" class="btn btn-outline" id="twin-create-anyway">Créer un nouveau produit</button>
+        <button type="button" class="btn btn-primary" id="twin-restore">Restaurer « ${esc(twin.name)} »</button>
+      </div>
+    </div>`
+  );
+  document.getElementById('twin-restore')?.addEventListener('click', async () => {
+    try {
+      await restoreArchivedProduct(twin.id);
+      closeModal();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+  document.getElementById('twin-create-anyway')?.addEventListener('click', async () => {
+    try {
+      await apiFetch('/api/catalog/products', { method: 'POST', body: { ...createBody, ignoreArchived: true } });
+      state.prodDraftImageUrl = null;
+      closeModal();
+      showToast('Produit ajouté au catalogue', 'success');
+      await refreshAllData({ force: true });
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+}
+
+async function openArchivedProductsModal() {
+  const canWrite = can('catalog:write');
+  try {
+    const res = await apiFetch('/api/catalog/products?includeInactive=true');
+    const archived = (res?.data || []).filter((p) => p.is_active === false);
+    openModal(
+      `Produits archivés (${archived.length})`,
+      archived.length === 0
+        ? '<p class="muted-text" style="margin:0;">Aucun produit archivé.</p>'
+        : `<div class="archived-list">${archived
+          .map(
+            (p) => `<div class="archived-row">
+              <div><strong>${esc(p.name)}</strong><div class="muted-text" style="font-size:12px;">${esc(productTypeLabel(p.product_type))}</div></div>
+              ${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-restore-product="${esc(p.id)}">Restaurer</button>` : ''}
+            </div>`
+          )
+          .join('')}</div>`
+    );
+    document.querySelectorAll('[data-restore-product]').forEach((b) =>
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        try {
+          await restoreArchivedProduct(b.dataset.restoreProduct);
+          closeModal();
+        } catch (err) {
+          b.disabled = false;
+          showToast(err.message, 'error');
+        }
+      })
+    );
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 }
 
 function renderCatalogProductList({ cur, canWrite, canDelete }) {
@@ -3943,10 +4220,11 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
   return `<div class="card">
     <div class="section-head">
       <h3>Catalogue produits</h3>
-      ${canWrite ? `<div class="toolbar" style="margin:0;gap:6px;">
-        <button id="btn-catalog-csv-import" type="button" class="btn btn-outline btn-sm">Import CSV / Excel</button>
-        <button id="btn-catalog-starter-packs" type="button" class="btn btn-outline btn-sm">Packs Catalogue</button>
-      </div>` : ''}
+      <div class="toolbar" style="margin:0;gap:6px;">
+        ${canWrite ? `<button id="btn-catalog-csv-import" type="button" class="btn btn-outline btn-sm">Import CSV / Excel</button>
+        <button id="btn-catalog-starter-packs" type="button" class="btn btn-outline btn-sm">Packs Catalogue</button>` : ''}
+        <button id="btn-catalog-archived" type="button" class="btn btn-outline btn-sm">Produits archivés</button>
+      </div>
     </div>
     <div class="subtabs catalog-kind-tabs" role="group" aria-label="Type de produits">
       ${tab('sale', 'À vendre')}${tab('stock', 'Matières premières')}${tab('all', 'Tout')}
@@ -4005,7 +4283,7 @@ function recipeSteps(text) {
 
 function recipeCostHtml(r, cur) {
   if (!canSeeCosts()) return '';
-  const c = recipeCost(r, new Map(state.products.map((x) => [x.id, x])));
+  const c = recipeCost(r, new Map(state.products.map((x) => [x.id, x])), cur);
   if (c.status === 'hidden') return '';
   if (c.status === 'incomplete') {
     const names = c.missing.join(', ');
@@ -4682,7 +4960,7 @@ function openStarterPacksModal() {
   openModal(
     'Packs Catalogue de démarrage (exemples modifiables)',
     `<div class="form-stack">
-      <p class="muted-text" style="margin:0;">Choisissez un pack métier pour pré-remplir rapidement votre carte en <strong>${esc(cur)}</strong>. Tous les prix et libellés sont des exemples modifiables à tout moment ; les produits déjà présents ne seront pas dupliqués.</p>
+      <p class="muted-text" style="margin:0;">Choisissez un pack métier pour pré-remplir rapidement votre carte en <strong>${esc(currencyLabel(cur))}</strong>. Tous les prix et libellés sont des exemples modifiables à tout moment ; les produits déjà présents ne seront pas dupliqués.</p>
       ${STARTER_CATALOG_PACKS.map(
         (pack) => `
         <div class="card" style="padding:12px;margin:0;border:1px solid var(--border);">
@@ -4851,14 +5129,14 @@ function bindCatalog() {
     if (wrap) wrap.innerHTML = '';
   });
 
+  document.getElementById('btn-catalog-archived')?.addEventListener('click', () => openArchivedProductsModal());
+
   const prodForm = document.getElementById('product-create-form');
   prodForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     await withFormSubmit(prodForm, async () => {
       const catId = document.getElementById('prod-cat').value;
-      const res = await apiFetch('/api/catalog/products', {
-        method: 'POST',
-        body: {
+      const createBody = {
           categoryId: catId || undefined,
           name: document.getElementById('prod-name').value.trim(),
           productType: document.getElementById('prod-type').value,
@@ -4872,8 +5150,18 @@ function bindCatalog() {
           minStockAlert: parseFloat(document.getElementById('prod-alert').value || '0'),
           description: document.getElementById('prod-desc')?.value?.trim() || null,
           imageUrl: state.prodDraftImageUrl || null,
-        },
-      });
+      };
+      let res;
+      try {
+        res = await apiFetch('/api/catalog/products', { method: 'POST', body: createBody });
+      } catch (err) {
+        // Lot C : un produit archivé porte ce nom → proposer de le restaurer plutôt qu'un doublon.
+        if (err?.code === 'ARCHIVED_PRODUCT_EXISTS' && err.details?.id) {
+          openArchivedTwinModal(err.details, createBody);
+          return;
+        }
+        throw err;
+      }
       state.prodDraftImageUrl = null;
       if (res?.data) state.products = [...state.products, res.data];
       // Le nouveau produit reste visible : la liste passe sur son onglet (À vendre / Matières premières).
@@ -4917,9 +5205,11 @@ function bindCatalog() {
                 <label for="pe-sell">Prix de vente (${esc(currencyLabel(cur))})</label>
                 <input id="pe-sell" data-field="sellingPrice" type="number" step="0.01" min="0" value="${Number(prod.selling_price || 0)}" required />
               </div>`}
-              ${canSeeCosts() ? `<div class="field">
-                <label for="pe-cost">Coût / PMP (${esc(currencyLabel(cur))})</label>
-                ${prod.cost_price === null || prod.cost_price === undefined ? `<input id="pe-cost" data-field="costPrice" type="number" value="" placeholder="Masqué (droit « prix de revient » requis)" disabled />` : `<input id="pe-cost" data-field="costPrice" type="number" step="0.01" min="0" value="${Number(prod.cost_price || 0)}" required />`}
+              ${canSeeCosts() && prod.cost_price !== null && prod.cost_price !== undefined ? `<div class="field">
+                <label>PMP (coût moyen)</label>
+                <p class="mono" id="pe-cost-value" style="margin:8px 0 4px;"><strong>${esc(fmtCost(prod.cost_price, cur))}</strong></p>
+                <p class="muted-text" style="margin:0;font-size:12px;">Calculé à chaque réception d’achat.</p>
+                ${state.role?.isOwner === true ? '<button type="button" class="btn btn-outline btn-sm" id="pe-cost-correct" style="margin-top:6px;">Corriger le PMP</button>' : ''}
               </div>` : ''}
             </div>
             <div class="field-row">
@@ -4981,6 +5271,39 @@ function bindCatalog() {
       });
 
       const editForm = document.getElementById('product-edit-form');
+      // Lot C : correction manuelle du PMP, propriétaire seul, motif obligatoire (écrite dans l'Historique).
+      document.getElementById('pe-cost-correct')?.addEventListener('click', () => {
+        openModal(
+          `Corriger le PMP : ${prod.name}`,
+          `<form id="pmp-correct-form" class="form-stack">
+            <p class="muted-text" style="margin:0;">PMP actuel : <strong class="mono">${esc(fmtCost(prod.cost_price, cur))}</strong>. Il change ensuite à chaque réception d’achat.</p>
+            <div class="field">
+              <label for="pmp-new">Nouveau PMP (${esc(currencyLabel(cur))})</label>
+              <input id="pmp-new" data-field="costPrice" type="number" step="1" min="0" required value="${Number(prod.cost_price || 0)}" />
+            </div>
+            <div class="field">
+              <label for="pmp-reason">Motif (obligatoire)</label>
+              <input id="pmp-reason" data-field="reason" required minlength="4" maxlength="300" placeholder="Ex. : erreur de saisie à la réception" />
+            </div>
+            <p class="muted-text" style="margin:0;font-size:12px;">L’ancien et le nouveau PMP sont écrits dans l’Historique.</p>
+            <button type="submit" class="btn btn-primary">Corriger le PMP</button>
+          </form>`
+        );
+        const pmpForm = document.getElementById('pmp-correct-form');
+        pmpForm?.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          await withFormSubmit(pmpForm, async () => {
+            await apiFetch(`/api/catalog/products/${prod.id}/cost-correction`, {
+              method: 'POST',
+              body: { costPrice: parseFloat(document.getElementById('pmp-new').value), reason: document.getElementById('pmp-reason').value.trim() },
+            });
+            closeModal();
+            showToast('PMP corrigé et noté dans l’Historique.', 'success');
+            await refreshAllData({ force: true });
+          });
+        });
+      });
+
       editForm?.addEventListener('submit', async (e) => {
         e.preventDefault();
         await withFormSubmit(editForm, async () => {
@@ -4991,7 +5314,6 @@ function bindCatalog() {
               categoryId: catVal || null,
               name: document.getElementById('pe-name').value.trim(),
               sellingPrice: parseFloat(document.getElementById('pe-sell').value || '0'),
-              costPrice: parseFloat(document.getElementById('pe-cost')?.value || '0'),
               unit: document.getElementById('pe-unit').value.trim() || DEFAULT_UNIT,
               minStockAlert: parseFloat(document.getElementById('pe-alert').value || '0'),
               description: document.getElementById('pe-desc')?.value?.trim() || null,
@@ -5412,7 +5734,7 @@ function renderInventory() {
                         ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(lv.pmp, cur))}</td>
                         <td data-label="Valorisation" class="mono">${esc(fmtCost(lv.stock_valuation, cur))}</td>` : ''}
                         <td data-label="Statut">${lv.has_stock_record === false
-              ? '<span class="status-pill status-neutral">Pas encore de stock</span>'
+              ? `<span class="status-pill status-critical ${onEnter('m-pulse')}">Rupture</span><div class="muted-text" style="font-size:11px;margin-top:3px;">Pas encore de stock</div>`
               : Number(lv.current_quantity) <= 0 && lv.is_low_stock
               ? `<span class="status-pill status-critical ${onEnter('m-pulse')}">Rupture</span>`
               : lv.is_low_stock
@@ -5428,10 +5750,41 @@ function renderInventory() {
         </table>
       </div>
     </div>
+    ${stockRuleCardHtml()}
   `;
 }
 
+/** Lot C : réglage du propriétaire seul. Par défaut, la vente est bloquée si le stock manque. */
+function stockRuleCardHtml() {
+  if (state.role?.isOwner !== true) return '';
+  const allow = state.company?.allow_negative_stock === true;
+  return `
+    <div class="card" id="stock-rule-card">
+      <div class="section-head"><h3>Si le stock manque au moment d’encaisser</h3></div>
+      <form id="stock-rule-form" class="form-stack">
+        <label class="choice-line"><input type="radio" name="stock-rule" value="block" ${allow ? '' : 'checked'} />
+          <span><strong>Bloquer la vente</strong> (conseillé) : la caisse refuse le plat et indique le stock restant.</span></label>
+        <label class="choice-line"><input type="radio" name="stock-rule" value="allow" ${allow ? 'checked' : ''} />
+          <span><strong>Autoriser la vente</strong> : le stock passe en négatif, à régulariser par un achat ou un ajustement.</span></label>
+        <p class="muted-text" style="margin:0;font-size:12.5px;">Réglage réservé au propriétaire. Chaque changement est écrit dans l’Historique.</p>
+        <button type="submit" class="btn btn-primary">Enregistrer</button>
+      </form>
+    </div>`;
+}
+
 function bindInventory() {
+  const ruleForm = document.getElementById('stock-rule-form');
+  ruleForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const allow = ruleForm.querySelector('input[name="stock-rule"]:checked')?.value === 'allow';
+    await withFormSubmit(ruleForm, async () => {
+      await apiFetch('/api/inventory/stock-rule', { method: 'PUT', body: { allowNegativeStock: allow } });
+      if (state.company) state.company.allow_negative_stock = allow;
+      showToast(allow ? 'La vente est autorisée même si le stock manque.' : 'La vente est bloquée si le stock manque.', 'success');
+      renderRoute();
+    });
+  });
+
   document.getElementById('inv-search')?.addEventListener('input', (e) => {
     state.invFilter.search = e.target.value;
     renderRoute();
@@ -6362,6 +6715,15 @@ async function init() {
     if (loginTab) loginTab.click();
     if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
     setTimeout(() => document.getElementById('login-email')?.focus(), 200);
+  });
+
+  const cashPillEl = document.getElementById('cash-status-pill');
+  cashPillEl?.addEventListener('click', () => showDrawerAmount());
+  cashPillEl?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      showDrawerAmount();
+    }
   });
 
   document.getElementById('btn-toggle-qr-sound')?.addEventListener('click', () => {

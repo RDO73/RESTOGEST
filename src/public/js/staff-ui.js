@@ -187,6 +187,11 @@ const AUDIT_ACTION_LABELS = {
   'product.price_changed': 'Prix de vente modifié',
   'cash.opened': 'Caisse ouverte',
   'cash.closed': 'Caisse clôturée (Z)',
+  'cash.expense_refused': 'Dépense refusée : pas assez d’espèces',
+  'cash.refund_refused': 'Remboursement refusé : pas assez d’espèces',
+  'settings.stock_rule_changed': 'Réglage « stock insuffisant » modifié',
+  'company.country_changed': 'Pays et devise modifiés',
+  SUPER_ADMIN_COUNTRY_UNLOCKED: 'Changement de pays autorisé (support)',
 };
 
 const TABLE_NAME_LABELS = {

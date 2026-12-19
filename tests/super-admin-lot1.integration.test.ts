@@ -477,6 +477,8 @@ describe('ADM-REAUTH — code redemandé avant les actions sensibles', () => {
       'POST /api/admin/clients/:companyId/change-plan',
       'POST /api/admin/clients/:companyId/suspend',
       'POST /api/admin/clients/:companyId/reactivate',
+      // Lot C : autoriser un changement de pays et de devise après la première vente
+      'POST /api/admin/clients/:companyId/country-unlock',
       'POST /api/admin/security/factors',
       'DELETE /api/admin/security/factors/:factorId',
       'POST /api/admin/security/recovery-codes',
@@ -505,8 +507,9 @@ describe('ADM-REAUTH — code redemandé avant les actions sensibles', () => {
 describe('ADM-GARDE — refus par défaut', () => {
   it('chaque route /api/admin porte une règle adminGuard ; seules connexion, mot de passe oublié, défi et enrôlement sont partiels', () => {
     const routes = listRoutes(appRef).filter((r) => r.fullPath.startsWith('/api/admin'));
-    // 40 au lot 1 ; lot 2 : 4 retirées (/users, /users/:id/status, /audit-logs, /establishments/:id), 11 ajoutées
-    expect(routes.length).toBe(47);
+    // 40 au lot 1 ; lot 2 : 4 retirées (/users, /users/:id/status, /audit-logs, /establishments/:id), 11 ajoutées ;
+    // lot C : 1 ajoutée (/clients/:companyId/country-unlock)
+    expect(routes.length).toBe(48);
     const partial: string[] = [];
     for (const r of routes) {
       expect(r.guardTags, r.id).toHaveLength(1);

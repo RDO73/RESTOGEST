@@ -253,8 +253,29 @@ catalogRouter.post('/products', guard.perm('catalog:write'), async (req, res, ne
       minStockAlert: z.number().min(0).default(0),
       description: z.string().max(600).optional().nullable(),
       imageUrl: z.string().optional().nullable(),
+      // Lot C : la personne a vu le produit archivé du même nom et choisit d'en créer un nouveau.
+      ignoreArchived: z.boolean().optional(),
     });
     const data = schema.parse(req.body);
+    // Lot C : un produit archivé porte déjà ce nom → proposer de le restaurer plutôt qu'un doublon.
+    if (!data.ignoreArchived) {
+      const twin = await withTenantContext(req.auth!, (client) =>
+        client.query(
+          `SELECT id, name FROM public.products
+           WHERE is_active = FALSE AND lower(btrim(name)) = lower(btrim($1))
+           ORDER BY updated_at DESC NULLS LAST LIMIT 1`,
+          [data.name]
+        )
+      );
+      if (twin.rows.length > 0) {
+        const message = `« ${twin.rows[0].name} » existe déjà dans les produits archivés. Vous pouvez le restaurer.`;
+        res.status(409).json({
+          success: false,
+          error: { code: 'ARCHIVED_PRODUCT_EXISTS', message, details: { id: twin.rows[0].id, name: twin.rows[0].name } },
+        });
+        return;
+      }
+    }
     // Étape 3 (décision du 14/12/2026) : sans catalog:cost (gérant…), aucun coût ne peut être fixé ;
     // il vient du propriétaire ou des réceptions d'achats.
     if (!canSeeCostData(req.auth) && data.costPrice !== 0) {
@@ -392,8 +413,10 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
             data.productType ?? cur.product_type,
             data.unit ?? cur.unit,
             data.sellingPrice !== undefined ? data.sellingPrice : cur.selling_price,
-            // Sans catalog:cost, le coût n'est ni visible ni modifiable : il est conservé tel quel.
-            data.costPrice !== undefined && canSeeCostData(req.auth) ? data.costPrice : cur.cost_price,
+            // Lot C : le PMP n'est plus modifiable depuis la fiche produit (valeur conservée, pour tous) :
+            // il suit les réceptions d'achats ; correction manuelle par le propriétaire seul, avec motif
+            // (POST /products/:id/cost-correction).
+            cur.cost_price,
             data.inventoryTracking ?? cur.inventory_tracking,
             data.minStockAlert !== undefined ? data.minStockAlert : cur.min_stock_alert,
             data.isActive !== undefined ? data.isActive : cur.is_active,
@@ -420,7 +443,8 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
     ]);
     if (prodDiff) {
       const archived = prodDiff.after.is_active === false;
-      await writeCatalogAudit(req, archived ? 'catalog.product_archived' : 'catalog.product_updated', 'products', productId,
+      const restored = prodDiff.before.is_active === false && prodDiff.after.is_active === true;
+      await writeCatalogAudit(req, archived ? 'catalog.product_archived' : restored ? 'catalog.product_restored' : 'catalog.product_updated', 'products', productId,
         { name: prevProduct?.name, ...prodDiff.before }, { name: productRow.name, ...prodDiff.after });
     }
 
@@ -429,6 +453,40 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
       message: 'Produit mis à jour avec succès',
       data: canSeeCostData(req.auth) ? productRow : maskCostFields(productRow, PRODUCT_COST_FIELDS),
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Lot C : correction manuelle du PMP, propriétaire seul, motif obligatoire ; ancienne et nouvelle
+// valeur dans l'historique (masquées au gérant, qui ne voit pas les coûts).
+catalogRouter.post('/products/:id/cost-correction', guard.owner(), async (req, res, next) => {
+  try {
+    const productId = z.string().uuid().parse(req.params.id);
+    const data = z
+      .object({
+        costPrice: z.number({ invalid_type_error: 'Indiquez le nouveau PMP.' }).min(0, 'Le PMP ne peut pas être négatif.'),
+        reason: z.string().trim().min(4, 'Indiquez le motif de la correction (4 caractères au moins).').max(300),
+      })
+      .strict()
+      .parse(req.body);
+    const out = await withTenantContext(req.auth!, async (client) => {
+      const cur = await client.query(`SELECT id, name, cost_price FROM public.products WHERE id = $1`, [productId]);
+      if (cur.rows.length === 0) return null;
+      const upd = await client.query(
+        `UPDATE public.products SET cost_price = $2, updated_at = NOW() WHERE id = $1 RETURNING *`,
+        [productId, data.costPrice]
+      );
+      return { before: cur.rows[0], after: upd.rows[0] };
+    });
+    if (!out) {
+      res.status(404).json({ success: false, error: { code: 'PRODUCT_NOT_FOUND', message: 'Produit introuvable.' } });
+      return;
+    }
+    await writeCatalogAudit(req, 'catalog.cost_corrected', 'products', productId,
+      { name: out.before.name, cost_price: Number(out.before.cost_price) },
+      { name: out.after.name, cost_price: Number(out.after.cost_price), reason: data.reason });
+    res.json({ success: true, data: out.after });
   } catch (error) {
     next(error);
   }

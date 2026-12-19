@@ -1626,6 +1626,8 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
   const transactions = state.subscriptionData?.transactions || [];
   const cycle = state.billingCycle || 'monthly';
   const activeCountryCode = selectedCountry.code || 'SN';
+  // Lot C : pays et devise bloqués après la première vente (sauf autorisation du support, une fois).
+  const countryLock = state.subscriptionData?.countryLock || { hasSales: false, unlocked: false, locked: false };
 
   const cycleLabels = {
     monthly: 'Mensuel (1 mois)',
@@ -1647,7 +1649,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
         <p style="margin:0;color:#cbd5e1;font-size:13px;">
           Établissement : <strong>${esc(state.company?.name || 'Mon Établissement')}</strong>
           • Pays : <strong>${esc(selectedCountry.name)} (${esc(activeCountryCode)})</strong>
-          • Devise : <strong>${esc(selectedCountry.currency_code || cur)}</strong>
+          • Devise : <strong>${esc(currencyLabel(selectedCountry.currency_code || cur))}</strong>
           • Jours restants : <strong>${sub?.daysRemaining ?? 14} j</strong>
           ${sub?.current_period_end ? ` • Échéance : ${esc(fmtDate(sub.current_period_end))}` : ''}
         </p>
@@ -1822,25 +1824,31 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
           <div class="field-row">
             <div class="field">
               <label>Pays de facturation (Afrique)</label>
-              <select id="scs-country" data-field="country countryCode">
+              <select id="scs-country" data-field="country countryCode" ${countryLock.locked ? 'disabled' : ''}>
                 ${countries
       .map(
         (c) =>
-          `<option value="${esc(c.code)}" data-currency="${esc(c.currency_code)}" ${activeCountryCode === c.code ? 'selected' : ''}>${esc(c.name)} (${esc(c.currency_code)} • ${esc(c.dial_code)})</option>`
+          `<option value="${esc(c.code)}" data-currency="${esc(c.currency_code)}" ${activeCountryCode === c.code ? 'selected' : ''}>${esc(c.name)} (${esc(currencyLabel(c.currency_code))} • ${esc(c.dial_code)})</option>`
       )
       .join('')}
               </select>
             </div>
             <div class="field">
               <label>Devise officielle associée</label>
-              <input id="scs-currency" data-field="currency" readonly value="${esc(selectedCountry.currency_code || cur)}" />
+              <input id="scs-currency-label" readonly value="${esc(currencyLabel(selectedCountry.currency_code || cur))}" />
+              <input id="scs-currency" data-field="currency" type="hidden" value="${esc(selectedCountry.currency_code || cur)}" />
             </div>
           </div>
           <div class="field">
             <label>Numéro WhatsApp du Gérant (Rapports Z &amp; Commandes)</label>
             <input id="scs-whatsapp" data-field="whatsappPhone" value="${esc(settings.whatsapp_phone || '')}" placeholder="${esc(selectedCountry.dial_code || '+221')} ..." />
           </div>
-          <button type="submit" class="btn btn-primary">Mettre à jour mon pays &amp; devise</button>
+          ${countryLock.locked
+      ? '<p class="form-hint-box" id="scs-country-locked">🔒 Le pays et la devise sont bloqués depuis votre première vente. En cas d’erreur, contactez le support MyRestoGest.</p>'
+      : countryLock.unlocked
+        ? '<p class="form-hint-box" id="scs-country-unlocked">Le support MyRestoGest a autorisé un changement de pays et de devise, une seule fois.</p>'
+        : '<p class="form-hint-box" id="scs-country-warning">Vérifiez bien votre pays : après la première vente, le pays et la devise ne pourront plus être changés.</p>'}
+          <button type="submit" class="btn btn-primary">${countryLock.locked ? 'Mettre à jour le numéro WhatsApp' : 'Mettre à jour mon pays &amp; devise'}</button>
         </form>
 
         <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);font-size:12px;color:var(--text-secondary);">
@@ -1882,11 +1890,12 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
     const curInp = document.getElementById('scs-currency');
     if (curInp && opt?.dataset?.currency) {
       curInp.value = opt.dataset.currency;
+      const labelInp = document.getElementById('scs-currency-label');
+      if (labelInp) labelInp.value = currencyLabel(opt.dataset.currency);
     }
   });
 
-  document.getElementById('form-sub-company-settings')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
+  const saveCompanySettings = async () => {
     try {
       const country = document.getElementById('scs-country').value;
       const currency = document.getElementById('scs-currency').value;
@@ -1895,15 +1904,48 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
         method: 'PUT',
         body: { currency, country, whatsappPhone },
       });
+      const changed = state.company && state.company.country_code !== res.data.country;
       if (state.company) {
         state.company.currency = res.data.currency;
         state.company.country_code = res.data.country;
       }
-      showToast(`Pays (${res.data.country}) et devise (${res.data.currency}) mis à jour`, 'success');
+      const countryName = (state.subscriptionData?.countries || []).find((c) => c.code === res.data.country)?.name || res.data.country;
+      showToast(changed ? `Pays : ${countryName}. Devise : ${currencyLabel(res.data.currency)}.` : 'Paramètres enregistrés.', 'success');
       await refreshAllData();
     } catch (err) {
       showToast(err.message, 'error');
     }
+  };
+
+  document.getElementById('form-sub-company-settings')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const sel = document.getElementById('scs-country');
+    const currentCountry = state.subscriptionData?.settings?.country || state.company?.country_code;
+    const changingCountry = sel && !sel.disabled && currentCountry && sel.value !== currentCountry;
+    if (!changingCountry) {
+      await saveCompanySettings();
+      return;
+    }
+    // Lot C : confirmation forte avant de changer le pays et la devise.
+    const opt = sel.options[sel.selectedIndex];
+    const lock = state.subscriptionData?.countryLock || {};
+    openModal(
+      'Changer de pays et de devise ?',
+      `<div class="form-stack">
+        <p style="margin:0;line-height:1.55;">Nouveau pays : <strong>${esc(opt?.textContent || sel.value)}</strong>.</p>
+        <p style="margin:0;line-height:1.55;">Les prix de votre carte ne sont pas convertis : vérifiez-les après le changement.</p>
+        <p style="margin:0;line-height:1.55;"><strong>${lock.unlocked ? 'Ce changement est le seul autorisé par le support.' : 'Après la première vente, le pays et la devise ne pourront plus être changés.'}</strong></p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline" id="scs-confirm-cancel">Annuler</button>
+          <button type="button" class="btn btn-primary" id="scs-confirm-go">Oui, changer de pays</button>
+        </div>
+      </div>`
+    );
+    document.getElementById('scs-confirm-cancel')?.addEventListener('click', () => closeModal());
+    document.getElementById('scs-confirm-go')?.addEventListener('click', async () => {
+      closeModal();
+      await saveCompanySettings();
+    });
   });
 
   document.querySelectorAll('[data-print-saas-inv]').forEach((btn) => {
@@ -1994,7 +2036,7 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
 
           <div class="field">
             <label>Téléphone payeur ou contact</label>
-            <input id="wiz-payer-phone" data-field="payerPhone" required placeholder="${esc(selectedCountry.dial_code || '+221')} ..." />
+            <input id="wiz-payer-phone" data-field="payerPhone" type="tel" inputmode="tel" required placeholder="${esc(phoneExample({ country_code: selectedCountry.code }))}" />
           </div>
 
           <div class="field" id="wiz-manual-ref-wrap">
@@ -2174,7 +2216,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
         <div>
           <h3 style="margin:0;">🏦 Finances MyRestoGest — Pilotage Multi-Devises &amp; Marché Africain</h3>
           <p class="muted-text" style="margin:4px 0 0;font-size:12px;">
-            Séparation comptable stricte : chaque devise est suivie séparément (aucune addition brute XOF + GNF + NGN).
+            Séparation comptable stricte : chaque devise est suivie séparément (aucune addition brute FCFA + GNF + NGN).
           </p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -2196,7 +2238,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
 
     <div class="kpi-grid">
       <div class="card kpi-card">
-        <div class="kpi-label">Estimation Consolidée (${esc(reportingEst.reportingCurrency || 'XOF')})</div>
+        <div class="kpi-label">Estimation Consolidée (${esc(currencyLabel(reportingEst.reportingCurrency || 'XOF'))})</div>
         <div class="kpi-value" style="color:var(--success)">${esc(fmtMoney(reportingEst.consolidatedGross || 0, reportingEst.reportingCurrency || 'XOF'))}</div>
         <div class="kpi-foot">⚠️ Conversion indicative de reporting • Net : ${esc(fmtMoney(reportingEst.consolidatedNetExpected || 0, reportingEst.reportingCurrency || 'XOF'))}</div>
       </div>
@@ -2218,7 +2260,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
       : totalsByCurrency
         .map(
           (t) =>
-            `<div><strong>${esc(t.currency)}</strong> : ${esc(fmtMoney(t.grossConfirmed, t.currency))} <span class="muted-text">(Net ${esc(fmtMoney(t.netExpected, t.currency))})</span></div>`
+            `<div><strong>${esc(currencyLabel(t.currency))}</strong> : ${esc(fmtMoney(t.grossConfirmed, t.currency))} <span class="muted-text">(Net ${esc(fmtMoney(t.netExpected, t.currency))})</span></div>`
         )
         .join('')
     }
@@ -2258,7 +2300,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
           .map(
             (rc) => `<tr>
                               <td><strong>${esc(rc.country_name)} (${esc(rc.country_code)})</strong></td>
-                              <td>${esc(rc.currency)}</td>
+                              <td>${esc(currencyLabel(rc.currency))}</td>
                               <td class="mono">${rc.confirmed_count}</td>
                               <td class="mono">${esc(fmtMoney(rc.gross_confirmed, rc.currency))}</td>
                               <td class="mono">${esc(fmtMoney(rc.net_expected, rc.currency))}</td>
@@ -2347,7 +2389,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
         .map(
           (s) => `<tr>
                         <td><strong>${esc(s.company_name)}</strong></td>
-                        <td>${esc(s.country_code || 'SN')} (${esc(s.company_currency || 'XOF')})</td>
+                        <td>${esc(s.country_code || 'SN')} (${esc(currencyLabel(s.company_currency || 'XOF'))})</td>
                         <td>${esc(s.plan_name || s.plan_code)} (${esc(s.billing_period)})</td>
                         <td>${statusBadge(s.status)}</td>
                         <td>${esc(fmtDate(s.current_period_end))}</td>
@@ -2377,12 +2419,12 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                   <div class="field">
                     <label>Pays</label>
                     <select id="cp-country" data-field="countryCode">
-                      ${countries.map((c) => `<option value="${esc(c.code)}" data-cur="${esc(c.currency_code)}">${esc(c.name)} (${esc(c.currency_code)})</option>`).join('')}
+                      ${countries.map((c) => `<option value="${esc(c.code)}" data-cur="${esc(c.currency_code)}">${esc(c.name)} (${esc(currencyLabel(c.currency_code))})</option>`).join('')}
                     </select>
                   </div>
                   <div class="field">
                     <label>Devise</label>
-                    <input id="cp-currency" data-field="currencyCode" required value="XOF" />
+                    <select id="cp-currency" data-field="currencyCode" required><option value="XOF">FCFA</option><option value="GNF">GNF</option></select>
                   </div>
                 </div>
                 <div class="field-row">
@@ -2440,7 +2482,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
             </div>
 
             <div class="card">
-              <div class="section-head"><h3>Taux de Change Indicatifs (Base XOF)</h3></div>
+              <div class="section-head"><h3>Taux de Change Indicatifs (Base FCFA)</h3></div>
               <form id="form-sa-exchange-rate" class="form-stack">
                 <div class="field-row">
                   <div class="field">
@@ -2448,7 +2490,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                     <input id="er-target" data-field="targetCurrency" required placeholder="GNF, NGN, GHS, KES..." />
                   </div>
                   <div class="field">
-                    <label>Taux (1 XOF = ?)</label>
+                    <label>Taux (1 FCFA = ?)</label>
                     <input id="er-rate" data-field="rate" type="number" step="0.000001" min="0.000001" required placeholder="15" />
                   </div>
                 </div>
@@ -2468,7 +2510,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                       ${exchangeRates
         .map(
           (er) => `<tr>
-                            <td class="mono"><strong>${esc(er.base_currency)} → ${esc(er.target_currency)}</strong></td>
+                            <td class="mono"><strong>${esc(currencyLabel(er.base_currency))} → ${esc(currencyLabel(er.target_currency))}</strong></td>
                             <td class="mono">${esc(er.rate)}</td>
                             <td>${esc(er.source)}</td>
                             <td>${esc(fmtDate(er.updated_at))}</td>
@@ -2497,7 +2539,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                     ${receptionAccounts
         .map(
           (ra) => `<tr>
-                          <td><strong>${esc(ra.country_code)}</strong> (${esc(ra.currency_code)})</td>
+                          <td><strong>${esc(ra.country_code)}</strong> (${esc(currencyLabel(ra.currency_code))})</td>
                           <td>${esc(ra.account_label)}</td>
                           <td class="mono"><strong>${esc(ra.merchant_number_or_iban)}</strong></td>
                           <td><span class="status-pill status-pending">${esc(ra.verification_status)}</span></td>
@@ -2518,7 +2560,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                   </div>
                   <div class="field">
                     <label>Devise</label>
-                    <input id="ra-currency" data-field="currencyCode" required value="XOF" />
+                    <select id="ra-currency" data-field="currencyCode" required><option value="XOF">FCFA</option><option value="GNF">GNF</option></select>
                   </div>
                 </div>
                 <div class="field-row">
@@ -2584,7 +2626,7 @@ export function renderSaasFinancesAdminModule(state, { cur, statusBadge }) {
                 </div>
                 <div class="field">
                   <label>Devise</label>
-                  <input id="po-currency" data-field="currency" required value="XOF" />
+                  <select id="po-currency" data-field="currency" required><option value="XOF">FCFA</option><option value="GNF">GNF</option></select>
                 </div>
               </div>
               <div class="field-row">

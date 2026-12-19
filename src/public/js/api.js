@@ -383,6 +383,8 @@ export async function apiFetch(url, options = {}) {
     const err = new Error(friendly);
     err.status = res.status;
     if (errCode) err.code = errCode;
+    // Lot C : précisions jointes à certaines erreurs (ex. produit archivé du même nom à restaurer).
+    if (payload && typeof payload.error === 'object' && payload.error?.details) err.details = payload.error.details;
     // Lecture seule : l'application affiche la fenêtre « Régulariser mon abonnement » (app.js).
     if (res.status === 403 && errCode === 'SUBSCRIPTION_EXPIRED_READ_ONLY' && typeof window !== 'undefined') {
       try {

@@ -5,6 +5,7 @@ import { adminActorForTenantAudit, adminGuard } from '../../admin/guard.js';
 import { adminRoleHas } from '../../admin/config.js';
 import { applyAdminSubscriptionChange } from '../subscriptions/subscriptions.router.js';
 import { setEstablishmentActive } from './super-admin.router.js';
+import { COUNTRY_UNLOCK_ACTION, readCountryLock } from '../shared/country-lock.js';
 import {
   CLIENT_CATEGORIES,
   DEMO_TENANT_ID,
@@ -316,6 +317,53 @@ pilotageRouter.post('/clients/:companyId/reactivate', actionRule('client.reactiv
   try {
     await ensureDatabaseReady();
     await runEstablishmentToggle(req, res, true);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Lot C : autoriser UN changement de pays et de devise pour un client qui a déjà vendu. Code demandé,
+// motif obligatoire ; ligne « Support MyRestoGest » dans l'historique du restaurant et journal admin.
+pilotageRouter.post('/clients/:companyId/country-unlock', actionRule('client.country_unlocked'), async (req, res, next) => {
+  try {
+    await ensureDatabaseReady();
+    const companyId = uuid.parse(req.params.companyId);
+    const { reason } = z.object({ reason: reasonSchema }).strict().parse(req.body || {});
+    if (!isClientTarget(companyId)) {
+      sendError(res, 400, 'INVALID_TARGET', 'Ce compte n’est pas un client.');
+      return;
+    }
+    const client = await adminPool.connect();
+    try {
+      await client.query('BEGIN');
+      const cur = await client.query(`SELECT country_code, currency FROM public.companies WHERE id = $1 FOR UPDATE`, [companyId]);
+      if (cur.rows.length === 0) {
+        await client.query('ROLLBACK');
+        sendError(res, 404, 'CLIENT_NOT_FOUND', 'Client introuvable.');
+        return;
+      }
+      const lock = await readCountryLock(client, companyId);
+      if (!lock.hasSales) {
+        await client.query('ROLLBACK');
+        sendError(res, 409, 'COUNTRY_NOT_LOCKED', 'Ce client n’a encore aucune vente : il peut changer son pays lui-même.');
+        return;
+      }
+      if (lock.unlocked) {
+        await client.query('ROLLBACK');
+        sendError(res, 409, 'COUNTRY_ALREADY_UNLOCKED', 'Un changement de pays est déjà autorisé pour ce client.');
+        return;
+      }
+      const before = { country: cur.rows[0].country_code, currency: cur.rows[0].currency };
+      await tenantAudit(client, companyId, COUNTRY_UNLOCK_ACTION, 'companies', companyId, before, { reason });
+      await client.query('COMMIT');
+      if (req.admin) req.admin.journalDetails = { before, after: { countryChangeAllowed: true }, reason };
+      res.json({ success: true, data: { companyId, countryChangeAllowed: true } });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   } catch (err) {
     next(err);
   }

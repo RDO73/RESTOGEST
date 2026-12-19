@@ -2492,3 +2492,30 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 .demo-reset-details li { margin: 2px 0; }
 /* Correction A : mention sur les Z clôturés par la réinitialisation de la démo */
 .z-auto-note { margin-top: 4px; font-size: 12px; color: var(--warning-700, #b45309); font-weight: 600; }
+
+/* Lot C : pastille « Caisse ouverte » cliquable pour le propriétaire seul */
+#cash-status-pill.is-clickable { cursor: pointer; }
+#cash-status-pill.is-clickable:hover { filter: brightness(0.95); text-decoration: underline; }
+.drawer-amount { text-align: center; padding: 6px 0; }
+.drawer-amount-value { font-size: 30px; font-weight: 700; margin: 8px 0; color: var(--text, #0f172a); }
+
+/* Lot C : choix sur une ligne (réglage du stock) */
+.choice-line { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.45; cursor: pointer; min-height: 44px; }
+.choice-line input { width: 18px; height: 18px; margin-top: 2px; flex-shrink: 0; }
+
+/* Lot C : message d’information dans un formulaire */
+.form-hint-box { margin: 0; padding: 10px 12px; border-radius: 10px; background: #f8fafc; border: 1px solid var(--border, #e2e8f0); font-size: 13px; line-height: 1.5; color: var(--text-secondary, #475569); }
+
+/* Lot C : client de la vente dans la caisse */
+.pos-customer { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; }
+#pos-customer-box:has(.pos-customer-chip) { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pos-customer-search { display: flex; gap: 8px; align-items: center; }
+.pos-customer-search input { flex: 1; min-width: 0; min-height: 44px; }
+.pos-customer-chip { font-size: 13.5px; overflow-wrap: anywhere; }
+.pos-customer-results { display: flex; flex-direction: column; gap: 4px; }
+.pos-customer-hit { text-align: left; background: #f8fafc; border: 1px solid var(--border, #e2e8f0); border-radius: 8px; padding: 8px 10px; min-height: 44px; cursor: pointer; font: inherit; font-size: 13px; }
+.pos-customer-hit:hover { background: #eef2ff; }
+
+/* Lot C : liste des produits archivés */
+.archived-list { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow: auto; }
+.archived-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--border, #e2e8f0); border-radius: 8px; }

@@ -75,11 +75,21 @@ function num(v) {
   return Number.isFinite(n) ? n : 0;
 }
 
+// FCFA (XOF) et GNF n'ont pas de centimes : même règle d'arrondi que l'affichage (fmtMoney).
+const WHOLE_UNIT_CURRENCIES = new Set(['XOF', 'GNF']);
+
+function roundForCurrency(n, currency) {
+  if (!WHOLE_UNIT_CURRENCIES.has(String(currency || 'XOF').trim().toUpperCase())) return n;
+  return Math.sign(n) * Math.round(Math.abs(n)) || 0;
+}
+
 /**
  * Coût d'une portion à partir du PMP des ingrédients (affichage seulement).
  * Un ingrédient sans prix d'achat (PMP nul ou masqué) rend le coût « incomplet » : ni coût ni marge affichés.
+ * Lot C : le coût par portion est arrondi comme il s'affiche, et la marge est calculée sur ce coût arrondi
+ * (prix − coût affiché), pour que « coût + marge = prix » se vérifie à l'écran (800 − 213 = 587 FCFA).
  */
-export function recipeCost(recipe, productsById) {
+export function recipeCost(recipe, productsById, currency = 'XOF') {
   const output = num(recipe?.output_quantity) > 0 ? num(recipe.output_quantity) : 1;
   const missing = [];
   let hidden = false;
@@ -101,7 +111,7 @@ export function recipeCost(recipe, productsById) {
   }
   if (hidden) return { status: 'hidden' };
   if (missing.length) return { status: 'incomplete', missing };
-  const perPortion = total / output;
+  const perPortion = roundForCurrency(total / output, currency);
   const dish = productsById.get(recipe?.finished_product_id);
   const price = num(dish?.selling_price);
   const sold = dish && dish.product_type !== 'semi_finished' && price > 0;
@@ -110,8 +120,8 @@ export function recipeCost(recipe, productsById) {
     total,
     perPortion,
     price: sold ? price : null,
-    margin: sold ? price - perPortion : null,
-    marginRate: sold ? (price - perPortion) / price : null,
+    margin: sold ? roundForCurrency(price - perPortion, currency) : null,
+    marginRate: sold ? roundForCurrency(price - perPortion, currency) / price : null,
   };
 }
 
