@@ -22,6 +22,30 @@ import { formatMoneyText } from '../shared/money.js';
 
 export const salesRouter = Router();
 
+/** Lot C : masque les montants du jour du tableau de bord tant que la caisse est ouverte (hors propriétaire). */
+function applyCashBlindToDashboard(m: Record<string, any>, period: string, start: string, end: string, today: string) {
+  m.cashBlind = true;
+  m.todayRevenue = null;
+  m.todayVsYesterdayPct = null;
+  m.total7d = null;
+  m.total30d = null;
+  const hideToday = (series: any[]) =>
+    (series || []).map((p) => (p.date === today ? { ...p, revenue: null } : p));
+  m.series7d = hideToday(m.series7d);
+  m.series30d = hideToday(m.series30d);
+  const includesToday =
+    period === 'custom' && /^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(end)
+      ? start <= today && today <= end
+      : true;
+  if (!includesToday) return;
+  m.periodRevenue = null;
+  m.averageBasket = null;
+  m.refundedOnCompleted = null;
+  m.topProducts = (m.topProducts || []).map((tp: any) => ({ ...tp, revenue: null }));
+  for (const k of Object.keys(m.serviceBreakdown || {})) m.serviceBreakdown[k] = { ...m.serviceBreakdown[k], revenue: null };
+  m.paymentBreakdown = { ...m.paymentBreakdown, especes: null };
+}
+
 async function enrichInsufficientStockError(auth: any, error: any): Promise<any> {
   const msg = typeof error?.message === 'string' ? error.message : '';
   const match = msg.match(/Stock insuffisant pour le produit\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
@@ -345,7 +369,7 @@ salesRouter.get('/dashboard-metrics', guard.perm(['dashboard:read', 'reports:rea
         paymentBreakdown[ch] = Math.max(0, roundMoney(paymentBreakdown[ch] - amt));
       }
 
-      return {
+      const result: Record<string, any> = {
         todayStr,
         yesterdayStr,
         todayRevenue,
@@ -369,6 +393,16 @@ salesRouter.get('/dashboard-metrics', guard.perm(['dashboard:read', 'reports:rea
         serviceBreakdown,
         paymentBreakdown,
       };
+
+      // Lot C : caisse ouverte → seul le propriétaire voit les montants du jour. Pour les autres (gérant…),
+      // les espèces du jour et tout total qui permettrait de les retrouver (CA du jour ou de la période,
+      // panier moyen, montants par mode de service ou par produit) sont masqués jusqu'à la clôture.
+      // Restent visibles : nombres de tickets, quantités vendues, Wave / Orange Money / carte / autres.
+      if (!canSeeDrawerAmount(req.auth)) {
+        const open = await client.query(`SELECT 1 FROM public.cash_sessions WHERE status = 'open' LIMIT 1`);
+        if (open.rows.length > 0) applyCashBlindToDashboard(result, rawPeriod, rawStart, rawEnd, todayStr);
+      }
+      return result;
     });
 
     res.json({ success: true, data: metrics });

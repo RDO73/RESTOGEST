@@ -696,5 +696,34 @@ describe.each(['SN', 'GN'] as const)('REMB-PLAFOND — on ne rend pas plus d’e
     // Le refus apparaît dans l'Historique, avec son libellé
     const hist = await api('/api/audit?group=caisse', { token: owner });
     expect(hist.text).toContain('Remboursement refusé : pas assez d’espèces');
+
+    // Tableau de bord : caisse ouverte → montants en espèces du jour masqués pour le gérant, pas pour le propriétaire
+    for (const period of ['today', 'all', '7d']) {
+      const g = (await api(`/api/sales/dashboard-metrics?period=${period}`, { token: manager })).body.data;
+      expect(g.cashBlind).toBe(true);
+      expect(g.todayRevenue).toBeNull();
+      expect(g.periodRevenue).toBeNull();
+      expect(g.averageBasket).toBeNull();
+      expect(g.total7d).toBeNull();
+      expect(g.paymentBreakdown.especes).toBeNull();
+      expect(typeof g.paymentBreakdown.wave).toBe('number');
+      expect(typeof g.paymentBreakdown.orangeMoney).toBe('number');
+      expect(g.todayTickets).toBe(1);
+      expect(g.topProducts[0].quantitySold).toBe(1);
+      expect(g.topProducts[0].revenue).toBeNull();
+      expect(g.series7d.find((d: any) => d.date === g.todayStr).revenue).toBeNull();
+      expect(JSON.stringify(g)).not.toContain(String(price));
+    }
+    const o = (await api('/api/sales/dashboard-metrics?period=today', { token: owner })).body.data;
+    expect(o.cashBlind).toBeUndefined();
+    expect(o.todayRevenue).toBe(price);
+    expect(o.paymentBreakdown.especes).toBe(price);
+    // Après la clôture, le gérant voit tout
+    const openNow = (await api('/api/cash/sessions/current', { token: owner })).body.data;
+    expect((await api(`/api/cash/sessions/${openNow.id}/close`, { method: 'POST', token: owner, body: { actualAmount: small } })).status).toBe(200);
+    const after = (await api('/api/sales/dashboard-metrics?period=today', { token: manager })).body.data;
+    expect(after.cashBlind).toBeUndefined();
+    expect(after.todayRevenue).toBe(price);
+    expect(after.paymentBreakdown.especes).toBe(price);
   });
 });

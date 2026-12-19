@@ -1665,15 +1665,17 @@ function renderHorizontalBars(rows, cur) {
   if (!rows.length) {
     return '<p class="muted-text" style="margin:6px 0 0;">Aucune donnée sur cette période.</p>';
   }
-  const maxVal = Math.max(...rows.map((r) => r.value), 1);
+  // Lot C : montant masqué avant la clôture (value null) → la barre suit barValue (quantité, tickets).
+  const barOf = (r) => Number(r.barValue ?? r.value ?? 0);
+  const maxVal = Math.max(...rows.map(barOf), 1);
   return `<div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
     ${rows
       .map((r) => {
-        const pct = Math.max(4, Math.round((r.value / maxVal) * 100));
+        const pct = r.value === null && !r.barValue ? 0 : Math.max(4, Math.round((barOf(r) / maxVal) * 100));
         return `<div>
           <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
             <span><strong>${esc(r.label)}</strong>${r.sub ? ` <span class="muted-text">(${esc(r.sub)})</span>` : ''}</span>
-            <span class="mono">${esc(fmtMoney(r.value, cur))}</span>
+            <span class="mono">${r.value === null ? '<span class="muted-text">Masqué avant clôture</span>' : esc(fmtMoney(r.value, cur))}</span>
           </div>
           <div style="height:8px;background:#f1f5f9;border-radius:999px;overflow:hidden;">
             <div style="width:${pct}%;height:100%;background:${esc(r.color || '#ea580c')};border-radius:999px;"></div>
@@ -1757,11 +1759,14 @@ function renderDashboard() {
   const completedSalesFallback = filterSalesByDashboardPeriod(completedSalesAll, period === 'custom' ? 'all' : period);
   const pendingSales = state.sales.filter((s) => s.status === 'pending');
 
-  const periodRevenue = dm ? Number(dm.periodRevenue || 0) : completedSalesFallback.reduce((acc, s) => acc + parseFloat(s.total_amount || 0), 0);
+  // Lot C : caisse ouverte, hors propriétaire → montants du jour masqués par le serveur (null).
+  const cashBlind = dm?.cashBlind === true;
+  const money = (v) => (v === null ? 'Masqué avant clôture' : fmtMoney(v, cur));
+  const periodRevenue = dm ? (dm.periodRevenue === null ? null : Number(dm.periodRevenue || 0)) : completedSalesFallback.reduce((acc, s) => acc + parseFloat(s.total_amount || 0), 0);
   const periodTickets = dm ? Number(dm.periodTickets || 0) : completedSalesFallback.length;
-  const avgBasket = dm ? Number(dm.averageBasket || 0) : (periodTickets > 0 ? periodRevenue / periodTickets : 0);
+  const avgBasket = dm ? (dm.averageBasket === null ? null : Number(dm.averageBasket || 0)) : (periodTickets > 0 ? periodRevenue / periodTickets : 0);
 
-  const todayRevenue = dm ? Number(dm.todayRevenue || 0) : filterSalesByDashboardPeriod(completedSalesAll, 'today').reduce((a, s) => a + parseFloat(s.total_amount || 0), 0);
+  const todayRevenue = dm ? (dm.todayRevenue === null ? null : Number(dm.todayRevenue || 0)) : filterSalesByDashboardPeriod(completedSalesAll, 'today').reduce((a, s) => a + parseFloat(s.total_amount || 0), 0);
   const todayTickets = dm ? Number(dm.todayTickets || 0) : filterSalesByDashboardPeriod(completedSalesAll, 'today').length;
   const yesterdayRevenue = dm ? Number(dm.yesterdayRevenue || 0) : 0;
   const todayVsYesterdayPct = dm ? Number(dm.todayVsYesterdayPct || 0) : 0;
@@ -1779,10 +1784,10 @@ function renderDashboard() {
   if (dm?.serviceBreakdown) {
     const sb = dm.serviceBreakdown;
     serviceBars = [
-      { label: 'Sur place', sub: `${sb.dine_in?.count || 0} ticket(s)`, value: Number(sb.dine_in?.revenue || 0), color: '#ea580c' },
-      { label: 'À emporter', sub: `${sb.takeaway?.count || 0} ticket(s)`, value: Number(sb.takeaway?.revenue || 0), color: '#0284c7' },
-      { label: 'Livraison', sub: `${sb.delivery?.count || 0} ticket(s)`, value: Number(sb.delivery?.revenue || 0), color: '#059669' },
-    ].filter((r) => r.value > 0);
+      { label: 'Sur place', sub: `${sb.dine_in?.count || 0} ticket(s)`, value: sb.dine_in?.revenue === null ? null : Number(sb.dine_in?.revenue || 0), barValue: sb.dine_in?.revenue === null ? sb.dine_in?.count || 0 : undefined, color: '#ea580c' },
+      { label: 'À emporter', sub: `${sb.takeaway?.count || 0} ticket(s)`, value: sb.takeaway?.revenue === null ? null : Number(sb.takeaway?.revenue || 0), barValue: sb.takeaway?.revenue === null ? sb.takeaway?.count || 0 : undefined, color: '#0284c7' },
+      { label: 'Livraison', sub: `${sb.delivery?.count || 0} ticket(s)`, value: sb.delivery?.revenue === null ? null : Number(sb.delivery?.revenue || 0), barValue: sb.delivery?.revenue === null ? sb.delivery?.count || 0 : undefined, color: '#059669' },
+    ].filter((r) => (r.value === null ? r.barValue > 0 : r.value > 0));
   } else {
     const serviceTotals = { dine_in: { total: 0, count: 0 }, takeaway: { total: 0, count: 0 }, delivery: { total: 0, count: 0 } };
     for (const s of completedSalesFallback) {
@@ -1801,12 +1806,12 @@ function renderDashboard() {
   // Répartition nette des encaissements réalisés (ventes validées uniquement, hors paiements en attente, remboursements déduits)
   const pb = dm?.paymentBreakdown || state.cashCurrent?.zReport?.paymentBreakdown || {};
   const paymentBars = [
-    { label: 'Espèces (net rendu)', value: Number(pb.especes || 0), color: '#059669' },
+    { label: 'Espèces (net rendu)', value: pb.especes === null ? null : Number(pb.especes || 0), color: '#059669' },
     { label: 'Wave', value: Number(pb.wave || 0), color: '#0284c7' },
     { label: 'Orange Money', value: Number(pb.orangeMoney || 0), color: '#f97316' },
     { label: 'Carte bancaire', value: Number(pb.carteBancaire || 0), color: '#7c3aed' },
     { label: 'Virement / Autres', value: Number(pb.autres ?? pb.virementChequeAutres ?? 0), color: '#d97706' },
-  ].filter((r) => r.value > 0);
+  ].filter((r) => r.value === null || r.value > 0);
 
   const topProducts = dm?.topProducts || [];
 
@@ -1909,8 +1914,8 @@ function renderDashboard() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
           </span>
         </div>
-        <div class="kpi-value" ${onEnter('data-count')}>${esc(fmtMoney(todayRevenue, cur))}</div>
-        <div class="kpi-foot"><span style="font-weight:700;color:${cmpColor};">${cmpSign}${todayVsYesterdayPct}%</span> vs veille (${esc(fmtMoney(yesterdayRevenue, cur))})</div>
+        <div class="kpi-value" ${todayRevenue === null ? 'style="font-size:18px;color:var(--text-secondary);"' : onEnter('data-count')}>${esc(money(todayRevenue))}</div>
+        <div class="kpi-foot">${cashBlind ? 'Révélé après la clôture de la caisse' : `<span style="font-weight:700;color:${cmpColor};">${cmpSign}${todayVsYesterdayPct}%</span> vs veille (${esc(fmtMoney(yesterdayRevenue, cur))})`}</div>
       </div>
 
       <div class="card kpi-card">
@@ -1920,8 +1925,8 @@ function renderDashboard() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/></svg>
           </span>
         </div>
-        <div class="kpi-value" ${onEnter('data-count')}>${esc(fmtMoney(periodRevenue, cur))}</div>
-        <div class="kpi-foot">Panier moyen : <strong>${esc(fmtMoney(avgBasket, cur))}</strong> • ${pendingSales.length} en cours</div>
+        <div class="kpi-value" ${periodRevenue === null ? 'style="font-size:18px;color:var(--text-secondary);"' : onEnter('data-count')}>${esc(money(periodRevenue))}</div>
+        <div class="kpi-foot">Panier moyen : <strong>${esc(money(avgBasket))}</strong> • ${pendingSales.length} en cours</div>
       </div>
 
       <div class="card kpi-card">
@@ -1951,17 +1956,18 @@ function renderDashboard() {
       <div class="card">
         <div class="section-head">
           <h3>Courbe des ventes — 7 derniers jours</h3>
-          <strong class="mono" style="font-size:13px;color:var(--primary);">${esc(fmtMoney(dm?.total7d || 0, cur))}</strong>
+          <strong class="mono" style="font-size:13px;color:var(--primary);">${esc(cashBlind ? 'Masqué avant clôture' : fmtMoney(dm?.total7d || 0, cur))}</strong>
         </div>
-        ${renderSvgTrendChart(dm?.series7d || [], cur, { title: 'Ventes sur 7 jours', color: '#ea580c', fill: 'rgba(234, 88, 12, 0.12)' })}
+        ${cashBlind ? '<p class="muted-text" style="margin:4px 0 0;font-size:12px;">Aujourd’hui : montant révélé après la clôture de la caisse.</p>' : ''}
+        ${renderSvgTrendChart((dm?.series7d || []).filter((p) => p.revenue !== null), cur, { title: 'Ventes sur 7 jours', color: '#ea580c', fill: 'rgba(234, 88, 12, 0.12)' })}
       </div>
 
       <div class="card">
         <div class="section-head">
           <h3>Évolution des ventes — 30 jours</h3>
-          <strong class="mono" style="font-size:13px;color:#0284c7;">${esc(fmtMoney(dm?.total30d || 0, cur))}</strong>
+          <strong class="mono" style="font-size:13px;color:#0284c7;">${esc(cashBlind ? 'Masqué avant clôture' : fmtMoney(dm?.total30d || 0, cur))}</strong>
         </div>
-        ${renderSvgTrendChart(dm?.series30d || [], cur, { title: 'Évolution sur 30 jours', color: '#0284c7', fill: 'rgba(2, 132, 199, 0.11)' })}
+        ${renderSvgTrendChart((dm?.series30d || []).filter((p) => p.revenue !== null), cur, { title: 'Évolution sur 30 jours', color: '#0284c7', fill: 'rgba(2, 132, 199, 0.11)' })}
       </div>
     </div>
 
@@ -1992,6 +1998,7 @@ function renderDashboard() {
                 label: `${idx + 1}. ${tp.productName}`,
                 sub: `${fmtQty(tp.quantitySold)} ${tp.unit || 'vendu(s)'}`,
                 value: tp.revenue,
+                barValue: tp.revenue === null ? Number(tp.quantitySold || 0) : undefined,
                 color: CATEGORY_ACCENT_PALETTE[idx % CATEGORY_ACCENT_PALETTE.length],
               })),
               cur
