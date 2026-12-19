@@ -561,6 +561,19 @@ async function showDrawerAmount() {
         <p class="muted-text" style="margin:10px 0 0;font-size:12.5px;">Visible par vous seul. Vos employés ne le voient pas, et il n’apparaît pas sur le Z en cours (WhatsApp, e-mail, impression).</p>
       </div>`
     );
+    // La touche Échap ferme cette fenêtre (une seule fois, retirée à la fermeture).
+    const onKey = (e) => {
+      const open = !document.getElementById('modal-backdrop').classList.contains('hidden') && document.getElementById('drawer-amount-value');
+      if (!open) {
+        document.removeEventListener('keydown', onKey);
+        return;
+      }
+      if (e.key === 'Escape') {
+        document.removeEventListener('keydown', onKey);
+        closeModal();
+      }
+    };
+    document.addEventListener('keydown', onKey);
   } catch (err) {
     showToast(err.message, 'error');
   }
