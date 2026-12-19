@@ -446,6 +446,9 @@ describe('DEMO — la démo partagée garde 24 heures', () => {
     expect(exp - iat).toBe(24 * 60 * 60);
     // Jamais prolongée : même une fin proche en base n'est pas repoussée, aucun nouveau cookie.
     const row = await sessionRow(device.token);
+    // Même limite en base : 24 h (et non plus 7 jours).
+    expect(row, 'ligne de session de la démo').toBeTruthy();
+    expectAbout(row.expires_at, Date.now() + DAY);
     if (row) {
       await adminPoolRef!.query(`UPDATE public.user_sessions SET expires_at = NOW() + INTERVAL '2 hours' WHERE id = $1`, [row.id]);
       const used = await onDevice(device, '/api/auth/me');
