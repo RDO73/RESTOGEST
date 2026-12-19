@@ -435,6 +435,71 @@ describe.each(['SN', 'GN'] as const)('TOUS — « Déconnecter tous les appareil
   });
 });
 
+describe.each(['SN', 'GN'] as const)('TOUS-SITES — propriétaire de plusieurs restaurants : un seul clic pour tous (%s)', (country) => {
+  it('les connexions des deux restaurants sont fermées, l’autre pays intact, historique dans chaque restaurant', async () => {
+    const currency = country === 'SN' ? 'XOF' : 'GNF';
+    const email = `s30_multi_${country}_${Date.now()}@teranga.sn`;
+    const reg = await api('/api/auth/register', {
+      method: 'POST',
+      body: { companyName: `Multi ${country} A`, businessType: 'restaurant', currency, countryCode: country, email, password: PASSWORD, fullName: 'Multi', acceptTerms: true },
+    });
+    expect(reg.status, JSON.stringify(reg.body)).toBe(201);
+    const siteA = reg.body.data.companyId as string;
+    await adminPoolRef!.query(
+      `UPDATE public.company_subscriptions
+         SET status = 'active', plan_code = 'ENTREPRISE',
+             plan_id = (SELECT id FROM public.subscription_plans WHERE code = 'ENTREPRISE'),
+             current_period_end = NOW() + INTERVAL '30 days', custom_max_users = 500
+       WHERE company_id = $1`,
+      [siteA]
+    );
+    let ownerA = reg.body.data.token as string;
+    const est = await api('/api/auth/establishments', { method: 'POST', token: ownerA, body: { companyName: `Multi ${country} B` } });
+    expect(est.status, JSON.stringify(est.body)).toBe(201);
+    const siteB = (est.body.data.id || est.body.data.companyId || est.body.data.company?.id) as string;
+    // Le propriétaire passe sur B (CGU acceptées), y crée un caissier, puis revient sur A.
+    const toB = await api('/api/auth/switch-establishment', { method: 'POST', token: ownerA, body: { companyId: siteB } });
+    expect(toB.status, JSON.stringify(toB.body)).toBe(200);
+    const ownerB = toB.body.data.token as string;
+    const ts = (await api('/api/auth/me', { token: ownerB })).body.data.termsStatus;
+    await api('/api/auth/accept-terms', { method: 'POST', token: ownerB, body: { acceptTerms: true, cguVersion: ts.currentRequiredCguVersion, cgvVersion: ts.currentRequiredCgvVersion } });
+    const cashierB = await createEmployee(ownerB, 'cashier', `multi-b-${country}`);
+    const back = await api('/api/auth/switch-establishment', { method: 'POST', token: ownerB, body: { companyId: siteA } });
+    expect(back.status).toBe(200);
+    ownerA = back.body.data.token;
+    const cashierA = await createEmployee(ownerA, 'cashier', `multi-a-${country}`);
+
+    // Appareils : propriétaire sur A (téléphone), propriétaire sur B (autre caisse), un caissier par site
+    const { device: phoneA } = await loginDevice(email);
+    const { device: caisseB0 } = await loginDevice(email);
+    const swB = await onDevice(caisseB0, '/api/auth/switch-establishment', { method: 'POST', body: { companyId: siteB } });
+    expect(swB.status).toBe(200);
+    const caisseB: Device = { session: swB.cookies.restogest_session.value, csrf: swB.cookies.restogest_csrf.value, token: swB.body.data.token };
+    const { device: dCashierA } = await loginDevice(cashierA.email);
+    const { device: dCashierB } = await loginDevice(cashierB.email);
+    const other = tenants[country === 'SN' ? 'GN' : 'SN'];
+    const { device: otherOwner } = await loginDevice(other.ownerEmail);
+    for (const d of [phoneA, caisseB, dCashierA, dCashierB]) expect((await onDevice(d, '/api/auth/me')).status).toBe(200);
+
+    const r = await onDevice(phoneA, '/api/auth/logout-all', { method: 'POST' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    for (const d of [phoneA, caisseB, dCashierA, dCashierB]) expect((await onDevice(d, '/api/auth/me')).status).toBe(401);
+    const open = await adminPoolRef!.query(
+      `SELECT COUNT(*)::INT AS n FROM public.user_sessions WHERE company_id = ANY($1::UUID[]) AND revoked_at IS NULL`,
+      [[siteA, siteB]]
+    );
+    expect(open.rows[0].n).toBe(0);
+    expect((await onDevice(otherOwner, '/api/auth/me')).status).toBe(200);
+    for (const site of [siteA, siteB]) {
+      const a = await adminPoolRef!.query(
+        `SELECT COUNT(*)::INT AS n FROM public.audit_logs WHERE company_id = $1 AND action = 'auth.all_devices_logged_out'`,
+        [site]
+      );
+      expect(a.rows[0].n, `historique du site ${site}`).toBe(1);
+    }
+  });
+});
+
 describe('DEMO — la démo partagée garde 24 heures', () => {
   it('cookie et base à 24 h ; « Déconnecter tous les appareils » refusé', async () => {
     const r = await apiRaw('/api/auth/demo', { method: 'POST' });
