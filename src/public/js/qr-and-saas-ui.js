@@ -262,6 +262,15 @@ export function nextTableNumber(tables) {
   return last + 1;
 }
 
+/** Lot D (D3) : une ligne « Nom / Prix + » d'une option de plat. */
+function optionLineHtml(idx) {
+  return `<div class="og-line" data-og-line>
+    <input class="og-val-name" type="text" maxlength="120" placeholder="${idx === 0 ? 'Ex. Bien cuit' : idx === 1 ? 'Ex. Fromage en plus' : 'Nom'}" aria-label="Nom du choix" />
+    <input class="og-val-price" type="number" inputmode="numeric" min="0" step="1" placeholder="0" aria-label="Prix en plus" />
+    <button type="button" class="btn btn-outline btn-sm" data-og-remove-line>Retirer</button>
+  </div>`;
+}
+
 export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
   const canWriteTables = typeof can === 'function' && can('tables:write');
   const requestedSubtab = state.subtabs.tables || 'floor';
@@ -605,13 +614,13 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
             </div>
 
             <div class="card">
-              <div class="section-head"><h3>Options, Variantes, Suppléments &amp; Messages Gâteaux</h3></div>
+              <div class="section-head"><h3>Options des plats (cuisson, suppléments…)</h3></div>
               <form id="form-create-option-group" class="form-stack">
                 <div class="field-row">
                   <div class="field">
-                    <label>Produit ciblé (ou tous les produits)</label>
+                    <label for="og-product">Plat concerné</label>
                     <select id="og-product" data-field="productId">
-                      <option value="">✨ Global (Tous les produits finis)</option>
+                      <option value="">Tous les plats</option>
                       ${state.products
         .filter((p) => ['finished_good', 'service'].includes(p.product_type))
         .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)
@@ -619,51 +628,54 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
                     </select>
                   </div>
                   <div class="field">
-                    <label>Nom du groupe (ex: Cuisson, Taille, Parfum)</label>
-                    <input id="og-name" data-field="name" required placeholder="Ex: Cuisson / Suppléments / Format" />
+                    <label for="og-name">Nom de l'option</label>
+                    <input id="og-name" data-field="name" required placeholder="Ex. Cuisson, Suppléments, Taille" />
                   </div>
                 </div>
                 <div class="field-row">
                   <div class="field">
-                    <label>Type de choix</label>
+                    <label for="og-type">Le client peut prendre</label>
                     <select id="og-type">
-                      <option value="single">Choix unique (Radio)</option>
-                      <option value="multiple">Choix multiples (Cases à cocher)</option>
+                      <option value="single">Un seul choix</option>
+                      <option value="multiple">Plusieurs choix</option>
                     </select>
                   </div>
                   <div class="field" style="justify-content:center;">
                     <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:18px;">
                       <input type="checkbox" id="og-required" />
-                      Choix obligatoire avant ajout au panier
+                      Le client doit choisir
                     </label>
                   </div>
                 </div>
                 <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
                   <input type="checkbox" id="og-custom-text" />
-                  🎂 Autoriser un message personnalisé (ex: texte sur gâteau d'anniversaire)
+                  Le client peut écrire un message (ex. texte sur un gâteau)
                 </label>
-                <div class="field">
-                  <label>Valeurs &amp; Suppléments (Format : Libellé:Prix séparés par virgule)</label>
-                  <input id="og-values" data-field="values" required placeholder="Ex: Bien cuit:0, À point:0, Supplément Fromage:1000" />
+                <div class="field og-lines-field" data-error-anchor>
+                  <div class="og-line og-line-head" aria-hidden="true"><span>Nom</span><span>Prix + (${esc(currencyLabel(cur))})</span><span></span></div>
+                  <div id="og-lines">${optionLineHtml(0)}${optionLineHtml(1)}</div>
+                  <p id="og-lines-error" class="field-error hidden" role="alert"></p>
+                  <p class="muted-text" style="margin:4px 0 0;font-size:12px;">Prix + : ce que le choix ajoute au prix du plat. Mettez 0 s'il est compris.</p>
+                  <button type="button" id="btn-og-add-line" class="btn btn-outline btn-sm" style="align-self:flex-start;margin-top:6px;">Ajouter une ligne</button>
                 </div>
-                <button type="submit" class="btn btn-primary">Ajouter ce groupe d'options</button>
+                <button type="submit" class="btn btn-primary">Ajouter cette option</button>
               </form>
 
               <div style="margin-top:16px;">
-                <h4 style="margin-bottom:8px;font-size:13px;">Groupes d'options actifs (${qrOptions.length})</h4>
+                <h4 style="margin-bottom:8px;font-size:13px;">Options enregistrées (${qrOptions.length})</h4>
                 ${qrOptions.length === 0
-        ? '<p class="muted-text">Aucun groupe d’options configuré.</p>'
+        ? '<p class="muted-text">Aucune option pour le moment.</p>'
         : qrOptions
           .map(
             (g) => `
                             <div style="padding:10px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;">
                               <div style="display:flex;justify-content:space-between;align-items:center;">
-                                <strong>${esc(g.name)} ${g.is_required ? '(Obligatoire)' : '(Optionnel)'}</strong>
-                                <button type="button" class="btn btn-danger btn-sm" data-del-opt-group="${esc(g.id)}">&times;</button>
+                                <strong>${esc(g.name)} <span class="muted-text" style="font-weight:500;">· ${g.selection_type === 'multiple' ? 'plusieurs choix' : 'un seul choix'} · ${g.is_required ? 'obligatoire' : 'facultatif'}</span></strong>
+                                <button type="button" class="btn btn-danger btn-sm" data-del-opt-group="${esc(g.id)}">Supprimer</button>
                               </div>
                               <div class="muted-text" style="font-size:12px;margin-top:4px;">
                                 ${(g.values || [])
-                .map((v) => `${esc(v.label)} (${Number(v.price_delta) > 0 ? '+' + fmtMoney(v.price_delta, cur) : 'Inclus'})`)
+                .map((v) => `${esc(v.label)} (${Number(v.price_delta) > 0 ? '+ ' + fmtMoney(v.price_delta, cur) : 'compris'})`)
                 .join(' • ')}
                               </div>
                             </div>
@@ -1109,22 +1121,42 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
     }
   });
 
+  // Lot D (D3) : lignes « Nom / Prix + » (ajouter, retirer), au lieu de « Libellé:Prix » séparés par des virgules.
+  const ogLines = document.getElementById('og-lines');
+  const ogError = document.getElementById('og-lines-error');
+  const hideOgError = () => ogError?.classList.add('hidden');
+  document.getElementById('btn-og-add-line')?.addEventListener('click', () => {
+    if (!ogLines) return;
+    ogLines.insertAdjacentHTML('beforeend', optionLineHtml(ogLines.children.length));
+    ogLines.lastElementChild?.querySelector('.og-val-name')?.focus();
+  });
+  ogLines?.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-og-remove-line]');
+    if (!btn) return;
+    const line = btn.closest('[data-og-line]');
+    if (ogLines.children.length > 1) line?.remove();
+    else line?.querySelectorAll('input').forEach((i) => { i.value = ''; });
+  });
+  ogLines?.addEventListener('input', hideOgError);
+
   document.getElementById('form-create-option-group')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      const rawValues = document.getElementById('og-values').value;
-      const values = rawValues
-        .split(',')
-        .map((part) => part.trim())
-        .filter(Boolean)
-        .map((part, idx) => {
-          const [label, deltaStr] = part.split(':').map((s) => s.trim());
-          return {
-            label,
-            priceDelta: parseFloat(deltaStr || '0') || 0,
-            isDefault: idx === 0,
-          };
-        });
+      const values = Array.from(document.querySelectorAll('#og-lines [data-og-line]'))
+        .map((line) => ({
+          label: line.querySelector('.og-val-name').value.trim(),
+          priceDelta: Math.max(0, parseFloat(line.querySelector('.og-val-price').value || '0') || 0),
+        }))
+        .filter((v) => v.label)
+        .map((v, idx) => ({ ...v, isDefault: idx === 0 }));
+      if (values.length === 0) {
+        if (ogError) {
+          ogError.textContent = 'Écrivez au moins un choix (ex. Bien cuit).';
+          ogError.classList.remove('hidden');
+        }
+        document.querySelector('#og-lines .og-val-name')?.focus();
+        return;
+      }
 
       const selectionType = document.getElementById('og-type').value;
       const isRequired = document.getElementById('og-required').checked;
@@ -1141,7 +1173,7 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
           values,
         },
       });
-      showToast('Groupe d’options créé avec succès !', 'success');
+      showToast('Option ajoutée.', 'success');
       await refreshAllData();
     } catch (err) {
       showToast(err.message, 'error');
@@ -1152,7 +1184,7 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
     btn.addEventListener('click', async () => {
       try {
         await apiFetch(`/api/qr/options/groups/${btn.dataset.delOptGroup}`, { method: 'DELETE' });
-        showToast('Groupe d’options supprimé', 'info');
+        showToast('Option supprimée.', 'info');
         await refreshAllData();
       } catch (err) {
         showToast(err.message, 'error');
