@@ -2577,7 +2577,7 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 }
 /* Lot B : sur ordinateur, la liste du catalogue a plus de place que le formulaire ; badges et boutons compacts. */
 @media (min-width: 1025px) {
-  /* Lot D (D4) : un peu plus de place pour la liste (5/8 au lieu de 2/3) : tout le tableau tient dès 1280 px. */
+  /* Lot D (D4) : un peu plus de place pour la liste (8/13 de la largeur au lieu de 3/5) : tout le tableau tient dès 1280 px. */
   .two-col.catalog-products-layout { grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); }
   #catalog-products-table td[data-label="Type"] .status-pill { white-space: normal; line-height: 1.25; }
   #catalog-products-table td[data-label="Action"] { flex-direction: column; align-items: stretch; }
