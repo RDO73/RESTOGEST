@@ -287,13 +287,13 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
   return `
     <div class="subtabs">
       <button type="button" class="subtab ${subtab === 'floor' ? 'active' : ''}" data-tables-subtab="floor">
-        🪑 Plan de Salle &amp; QR Codes (${qrTables.length})
+        Plan de salle (${qrTables.length})
       </button>
       ${canWriteTables ? `<button type="button" class="subtab ${subtab === 'manage' ? 'active' : ''}" data-tables-subtab="manage">
         Gérer les tables
       </button>` : ''}
       <button type="button" class="subtab ${subtab === 'menu-config' ? 'active' : ''}" data-tables-subtab="menu-config">
-        🎨 Menu Digital &amp; Options Produits
+        Menu QR et options
       </button>
     </div>
 
@@ -301,37 +301,37 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
       ? `
           <div class="kpi-grid">
             <div class="card kpi-card">
-              <div class="kpi-label">Tables Actives Libres</div>
+              <div class="kpi-label">Tables libres</div>
               <div class="kpi-value" style="color:var(--success)">${freeCount}</div>
               <div class="kpi-foot">Sur ${qrTables.filter((t) => t.is_active).length} tables actives</div>
             </div>
             <div class="card kpi-card">
-              <div class="kpi-label">Tables en Service / Commande QR</div>
+              <div class="kpi-label">Tables occupées</div>
               <div class="kpi-value" style="color:var(--primary)">${activeCount}</div>
-              <div class="kpi-foot">Occupation en temps réel</div>
+              <div class="kpi-foot">En ce moment</div>
             </div>
             <div class="card kpi-card">
-              <div class="kpi-label">Encours des Tables</div>
+              <div class="kpi-label">Montant en cours</div>
               <div class="kpi-value">${esc(fmtMoney(totalSessionAmount, cur))}</div>
-              <div class="kpi-foot">Commandes QR actives</div>
+              <div class="kpi-foot">Commandes en cours sur les tables</div>
             </div>
             <div class="card kpi-card">
-              <div class="kpi-label">Supports QR Imprimables</div>
+              <div class="kpi-label">QR codes à imprimer</div>
               <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;">
                 <button type="button" id="btn-open-general-qr" class="btn btn-outline btn-sm btn-full">
-                  📱 QR Menu Général (Vitrine)
+                  QR du menu (sans table)
                 </button>
                 <button type="button" id="btn-print-all-qrs" class="btn btn-primary btn-sm btn-full">
-                  🖨️ Planche PDF / Tous les QR
+                  Imprimer tous les QR codes
                 </button>
               </div>
-              <div class="kpi-foot">Haute lisibilité smartphone ISO</div>
+              <div class="kpi-foot">Une affiche par table</div>
             </div>
           </div>
 
           <div class="card">
             <div class="section-head">
-              <h3>Tables &amp; QR Codes Individuels</h3>
+              <h3>Vos tables</h3>
               <div class="category-strip" style="margin:0;padding:0;">
                 ${zones
         .map(
@@ -378,14 +378,14 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
                         <div class="table-card-head">
                           <div>
                             <div class="table-card-title">${esc(t.name)} <span class="mono" style="font-size:11px;opacity:0.75;">(${esc(t.code)})</span></div>
-                            <div class="table-card-zone">${esc(t.zone)} • ${t.seats} pl. ${t.table_type === 'takeaway_qr' ? '• 🛍️ À Emporter' : ''}</div>
+                            <div class="table-card-zone">${esc(t.zone)} · ${t.seats} ${Number(t.seats) > 1 ? 'places' : 'place'}${t.table_type === 'takeaway_qr' ? ' · À emporter' : ''}</div>
                           </div>
                           <span class="status-pill ${!t.is_active ? 'status-closed' : isOccupied ? 'status-pending' : 'status-open'}">${esc(statusLabel)}</span>
                         </div>
 
                         ${pendingReq > 0
               ? `<div style="margin-top:8px;padding:6px 8px;border-radius:8px;background:rgba(239,68,68,0.18);border:1px solid rgba(239,68,68,0.45);font-size:12px;color:#fca5a5;font-weight:700;">
-                                 🔔 ${pendingReq} appel(s) serveur / addition en attente
+                                 ${pendingReq > 1 ? `${pendingReq} appels en attente` : '1 appel en attente'} (serveur ou addition)
                                </div>`
               : ''
             }
@@ -393,24 +393,24 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
                         <div style="margin-top:10px;">
                           <div class="table-card-amount">${esc(fmtMoney(sessionAmt, cur))}</div>
                           <div class="muted-text" style="font-size:11px;">
-                            ${activeOrders} commande(s) active(s) ${t.last_order_number ? `• Dernière: ${esc(t.last_order_number)}` : ''}
+                            ${activeOrders === 0 ? 'Aucune commande en cours' : activeOrders > 1 ? `${activeOrders} commandes en cours` : '1 commande en cours'}${t.last_order_number ? ` · Dernière : ${esc(t.last_order_number)}` : ''}
                           </div>
                         </div>
                       </div>
 
                       <div class="table-card-actions" style="flex-wrap:wrap;gap:6px;margin-top:12px;">
-                        <a href="${esc(menuUrl)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm" title="Ouvrir le menu digital de cette table">
-                          📱 Menu Client
+                        <a href="${esc(menuUrl)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm" title="Ouvrir le menu QR de cette table, comme le client le voit">
+                          Voir le menu
                         </a>
-                        <button type="button" class="btn btn-primary btn-sm" data-dl-qr-svg="${esc(t.id)}" data-table-code="${esc(t.code)}">
-                          📥 QR Code
+                        <button type="button" class="btn btn-primary btn-sm" data-dl-qr-svg="${esc(t.id)}" data-table-code="${esc(t.code)}" data-table-name="${esc(t.name)}">
+                          QR code
                         </button>
                         <button type="button" class="btn btn-outline btn-sm" data-table-history="${esc(t.id)}">
-                          📜 Historique
+                          Historique
                         </button>
                         ${isOccupied
-              ? `<button type="button" class="btn btn-amber btn-sm" data-close-table-session="${esc(t.id)}"> Libérer</button>`
-              : `<button type="button" class="btn btn-success btn-sm" data-open-pos-table="${esc(t.code)}" data-table-name="${esc(t.name)}">+ POS</button>`
+              ? `<button type="button" class="btn btn-amber btn-sm" data-close-table-session="${esc(t.id)}">Libérer</button>`
+              : `<button type="button" class="btn btn-success btn-sm" data-open-pos-table="${esc(t.code)}" data-table-name="${esc(t.name)}">Vendre (POS)</button>`
             }
                       </div>
                     </div>
@@ -549,40 +549,40 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
       ? `
           <div class="two-col">
             <div class="card">
-              <div class="section-head"><h3>Personnalisation du Menu Digital Public</h3></div>
+              <div class="section-head"><h3>Votre menu QR</h3></div>
               <form id="form-qr-menu-settings" class="form-stack">
                 <div class="field-row">
                   <div class="field">
-                    <label>Nom de l'établissement affiché</label>
+                    <label>Nom affiché sur le menu</label>
                     <input id="qms-name" data-field="displayName" required value="${esc(qrSettings.display_name || state.company?.name || '')}" />
                   </div>
                   <div class="field">
-                    <label>Slogan / Sous-titre</label>
+                    <label>Phrase sous le nom</label>
                     <input id="qms-tagline" data-field="tagline" value="${esc(qrSettings.tagline || 'Commandez directement depuis votre table')}" />
                   </div>
                 </div>
                 <div class="field-row">
                   <div class="field">
-                    <label>Téléphone / Contact</label>
+                    <label>Téléphone</label>
                     <input id="qms-phone" data-field="phone" value="${esc(qrSettings.phone || '')}" placeholder="${esc(phoneExample(state.company))}" />
                   </div>
                   <div class="field">
-                    <label>WhatsApp Commandes</label>
+                    <label>WhatsApp</label>
                     <input id="qms-wa" data-field="whatsappPhone" value="${esc(qrSettings.whatsapp_phone || state.company?.whatsapp_phone || '')}" placeholder="${esc(phoneExample(state.company))}" />
                   </div>
                 </div>
                 <div class="field">
-                  <label>Adresse / Informations pratiques</label>
+                  <label>Adresse et horaires</label>
                   <input id="qms-address" data-field="address" value="${esc(qrSettings.address || '')}" placeholder="Dakar Plateau / Conakry Kaloum — Ouvert 7j/7 de 08h à 23h" />
                 </div>
                 <div class="field">
-                  <label>Message de bienvenue sur le menu QR</label>
+                  <label>Message de bienvenue</label>
                   <input id="qms-welcome" data-field="welcomeMessage" value="${esc(qrSettings.welcome_message || '')}" placeholder="Bienvenue ! Scannez, personnalisez vos plats et envoyez votre commande en cuisine." />
                 </div>
                 <div class="field-row">
                   <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
                     <input type="checkbox" id="qms-enabled" ${qrSettings.qr_ordering_enabled !== false ? 'checked' : ''} />
-                    Autoriser la commande par QR Code
+                    Le client peut commander avec le QR code
                   </label>
                   <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
                     <input type="checkbox" id="qms-call-waiter" ${qrSettings.allow_call_waiter !== false ? 'checked' : ''} />
@@ -596,10 +596,10 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
                   </label>
                   <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
                     <input type="checkbox" id="qms-auto-accept" ${qrSettings.auto_accept_orders ? 'checked' : ''} />
-                    Accepter automatiquement les commandes QR
+                    Accepter les commandes QR sans validation
                   </label>
                 </div>
-                <button type="submit" class="btn btn-primary">Enregistrer la configuration du Menu Digital</button>
+                <button type="submit" class="btn btn-primary">Enregistrer le menu QR</button>
               </form>
               ${renderQrCustomerInfoSettings(qrSettings, typeof can === 'function' && can('settings:manage'))}
             </div>
@@ -698,7 +698,7 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
   document.getElementById('btn-print-all-qrs')?.addEventListener('click', async () => {
     const activeTables = (state.qrTables || []).filter((t) => t.is_active);
     if (activeTables.length === 0) {
-      showToast('Aucune table active à imprimer', 'warning');
+      showToast('Aucune table active à imprimer.', 'warning');
       return;
     }
     try {
@@ -709,9 +709,9 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
         })
       );
       printHtmlWindow(
-        `Planche QR Codes — ${state.company?.name || 'MyRestoGest'}`,
+        `QR codes des tables — ${state.company?.name || 'MyRestoGest'}`,
         `<div style="text-align:center;">
-          <h2>Planche QR Codes Tables — ${esc(state.company?.name || 'MyRestoGest')}</h2>
+          <h2>QR codes des tables — ${esc(state.company?.name || 'MyRestoGest')}</h2>
           <p style="font-size:12px;color:#475569;">Découpez et déposez chaque support sur la table correspondante</p>
           <div>${posters.join('')}</div>
         </div>`
@@ -729,14 +729,14 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
         `<div style="text-align:center;">
           <div style="max-width:340px;margin:0 auto 14px;">${svgText}</div>
           <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
-            <button type="button" id="btn-print-single-qr" class="btn btn-primary">🖨️ Imprimer l'affiche</button>
-            <button type="button" id="btn-download-png-qr" class="btn btn-outline">🖼️ Télécharger (.PNG HD)</button>
-            <button type="button" id="btn-download-single-qr" class="btn btn-outline">📥 Télécharger (.SVG)</button>
+            <button type="button" id="btn-print-single-qr" class="btn btn-primary">Imprimer l'affiche</button>
+            <button type="button" id="btn-download-png-qr" class="btn btn-outline">Télécharger l'image (PNG)</button>
+            <button type="button" id="btn-download-single-qr" class="btn btn-outline">Télécharger (SVG)</button>
           </div>
         </div>`
       );
       document.getElementById('btn-print-single-qr')?.addEventListener('click', () => {
-        printHtmlWindow(`QR Code ${codeLabel}`, `<div style="text-align:center;">${svgText}</div>`);
+        printHtmlWindow(`QR code ${codeLabel}`, `<div style="text-align:center;">${svgText}</div>`);
       });
       document.getElementById('btn-download-single-qr')?.addEventListener('click', () => {
         const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
@@ -784,14 +784,14 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
   };
 
   document.getElementById('btn-open-general-qr')?.addEventListener('click', () => {
-    openQrPosterModal('__GENERAL_MENU__', 'MENU-GENERAL', `QR Code Menu Général • ${state.company?.name || 'Mon Établissement'}`);
+    openQrPosterModal('__GENERAL_MENU__', 'MENU-GENERAL', `QR code du menu · ${state.company?.name || 'Mon restaurant'}`);
   });
 
   document.querySelectorAll('[data-dl-qr-svg]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const tableId = btn.dataset.dlQrSvg;
       const code = btn.dataset.tableCode;
-      await openQrPosterModal(tableId, code, `Support QR Code • Table ${code}`);
+      await openQrPosterModal(tableId, code, `QR code · ${btn.dataset.tableName || code}`);
     });
   });
 
@@ -837,7 +837,7 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
     btn.addEventListener('click', async () => {
       try {
         await apiFetch(`/api/qr/tables/${btn.dataset.closeTableSession}/close-session`, { method: 'POST' });
-        showToast('Session de table clôturée et table libérée', 'success');
+        showToast('Table libérée.', 'success');
         await refreshAllData();
       } catch (err) {
         showToast(err.message, 'error');
@@ -880,7 +880,7 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
           tableType: document.getElementById('qt-type').value,
         },
       });
-      showToast('Table et QR Code créés avec succès !', 'success');
+      showToast('Table ajoutée, avec son QR code.', 'success');
       await refreshAllData();
     } catch (err) {
       showToast(err.message, 'error');
@@ -1002,14 +1002,19 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
   });
 
   document.querySelectorAll('[data-regen-qr]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      try {
-        await apiFetch(`/api/qr/tables/${btn.dataset.regenQr}/regenerate-qr`, { method: 'POST' });
-        showToast('Nouveau QR Code généré (ancien révoqué)', 'success');
-        await refreshAllData();
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
+    btn.addEventListener('click', () => {
+      const t = (state.qrTables || []).find((x) => x.id === btn.dataset.regenQr);
+      confirmActionModal({
+        title: `Nouveau QR code pour « ${t?.name || 'cette table'} » ?`,
+        message: 'L’ancien QR code ne marchera plus : il faudra imprimer le nouveau et le poser sur la table.',
+        confirmLabel: 'Créer un nouveau QR code',
+        variant: 'primary',
+        onConfirm: async () => {
+          await apiFetch(`/api/qr/tables/${btn.dataset.regenQr}/regenerate-qr`, { method: 'POST' });
+          showToast('Nouveau QR code créé. Pensez à l’imprimer.', 'success');
+          await refreshAllData();
+        },
+      });
     });
   });
 
@@ -1021,7 +1026,7 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
           method: 'PUT',
           body: { isActive: !currentlyActive },
         });
-        showToast(!currentlyActive ? 'Table réactivée' : 'Table désactivée', 'success');
+        showToast(!currentlyActive ? 'Table réactivée.' : 'Table désactivée : son QR code ne prend plus de commandes.', 'success');
         await refreshAllData();
       } catch (err) {
         showToast(err.message, 'error');
@@ -1032,13 +1037,14 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
   document.querySelectorAll('[data-delete-qr-table]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const tableId = btn.dataset.deleteQrTable;
+      const tName = (state.qrTables || []).find((x) => x.id === tableId)?.name || 'cette table';
       openModal(
-        'Confirmer la suppression de la table',
+        `Supprimer « ${tName} » ?`,
         `<div class="form-stack">
-          <p class="muted-text">Voulez-vous vraiment supprimer définitivement cette table et son QR code ? Cette action est irréversible.</p>
+          <p class="muted-text">La table et son QR code seront supprimés. Si la table a déjà reçu des commandes, elle est gardée pour l’historique : désactivez-la plutôt.</p>
           <div style="display:flex;gap:8px;justify-content:flex-end;">
             <button type="button" id="btn-cancel-del-table" class="btn btn-outline">Annuler</button>
-            <button type="button" id="btn-confirm-del-table" class="btn btn-danger">Supprimer définitivement</button>
+            <button type="button" id="btn-confirm-del-table" class="btn btn-danger">Supprimer</button>
           </div>
         </div>`
       );
@@ -1047,7 +1053,7 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
         try {
           await apiFetch(`/api/qr/tables/${tableId}`, { method: 'DELETE' });
           closeModal();
-          showToast('Table supprimée', 'success');
+          showToast('Table supprimée.', 'success');
           await refreshAllData();
         } catch (err) {
           closeModal();
@@ -1075,7 +1081,7 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
           autoAcceptOrders: document.getElementById('qms-auto-accept').checked,
         },
       });
-      showToast('Configuration du menu digital enregistrée !', 'success');
+      showToast('Menu QR enregistré.', 'success');
       await refreshAllData();
     } catch (err) {
       showToast(err.message, 'error');
