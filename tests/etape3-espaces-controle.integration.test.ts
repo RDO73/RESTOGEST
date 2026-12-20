@@ -737,9 +737,10 @@ describe('COUT — le gérant ne reçoit ni PMP, ni coût d’achat, ni valorisa
     for (const p of imported) expect(Number(p.cost_price)).toBe(0);
   });
 
-  it('interface : carte « Caisse & Valorisation PMP », colonnes PMP / valorisation et coût du formulaire réservés à catalog:cost', () => {
+  it('interface : carte « Caisse & valeur du stock » (lot D, ex « Valorisation PMP »), colonnes PMP / valorisation et coût du formulaire réservés à catalog:cost', () => {
     const src = fs.readFileSync(path.join(process.cwd(), 'src/public/js/app.js'), 'utf8');
-    expect(src).toMatch(/canSeeCosts\(\) \? 'Caisse &amp; Valorisation PMP' : 'Caisse'/);
+    expect(src).toMatch(/canSeeCosts\(\) \? 'Caisse &amp; valeur du stock' : 'Caisse'/);
+    expect(src).toMatch(/canSeeCosts\(\) \? `Valeur du stock : /);
     expect(src).toMatch(/canSeeCosts\(\) \? '<th>PMP<\/th><th>Valorisation<\/th>' : ''/);
     expect(src).toMatch(/<th>Prix [Vv]ente<\/th>\$\{canSeeCosts\(\) \? '<th>PMP<\/th>' : ''\}/);
     expect(src).toMatch(/\$\{canSeeCosts\(\) \? `<div class="card kpi-card">\s*<div class="kpi-label">Valorisation totale/);
