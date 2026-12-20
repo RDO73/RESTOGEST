@@ -1115,7 +1115,7 @@ catalogRouter.post('/import/commit', guard.perm('catalog:write'), async (req, re
 
         if (parsed.errors.length > 0 && !allowSkipInvalidLines) {
           const err: any = new Error(
-            `Import annulé pour éviter un import partiel incohérent : ${parsed.errors.length} ligne(s) comportent des erreurs (ex. ${parsed.errors[0].message})`
+            `Rien n’a été importé : ${parsed.errors.length > 1 ? `${parsed.errors.length} lignes sont à corriger` : '1 ligne est à corriger'} (ex. ${parsed.errors[0].message})`
           );
           err.statusCode = 400;
           err.code = 'IMPORT_HAS_LINE_ERRORS';
@@ -1203,7 +1203,7 @@ catalogRouter.post('/import/commit', guard.perm('catalog:write'), async (req, re
     }
     res.status(201).json({
       success: true,
-      message: `${outcome.createdCount} produit(s) importé(s) avec succès (${outcome.skippedDuplicates} doublon(s) ignoré(s)).${outcome.costColumnIgnored ? ' Colonne coût ignorée.' : ''}`,
+      message: `${outcome.createdCount > 1 ? `${outcome.createdCount} produits importés` : `${outcome.createdCount} produit importé`}${outcome.skippedDuplicates > 0 ? ` (${outcome.skippedDuplicates > 1 ? `${outcome.skippedDuplicates} déjà présents, ignorés` : '1 déjà présent, ignoré'})` : ''}.${outcome.costColumnIgnored ? ' Colonne coût ignorée.' : ''}`,
       data: outcome,
     });
   } catch (error) {

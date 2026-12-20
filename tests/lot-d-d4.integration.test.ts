@@ -374,3 +374,66 @@ describe('CAT-ORDER : ordre d’affichage et couleur des catégories', () => {
     }, 120_000);
   }
 });
+
+describe('IMPORT-FR : import du catalogue avec mots français et modèle à télécharger', () => {
+  for (const country of ['SN', 'GN'] as const) {
+    it(`${country} : modèles CSV et Excel en français, importés tels quels ; anciens fichiers toujours lus ; messages clairs`, async () => {
+      const t = tenants[country];
+      const tpl = await fetch(`${baseUrl}/api/catalog/import-template.csv`, { headers: { Authorization: `Bearer ${t.owner}` } });
+      expect(tpl.status).toBe(200);
+      const csv = await tpl.text();
+      const [head, first] = csv.replace(/^\uFEFF/, '').split(/\r\n/);
+      expect(head).toBe('Nom;Catégorie;Type;Prix de vente;Coût d’achat;Unité;Suivi du stock;Seuil d’alerte;Description');
+      expect(first).toContain('Produit à vendre');
+      expect(first).toContain(country === 'SN' ? ';3500;' : ';55000;');
+      expect(csv).not.toMatch(/finished_good|raw_material|semi_finished|recipe_on_sale/);
+
+      // Le modèle Excel, renvoyé sans rien changer : 4 lignes prêtes
+      const x = await fetch(`${baseUrl}/api/catalog/import-template.xlsx`, { headers: { Authorization: `Bearer ${t.owner}` } });
+      const xlsx = Buffer.from(await x.arrayBuffer());
+      const prev = await api('/api/catalog/import/preview', { method: 'POST', token: t.owner, body: { fileName: 'modele.xlsx', contentBase64: xlsx.toString('base64') } });
+      expect(prev.status, JSON.stringify(prev.body)).toBe(200);
+      expect(prev.body.data.errorCount).toBe(0);
+      expect(prev.body.data.rows.map((r: any) => [r.productType, r.inventoryTracking])).toEqual([
+        ['finished_good', 'none'], ['finished_good', 'direct'], ['raw_material', 'direct'], ['semi_finished', 'direct'],
+      ]);
+
+      // Fichier rempli à la main en français
+      const mine = [
+        'Nom;Catégorie;Type;Prix de vente;Coût d’achat;Unité;Suivi du stock;Seuil d’alerte',
+        `Yassa import ${country};Plats;Produit à vendre;${3000 * t.k};0;plat;Par fiche recette;0`,
+        `Oignon import ${country};Ingrédients;Matière première;0;${500 * t.k};kg;Stock direct;2`,
+        `Livraison import ${country};Services;Service;${1000 * t.k};0;course;Sans suivi stock;0`,
+      ].join('\n');
+      const commit = await api('/api/catalog/import/commit', { method: 'POST', token: t.owner, body: { fileName: 'mon-catalogue.csv', contentBase64: Buffer.from(mine, 'utf8').toString('base64') } });
+      expect(commit.status, JSON.stringify(commit.body)).toBe(201);
+      expect(commit.body.message).toBe('3 produits importés.');
+      const list = (await api('/api/catalog/products', { token: t.owner })).body.data;
+      const yassa = list.find((p: any) => p.name === `Yassa import ${country}`);
+      expect([yassa.product_type, yassa.inventory_tracking]).toEqual(['finished_good', 'recipe_on_sale']);
+      const oignon = list.find((p: any) => p.name === `Oignon import ${country}`);
+      expect([oignon.product_type, oignon.inventory_tracking, Number(oignon.cost_price)]).toEqual(['raw_material', 'direct', 500 * t.k]);
+
+      // Réimport : déjà présents, ignorés
+      const again = await api('/api/catalog/import/preview', { method: 'POST', token: t.owner, body: { fileName: 'mon-catalogue.csv', contentBase64: Buffer.from(mine, 'utf8').toString('base64') } });
+      expect(again.body.data.duplicateCount).toBe(3);
+
+      // Ancien fichier (en-têtes et valeurs techniques) : toujours accepté
+      const old = `nom;categorie;type;prix;cout;unite;suivi\nAncien import ${country};Boissons;finished_good;${500 * t.k};0;verre;none`;
+      const oldPrev = await api('/api/catalog/import/preview', { method: 'POST', token: t.owner, body: { fileName: 'ancien.csv', contentBase64: Buffer.from(old).toString('base64') } });
+      expect(oldPrev.body.data.errorCount).toBe(0);
+      expect(oldPrev.body.data.validNewCount).toBe(1);
+
+      // Erreurs en mots simples
+      const bad = `Nom;Type;Prix de vente;Suivi du stock\nPlat faux ${country};Bidule;100;Stock direct\nJus faux ${country};Produit à vendre;100;Peut-être\nGratuit ${country};Produit à vendre;0;Sans suivi stock`;
+      const badPrev = await api('/api/catalog/import/preview', { method: 'POST', token: t.owner, body: { fileName: 'faux.csv', contentBase64: Buffer.from(bad).toString('base64') } });
+      const msgs = badPrev.body.data.errors.map((e: any) => e.message);
+      expect(msgs[0]).toContain('valeurs acceptées : Produit à vendre, Matière première, Préparation intermédiaire, Service');
+      expect(msgs[1]).toContain('valeurs acceptées : Stock direct, Par fiche recette, Sans suivi stock');
+      expect(msgs[2]).toContain('un produit à vendre doit avoir un prix de vente supérieur à 0');
+      expect(msgs.join(' ')).not.toMatch(/finished_good|raw_material|recipe_on_sale|none\b/);
+      const noName = await api('/api/catalog/import/preview', { method: 'POST', token: t.owner, body: { fileName: 'x.csv', contentBase64: Buffer.from('inconnu;autre\nTest;100').toString('base64') } });
+      expect(noName.body.data.errors[0].message).toMatch(/Colonne obligatoire « Nom »/);
+    }, 120_000);
+  }
+});

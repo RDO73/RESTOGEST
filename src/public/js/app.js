@@ -4951,16 +4951,17 @@ function openCsvImportModal() {
   openModal(
     'Importer des produits (CSV ou Excel .xlsx)',
     `<div class="form-stack">
-      <p class="muted-text" style="margin:0;">Formats acceptés : <strong>Excel (.xlsx)</strong> et <strong>CSV (.csv)</strong>. Colonnes : <code>nom</code>, <code>categorie</code>, <code>type</code> (<code>finished_good</code>, <code>raw_material</code>, <code>semi_finished</code>, <code>service</code>), <code>prix</code>, <code>cout</code>, <code>unite</code>, <code>suivi</code>, <code>seuil_alerte</code>. Les doublons sont automatiquement détectés.</p>
+      <p class="muted-text" style="margin:0;"><strong>1.</strong> Téléchargez le modèle et remplissez une ligne par produit. <strong>2.</strong> Choisissez votre fichier : chaque ligne est vérifiée avant l’import. Les produits déjà présents sont reconnus et ne sont pas créés deux fois.</p>
+      <p class="muted-text" style="margin:0;font-size:12px;">Colonnes : Nom, Catégorie, Type (Produit à vendre, Matière première, Préparation intermédiaire, Service), Prix de vente, Coût d’achat, Unité, Suivi du stock (Stock direct, Par fiche recette, Sans suivi stock), Seuil d’alerte, Description.</p>
       <div class="toolbar" style="margin:0;gap:8px;flex-wrap:wrap;">
-        <a href="/api/catalog/import-template.xlsx" download="modele-catalogue-myrestogest.xlsx" class="btn btn-outline btn-sm" style="text-decoration:none;">Télécharger modèle Excel (.xlsx)</a>
-        <a href="/api/catalog/import-template.csv" download="modele-catalogue-myrestogest.csv" class="btn btn-outline btn-sm" style="text-decoration:none;">Télécharger modèle CSV</a>
+        <a href="/api/catalog/import-template.xlsx" download="modele-catalogue-myrestogest.xlsx" class="btn btn-outline btn-sm" style="text-decoration:none;">Télécharger le modèle Excel</a>
+        <a href="/api/catalog/import-template.csv" download="modele-catalogue-myrestogest.csv" class="btn btn-outline btn-sm" style="text-decoration:none;">Télécharger le modèle CSV</a>
       </div>
       <div class="field">
-        <label for="csv-import-file">Sélectionner votre fichier (.xlsx ou .csv)</label>
+        <label for="csv-import-file">Votre fichier rempli (Excel .xlsx ou .csv)</label>
         <input id="csv-import-file" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
       </div>
-      <div id="csv-import-preview" class="muted-text" style="font-size:12px;">Sélectionnez un fichier CSV ou Excel (.xlsx) pour contrôler l’aperçu et la validité ligne par ligne avant import.</div>
+      <div id="csv-import-preview" class="muted-text" style="font-size:12px;">Choisissez votre fichier : l’aperçu s’affiche ici, ligne par ligne, avant tout import.</div>
       <div id="csv-skip-errors-wrap" class="hidden" style="font-size:12.5px;padding:8px 10px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
           <input id="csv-allow-skip-errors" type="checkbox" style="width:16px;height:16px;" />
@@ -5027,10 +5028,10 @@ function openCsvImportModal() {
 
       if (previewEl) {
         previewEl.innerHTML = `
-          ${d.quota?.exceedsQuota ? `<div class="inline-notice is-warning" style="margin-bottom:8px;">Quota dépassé pour votre formule ${esc(d.quota.planName)} : ${d.validNewCount} nouveaux produits demandés pour ${d.quota.remainingProducts} place(s) disponible(s) (${d.quota.currentProducts}/${d.quota.maxProducts}).</div>` : ''}
+          ${d.quota?.exceedsQuota ? `<div class="inline-notice is-warning" style="margin-bottom:8px;">Quota dépassé pour votre formule ${esc(d.quota.planName)} : ${d.validNewCount} nouveaux produits demandés pour ${d.quota.remainingProducts} ${d.quota.remainingProducts > 1 ? 'places disponibles' : 'place disponible'} (${d.quota.currentProducts}/${d.quota.maxProducts}).</div>` : ''}
           ${(d.warnings || []).map((w) => `<div class="inline-notice is-warning" style="margin-bottom:8px;">${esc(w)}</div>`).join('')}
-          ${d.errors?.length ? `<div class="inline-notice is-warning" style="margin-bottom:8px;"><strong>${d.errors.length} erreur(s) détectée(s) :</strong><br/>${d.errors.slice(0, 8).map((er) => esc(er.message)).join('<br/>')}</div>` : ''}
-          <p style="margin:0 0 6px;">Format : <strong>${esc(String(d.format || '').toUpperCase())}</strong> • <strong>${d.validNewCount}</strong> nouveau(x) produit(s) valide(s) • <strong>${d.duplicateCount}</strong> doublon(s) ignoré(s).</p>
+          ${d.errors?.length ? `<div class="inline-notice is-warning" style="margin-bottom:8px;"><strong>${d.errors.length > 1 ? `${d.errors.length} lignes à corriger` : '1 ligne à corriger'} :</strong><br/>${d.errors.slice(0, 8).map((er) => esc(er.message)).join('<br/>')}</div>` : ''}
+          <p style="margin:0 0 6px;">Format : <strong>${esc(String(d.format || '').toUpperCase())}</strong> • <strong>${d.validNewCount}</strong> ${d.validNewCount > 1 ? 'nouveaux produits prêts' : 'nouveau produit prêt'} • <strong>${d.duplicateCount}</strong> ${d.duplicateCount > 1 ? 'déjà présents, ignorés' : 'déjà présent, ignoré'}.</p>
           ${d.rows?.length > 0 ? `<div class="table-wrap" style="max-height:220px;overflow:auto;"><table><thead><tr><th>Ligne</th><th>Nom</th><th>Type</th><th>Catégorie</th><th>Prix</th>${canSeeCosts() ? '<th>Coût</th>' : ''}<th>Statut</th></tr></thead><tbody>${d.rows
             .slice(0, 40)
             .map(
@@ -5053,7 +5054,7 @@ function openCsvImportModal() {
     const btn = e.currentTarget;
     const allowSkip = Boolean(document.getElementById('csv-allow-skip-errors')?.checked);
     btn.disabled = true;
-    btn.textContent = 'Importation atomique...';
+    btn.textContent = 'Importation en cours…';
     try {
       const res = await apiFetch('/api/catalog/import/commit', {
         method: 'POST',
