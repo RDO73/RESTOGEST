@@ -3388,7 +3388,7 @@ function bindPos() {
     document.getElementById('pos-ticket-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
-  document.getElementById('btn-pos-open-cash')?.addEventListener('click', () => setRoute('cash'));
+  document.getElementById('btn-pos-open-cash')?.addEventListener('click', () => openCashOpeningModal());
 
   document.getElementById('btn-pos-clear-receipt')?.addEventListener('click', () => {
     state.lastPosReceipt = null;
@@ -6484,6 +6484,53 @@ function openExpenseReceipt(expenseId) {
 /** Lot D (D1) : « Reste après dépenses », envoyé par le serveur au propriétaire seul (caisse ouverte). */
 function hasRemainingCard(cs) {
   return !!cs && typeof cs.metrics?.remainingAfterExpenses === 'number';
+}
+
+/** Lot D (D1) : ouvrir la caisse dans une petite fenêtre, sans quitter l'écran en cours (POS, tableau de bord). */
+function openCashOpeningModal() {
+  if (!can('cash:write')) {
+    setRoute('cash');
+    return;
+  }
+  const cur = CURRENCY();
+  openModal(
+    'Ouvrir la caisse',
+    `<form id="modal-open-cash-form" class="form-stack">
+      <div class="field">
+        <label for="modal-cash-opening">Fond de caisse initial (${esc(currencyLabel(cur))})</label>
+        <input id="modal-cash-opening" data-field="openingAmount" type="number" step="0.01" min="0" value="50000" required />
+      </div>
+      <p class="muted-text" style="margin:0;font-size:12.5px;">Les espèces déjà dans le tiroir avant le premier client.</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button type="button" id="btn-modal-open-cash-cancel" class="btn btn-outline">Annuler</button>
+        <button type="submit" class="btn btn-primary">Ouvrir la caisse</button>
+      </div>
+    </form>`
+  );
+  document.getElementById('btn-modal-open-cash-cancel')?.addEventListener('click', closeModal);
+  const form = document.getElementById('modal-open-cash-form');
+  setTimeout(() => document.getElementById('modal-cash-opening')?.focus(), 50);
+  const doOpen = async (openingAmount) => {
+    await apiFetch('/api/cash/sessions/open', { method: 'POST', body: { openingAmount } });
+    closeModal();
+    showToast('Caisse ouverte', 'success');
+    await refreshAllData({ force: true });
+  };
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const openingAmount = parseFloat(document.getElementById('modal-cash-opening').value || '0');
+    if (needsCashOpeningConfirmation(openingAmount, cur)) {
+      confirmActionModal({
+        title: 'Confirmer le fond de caisse',
+        message: `Vous allez ouvrir la caisse avec un fond initial de ${fmtMoney(openingAmount, cur)}. Ce montant dépasse ${fmtMoney(cashOpeningConfirmThreshold(cur), cur)} : vérifiez qu’il n’y a pas de zéro en trop. Confirmez-vous ce montant ?`,
+        confirmLabel: 'Oui, ouvrir la caisse',
+        variant: 'primary',
+        onConfirm: () => doOpen(openingAmount),
+      });
+      return;
+    }
+    await withFormSubmit(form, () => doOpen(openingAmount));
+  });
 }
 
 function renderCash() {
