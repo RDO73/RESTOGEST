@@ -6045,7 +6045,7 @@ function renderPurchases() {
                     <p class="muted-text" style="margin-bottom:12px;">Fournisseur : ${purchaseSupplierHtml(ap.supplier_name, ap.supplier_phone)} • Total : <strong class="mono">${esc(fmtMoney(ap.total_amount, cur))}</strong>${Number(ap.paid_amount || 0) > 0 || ap.status === 'received' ? ` • Reste à payer : ${purchaseRemainingHtml(ap, cur)}` : ''}</p>
                     <div class="table-wrap" style="margin-bottom:14px;">
                       <table class="responsive-table">
-                        <thead><tr><th>Produit</th><th>Qté</th><th>Coût unit.</th><th>Sous-total</th><th></th></tr></thead>
+                        <thead><tr><th>Produit</th><th>Qté</th><th>Prix unitaire</th><th>Sous-total</th><th></th></tr></thead>
                         <tbody>
                           ${(ap.items || []).length === 0
           ? '<tr><td colspan="5" class="muted-text">Aucune ligne ajoutée.</td></tr>'
@@ -6054,10 +6054,10 @@ function renderPurchases() {
               (it) => `<tr>
                                       <td data-label="Produit"><strong>${esc(it.product_name)}</strong>${purchaseItemTypeHtml(it)}</td>
                                       <td data-label="Qté" class="mono">${esc(fmtQty(it.quantity))} ${esc(unitLabel(it.unit))}</td>
-                                      <td data-label="Coût unit." class="mono">${esc(fmtMoney(it.unit_cost, cur))}</td>
+                                      <td data-label="Prix unitaire" class="mono">${esc(fmtMoney(it.unit_cost, cur))}</td>
                                       <td data-label="Sous-total" class="mono">${esc(fmtMoney(it.subtotal, cur))}</td>
-                                      <td data-label="Action">${ap.status === 'ordered' || ap.status === 'draft'
-                  ? `<button class="btn btn-danger btn-sm" data-del-purch-item="${esc(it.id)}" type="button">&times;</button>`
+                                      <td data-label="Action">${(ap.status === 'ordered' || ap.status === 'draft') && can('purchases:write')
+                  ? `<div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-outline btn-sm" data-edit-purch-item="${esc(it.id)}" type="button">Modifier</button><button class="btn btn-danger btn-sm" data-del-purch-item="${esc(it.id)}" type="button">Supprimer</button></div>`
                   : '—'
                 }</td>
                                     </tr>`
@@ -6079,7 +6079,7 @@ function renderPurchases() {
                             </div>
                             <div class="field-row">
                               <div class="field"><label>Quantité</label><input id="purch-item-qty" data-field="quantity" type="number" step="0.001" min="0.001" required /></div>
-                              <div class="field"><label>Prix unitaire HT</label><input id="purch-item-cost" data-field="unitCost" type="number" step="0.01" min="0" required /></div>
+                              <div class="field"><label>Prix unitaire</label><input id="purch-item-cost" data-field="unitCost" type="number" step="0.01" min="0" required /></div>
                             </div>
                             <button type="submit" class="btn btn-outline">+ Ajouter ligne</button>
                           </form>
@@ -6304,6 +6304,46 @@ function bindPurchases() {
     } catch (err) {
       showToast(err.message, 'error');
     }
+  });
+
+  // Lot D (D2) : une ligne se corrige (quantité, prix unitaire) tant que l'achat n'est pas réceptionné.
+  document.querySelectorAll('[data-edit-purch-item]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ap = state.activePurchase;
+      const it = (ap?.items || []).find((x) => x.id === btn.dataset.editPurchItem);
+      if (!it) return;
+      const cur = CURRENCY();
+      openModal(
+        `Modifier la ligne • ${it.product_name}`,
+        `<form id="purch-item-edit-form" class="form-stack">
+          <div class="field-row">
+            <div class="field"><label for="pie-qty">Quantité (${esc(unitLabel(it.unit))})</label><input id="pie-qty" data-field="quantity" type="number" step="0.001" min="0.001" required value="${esc(Number(it.quantity))}" /></div>
+            <div class="field"><label for="pie-cost">Prix unitaire (${esc(currencyLabel(cur))})</label><input id="pie-cost" data-field="unitCost" type="number" step="0.01" min="0" required value="${esc(Number(it.unit_cost))}" /></div>
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" id="btn-pie-cancel" class="btn btn-outline">Annuler</button>
+            <button type="submit" class="btn btn-primary">Enregistrer</button>
+          </div>
+        </form>`
+      );
+      document.getElementById('btn-pie-cancel')?.addEventListener('click', closeModal);
+      const form = document.getElementById('purch-item-edit-form');
+      form?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await withFormSubmit(form, async () => {
+          await apiFetch(`/api/purchases/${ap.id}/items/${it.id}`, {
+            method: 'PUT',
+            body: {
+              quantity: parseFloat(document.getElementById('pie-qty').value),
+              unitCost: parseFloat(document.getElementById('pie-cost').value),
+            },
+          });
+          closeModal();
+          showToast('Ligne modifiée', 'success');
+          await refreshAllData();
+        });
+      });
+    });
   });
 
   document.querySelectorAll('[data-del-purch-item]').forEach((btn) => {
