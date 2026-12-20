@@ -291,6 +291,8 @@ describe('Suite critique P0 — POS Express, Monnaie, Livraison, IBAN, Promo, Ca
       method: 'POST',
       body: {
         orderType: 'dine_in',
+        customerName: 'Client P0',
+        customerPhone: '+221770000001',
         items: [{ productId: croissantId, quantity: 1 }],
       },
     });

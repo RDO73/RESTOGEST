@@ -1,3 +1,4 @@
+import { unitFor } from '../shared/units.js';
 import { guard } from '../../auth/guard.js';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -669,7 +670,7 @@ async function recipeAuditView(client: { query: (sql: string, params: unknown[])
     dish: row.dish,
     name: row.name,
     output_quantity: Number(row.output_quantity),
-    ingredients: ings.rows.map((i: any) => `${i.name} ${qty(i.quantity_required)} ${i.unit || ''}`.trim()).join(', '),
+    ingredients: ings.rows.map((i: any) => `${i.name} ${qty(i.quantity_required)} ${i.unit ? unitFor(i.quantity_required, i.unit) : ''}`.trim()).join(', '),
     steps,
     is_active: row.is_active !== false,
   };

@@ -54,7 +54,8 @@ const SUPER_ADMIN_PROFILE = 'super-admin';
 
 /** Routes ajoutées par l'étape 3 (absentes de l'instantané) : leur règle est testée par leurs propres suites. */
 // Lot C : GET /api/cash/sessions/current/drawer (propriétaire seul, testé dans lot-c-etape1.integration.test.ts).
-const NEW_ROUTES_PREFIX = /^(GET|POST|PUT|DELETE) \/api\/(audit|overview|auth\/change-password|auth\/logout-all|staff\/(:userId\/(assignments|sessions)|sessions)|cash\/sessions\/current\/drawer$|inventory\/stock-rule$|catalog\/products\/:id\/cost-correction$|cash\/expenses\/:id\/receipt$|purchases\/:id\/payments$)/;
+// Lot D (D3) : POST /api/qr/tables/batch et /api/qr/tables/delete-many (tables:write, testés dans lot-d-d3.integration.test.ts).
+const NEW_ROUTES_PREFIX = /^(GET|POST|PUT|DELETE) \/api\/(audit|overview|auth\/change-password|auth\/logout-all|staff\/(:userId\/(assignments|sessions)|sessions)|cash\/sessions\/current\/drawer$|inventory\/stock-rule$|catalog\/products\/:id\/cost-correction$|cash\/expenses\/:id\/receipt$|purchases\/:id\/payments$|qr\/tables\/(batch|delete-many)$)/;
 
 describe('D1 — tout est refusé par défaut', () => {
   it('chaque route de l’application déclare exactement une règle guard()', () => {

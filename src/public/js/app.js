@@ -46,6 +46,7 @@ import {
   recipeCost,
   feasiblePortions,
   normalizeSearch,
+  unitFor,
 } from './catalog-helpers.js';
 import { applyMotionPreference, mark, take, onEnter, setEntering, countUpAll, fadeIn, noteOrderChanges } from './motion.js';
 import {
@@ -201,7 +202,7 @@ const ROUTE_META = {
   audit: { title: 'Historique des actions', sub: 'Qui a fait quoi, quand et où : filtres et export' },
   account: { title: 'Mon compte', sub: 'Profil et mot de passe' },
   dashboard: { title: 'Tableau de bord', sub: 'Indicateurs clés et alertes en temps réel' },
-  tables: { title: 'Tables & QR Codes', sub: 'Plan de salle, QR Codes par table, menu digital et options produits' },
+  tables: { title: 'Tables & QR Codes', sub: 'Plan de salle, QR code de chaque table, menu QR et options' },
   'qr-orders': { title: 'Commandes QR & Cuisine', sub: 'Réception en direct, écran cuisine (KDS), encaissement et statistiques' },
   pos: { title: 'Caisse & POS', sub: 'Prise de commande, livraison WhatsApp et encaissement' },
   catalog: { title: 'Catalogue & Recettes', sub: 'Catégories, articles et fiches recettes anti-coulage' },
@@ -1875,7 +1876,8 @@ function renderDashboard() {
       cta: 'Ajouter un produit',
     },
     {
-      done: state.qrTables.length > 0,
+      // Lot D (D3) : cochée seulement quand une vraie table de salle existe (le QR « À emporter » ne compte pas).
+      done: (state.qrTables || []).some((t) => t.is_active && t.table_type === 'table'),
       label: '2. Créer vos tables et QR codes',
       hint: 'Organisez votre salle et imprimez vos QR codes.',
       route: 'tables',
@@ -2050,7 +2052,7 @@ function renderDashboard() {
           : renderHorizontalBars(
               topProducts.map((tp, idx) => ({
                 label: `${idx + 1}. ${tp.productName}`,
-                sub: `${fmtQty(tp.quantitySold)} ${tp.unit || 'vendu(s)'}`,
+                sub: `${fmtQty(tp.quantitySold)} ${tp.unit ? unitFor(tp.quantitySold, tp.unit) : Math.abs(Number(tp.quantitySold)) >= 2 ? 'vendus' : 'vendu'}`,
                 value: tp.revenue,
                 barValue: tp.revenue === null ? Number(tp.quantitySold || 0) : undefined,
                 color: CATEGORY_ACCENT_PALETTE[idx % CATEGORY_ACCENT_PALETTE.length],
@@ -2093,7 +2095,7 @@ function renderDashboard() {
         .map(
           (a) => `<tr>
                           <td data-label="Produit"><strong>${esc(a.product_name)}</strong></td>
-                          <td data-label="Stock" class="mono">${esc(fmtQty(a.current_quantity))} ${esc(a.unit)}</td>
+                          <td data-label="Stock" class="mono">${esc(fmtQty(a.current_quantity))} ${esc(unitFor(a.current_quantity, a.unit))}</td>
                           <td data-label="Seuil" class="mono">${esc(fmtQty(a.min_stock_alert))}</td>
                           <td data-label="Niveau"><span class="status-pill ${a.alert_level === 'critical_out_of_stock' ? 'status-critical' : 'status-pending'}">${a.alert_level === 'critical_out_of_stock' ? 'Rupture' : 'Stock bas'}</span></td>
                         </tr>`
@@ -2759,7 +2761,7 @@ function renderPos() {
               ? 'Service'
               : p.inventory_tracking === 'recipe_on_sale'
                 ? 'Recette'
-                : `${fmtQty(p.current_stock)} ${p.unit}`;
+                : `${fmtQty(p.current_stock)} ${unitFor(p.current_stock, p.unit)}`;
           const accentColor = getCategoryAccentColor(p.category_name, p.category_color);
           // Carte = AJOUTER 1 (inchangé). Produit déjà au panier : bouton « − » voisin (un bouton ne peut pas
           // en contenir un autre) qui retire 1 ; à 0 le produit sort du panier et le bouton disparaît.
@@ -4179,7 +4181,7 @@ function catalogStockCell(p) {
     const n = feasiblePortions(rec, new Map(state.products.map((x) => [x.id, x])));
     return `Selon ingrédients${n === null ? '' : `<div class="muted-text" style="font-size:11px;">${esc(fmtQty(n))} ${n > 1 ? 'portions faisables' : 'portion faisable'}</div>`}`;
   }
-  return esc(fmtQty(p.current_stock) + ' ' + unitLabel(p.unit));
+  return esc(fmtQty(p.current_stock) + ' ' + unitFor(p.current_stock, p.unit));
 }
 
 /**
@@ -4372,7 +4374,7 @@ function recipeSheetHtml(r, cur) {
       <h5>Ingrédients</h5>
       <ul class="recipe-ing-list">
         ${(r.ingredients || [])
-    .map((ing) => `<li><span>${esc(ing.ingredientName)}${ing.ingredientActive === false ? ' <em class="muted-text">(archivé)</em>' : ''}</span> <span class="mono">${esc(fmtQty(ing.quantityRequired))} ${esc(unitLabel(ing.unit))}</span></li>`)
+    .map((ing) => `<li><span>${esc(ing.ingredientName)}${ing.ingredientActive === false ? ' <em class="muted-text">(archivé)</em>' : ''}</span> <span class="mono">${esc(fmtQty(ing.quantityRequired))} ${esc(unitFor(ing.quantityRequired, ing.unit))}</span></li>`)
     .join('')}
       </ul>
       <h5>Étapes de préparation</h5>
@@ -5709,7 +5711,7 @@ function renderInventory() {
               <option value="">Sélectionner un produit...</option>
               ${state.products
       .filter((p) => p.inventory_tracking === 'direct')
-      .map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (actuel: ${esc(fmtQty(p.current_stock))} ${esc(p.unit)})</option>`)
+      .map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (actuel : ${esc(fmtQty(p.current_stock))} ${esc(unitFor(p.current_stock, p.unit))})</option>`)
       .join('')}
             </select>
           </div>
@@ -5757,7 +5759,7 @@ function renderInventory() {
                           <td data-label="Article"><strong>${esc(m.product_name)}</strong></td>
                           <td data-label="Auteur">${esc(m.author_name || 'Système')}</td>
                           <td data-label="Type"><span class="status-pill status-info">${esc(fmtMovementTypeLabel(m.movement_type))}</span></td>
-                          <td data-label="Quantité" class="mono" style="color:${parseFloat(m.quantity_delta) >= 0 ? '#059669' : '#dc2626'};font-weight:600;">${parseFloat(m.quantity_delta) > 0 ? '+' : ''}${esc(fmtQty(m.quantity_delta))} ${esc(m.unit)}</td>
+                          <td data-label="Quantité" class="mono" style="color:${parseFloat(m.quantity_delta) >= 0 ? '#059669' : '#dc2626'};font-weight:600;">${parseFloat(m.quantity_delta) > 0 ? '+' : ''}${esc(fmtQty(m.quantity_delta))} ${esc(unitFor(m.quantity_delta, m.unit))}</td>
                           <td data-label="Justification" class="muted-text">${esc(m.notes || '—')}</td>
                           <td data-label="Réf." class="mono" style="font-size:11px;">${esc(m.source_reference || fmtSourceTypeLabel(m.source_type))}</td>
                         </tr>`
@@ -5795,7 +5797,7 @@ function renderInventory() {
           (lv) => `<tr>
                         <td data-label="Produit"><strong>${esc(lv.product_name)}</strong>${lv.has_stock_record === false ? '<div class="muted-text" style="font-size:11px;">Aucun mouvement pour l’instant</div>' : ''}</td>
                         <td data-label="Type"><span class="status-pill status-neutral">${esc(productTypeLabel(lv.product_type))}</span></td>
-                        <td data-label="Quantité" class="mono">${esc(fmtQty(lv.current_quantity))} ${esc(unitLabel(lv.unit))}${stockGaugeHtml(lv)}</td>
+                        <td data-label="Quantité" class="mono">${esc(fmtQty(lv.current_quantity))} ${esc(unitFor(lv.current_quantity, lv.unit))}${stockGaugeHtml(lv)}</td>
                         <td data-label="Seuil" class="mono">${esc(fmtQty(lv.min_stock_alert))}</td>
                         ${canSeeCosts() ? `<td data-label="PMP" class="mono">${esc(fmtCost(lv.pmp, cur))}</td>
                         <td data-label="Valorisation" class="mono">${esc(fmtCost(lv.stock_valuation, cur))}</td>` : ''}
@@ -5899,9 +5901,9 @@ function bindInventory() {
       const d = Math.round((typed - qty) * 1000) / 1000;
       diff = d === 0
         ? ' · Écart : aucun'
-        : ` · Écart : <strong style="color:${d < 0 ? 'var(--danger)' : '#059669'};">${d > 0 ? '+' : ''}${esc(fmtQty(d))} ${esc(unit)}</strong>`;
+        : ` · Écart : <strong style="color:${d < 0 ? 'var(--danger)' : '#059669'};">${d > 0 ? '+' : ''}${esc(fmtQty(d))} ${esc(unitFor(d, unit))}</strong>`;
     }
-    info.innerHTML = `En stock selon le logiciel : <strong>${esc(fmtQty(qty))} ${esc(unit)}</strong>${diff}`;
+    info.innerHTML = `En stock selon le logiciel : <strong>${esc(fmtQty(qty))} ${esc(unitFor(qty, unit))}</strong>${diff}`;
     info.hidden = false;
   };
   adjType?.addEventListener('change', syncAdjForm);
@@ -5927,7 +5929,7 @@ function bindInventory() {
       if (counting && res.inventory) {
         const { unit } = stockOf(adjProduct.value);
         const d = Number(res.inventory.difference);
-        showToast(d === 0 ? 'Inventaire : le stock était déjà juste, aucun écart.' : `Inventaire enregistré : écart de ${d > 0 ? '+' : ''}${fmtQty(d)} ${unit}.`, 'success');
+        showToast(d === 0 ? 'Inventaire : le stock était déjà juste, aucun écart.' : `Inventaire enregistré : écart de ${d > 0 ? '+' : ''}${fmtQty(d)} ${unitFor(d, unit)}.`, 'success');
       } else {
         showToast('Mouvement de stock enregistré', 'success');
       }
@@ -6031,7 +6033,7 @@ function purchaseSupplierHtml(name, phone, block = false) {
 /** Lot D (D2) : texte du bon de commande envoyé au fournisseur par WhatsApp. */
 function purchaseOrderText(ap, cur) {
   const lines = (ap.items || []).map(
-    (it) => `- ${it.product_name} : ${fmtQty(it.quantity)} ${unitLabel(it.unit)} × ${fmtMoney(it.unit_cost, cur)} = ${fmtMoney(it.subtotal, cur)}`
+    (it) => `- ${it.product_name} : ${fmtQty(it.quantity)} ${unitFor(it.quantity, it.unit)} × ${fmtMoney(it.unit_cost, cur)} = ${fmtMoney(it.subtotal, cur)}`
   );
   return [
     `*Bon de commande ${ap.reference}*`,
@@ -6060,7 +6062,7 @@ function purchaseOrderSheetHtml(ap, cur) {
     <p class="po-supplier">Fournisseur : <strong>${esc(ap.supplier_name || MARKET_PURCHASE_LABEL)}</strong>${ap.supplier_phone ? ` · Tél. ${esc(ap.supplier_phone)}` : ''}</p>
     <table class="po-table">
       <thead><tr><th>Produit</th><th>Quantité</th><th>Prix unitaire</th><th>Total</th></tr></thead>
-      <tbody>${(ap.items || []).map((it) => `<tr><td>${esc(it.product_name)}</td><td>${esc(fmtQty(it.quantity))} ${esc(unitLabel(it.unit))}</td><td>${esc(fmtMoney(it.unit_cost, cur))}</td><td>${esc(fmtMoney(it.subtotal, cur))}</td></tr>`).join('')}</tbody>
+      <tbody>${(ap.items || []).map((it) => `<tr><td>${esc(it.product_name)}</td><td>${esc(fmtQty(it.quantity))} ${esc(unitFor(it.quantity, it.unit))}</td><td>${esc(fmtMoney(it.unit_cost, cur))}</td><td>${esc(fmtMoney(it.subtotal, cur))}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td colspan="3">Total</td><td>${esc(fmtMoney(ap.total_amount, cur))}</td></tr></tfoot>
     </table>
     ${ap.notes ? `<p class="po-notes">Notes : ${esc(ap.notes)}</p>` : ''}
@@ -6185,7 +6187,7 @@ function renderPurchases() {
             .map(
               (it) => `<tr>
                                       <td data-label="Produit"><strong>${esc(it.product_name)}</strong>${purchaseItemTypeHtml(it)}</td>
-                                      <td data-label="Qté" class="mono">${esc(fmtQty(it.quantity))} ${esc(unitLabel(it.unit))}</td>
+                                      <td data-label="Qté" class="mono">${esc(fmtQty(it.quantity))} ${esc(unitFor(it.quantity, it.unit))}</td>
                                       <td data-label="Prix unitaire" class="mono">${esc(fmtMoney(it.unit_cost, cur))}</td>
                                       <td data-label="Sous-total" class="mono">${esc(fmtMoney(it.subtotal, cur))}</td>
                                       <td data-label="Action">${(ap.status === 'ordered' || ap.status === 'draft') && can('purchases:write')
@@ -6456,7 +6458,7 @@ function bindPurchases() {
         `Modifier la ligne • ${it.product_name}`,
         `<form id="purch-item-edit-form" class="form-stack">
           <div class="field-row">
-            <div class="field"><label for="pie-qty">Quantité (${esc(unitLabel(it.unit))})</label><input id="pie-qty" data-field="quantity" type="number" step="0.001" min="0.001" required value="${esc(Number(it.quantity))}" /></div>
+            <div class="field"><label for="pie-qty">Quantité (${esc(unitFor(2, it.unit))})</label><input id="pie-qty" data-field="quantity" type="number" step="0.001" min="0.001" required value="${esc(Number(it.quantity))}" /></div>
             <div class="field"><label for="pie-cost">Prix unitaire (${esc(currencyLabel(cur))})</label><input id="pie-cost" data-field="unitCost" type="number" step="0.01" min="0" required value="${esc(Number(it.unit_cost))}" /></div>
           </div>
           <div style="display:flex;gap:8px;justify-content:flex-end;">
@@ -7522,6 +7524,7 @@ async function init() {
           fullName: document.getElementById('reg-fullname').value,
           email: document.getElementById('reg-email').value,
           whatsappPhone: document.getElementById('reg-whatsapp')?.value?.trim() || null,
+          tableCount: Math.max(0, Math.min(40, parseInt(document.getElementById('reg-tables')?.value || '0', 10) || 0)),
           password: document.getElementById('reg-password').value,
           acceptTerms: true,
           acceptCgu: true,

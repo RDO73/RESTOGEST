@@ -1002,6 +1002,12 @@
               </div>
             </div>
             <div class="field">
+              <label for="reg-tables">Combien de tables avez-vous ?</label>
+              <input id="reg-tables" data-field="tableCount" type="number" inputmode="numeric" min="0" max="40" step="1" required
+                data-required-message="Indiquez le nombre de tables (0 si vous vendez seulement à emporter)." placeholder="Ex. 10" />
+              <p class="muted-text" style="margin:4px 0 0;font-size:12px;">Une table = un QR code. Mettez 0 si vous vendez seulement à emporter. Vous pourrez en ajouter ou en retirer ensuite.</p>
+            </div>
+            <div class="field">
               <label for="reg-password">Mot de passe (8 caractères min.)</label>
               <input id="reg-password" data-field="password" type="password" required minlength="8" placeholder="Minimum 8 caractères"
                 autocomplete="new-password" />

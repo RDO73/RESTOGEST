@@ -2545,3 +2545,11 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 /* Lot C : liste des produits archivés */
 .archived-list { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow: auto; }
 .archived-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--border, #e2e8f0); border-radius: 8px; }
+
+/* Lot D (D3) : options de plat, une ligne « Nom / Prix + » par choix */
+.og-line { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto; gap: 6px; align-items: center; margin-bottom: 6px; }
+.og-line-head { margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.og-line input { min-width: 0; }
+@media (max-width: 420px) {
+  .og-line { grid-template-columns: minmax(0, 1fr) 84px auto; }
+}
