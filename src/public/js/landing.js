@@ -121,7 +121,9 @@ function initAuthModalControls() {
     if (e.target === backdrop) closeAuthModal();
   });
 
+  // Touche Échap : gérée pour toutes les fenêtres par js/back-nav.js ; ici seulement si ce module est absent.
   document.addEventListener('keydown', (e) => {
+    if (window.RgBackNav) return;
     if (e.key === 'Escape' && backdrop && !backdrop.classList.contains('hidden')) {
       closeAuthModal();
     }
