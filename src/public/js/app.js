@@ -1649,6 +1649,32 @@ function pickedCategoryColor(name) {
   return v || null;
 }
 
+// Lot D (D4) : bouton photo stylé avec aperçu (création et modification d'un produit). Le champ fichier
+// reste dans la page (clavier, lecteurs d'écran) mais caché sous un vrai bouton.
+function productPhotoPickerHtml({ inputId, previewId, clearId, clearLabel, url, emptyText }) {
+  return `<div class="photo-picker">
+      <div id="${previewId}" class="photo-picker-preview">${url
+        ? `<img src="${esc(url)}" alt="Aperçu de la photo" />`
+        : `<span class="photo-picker-empty">${esc(emptyText || 'Aucune photo')}</span>`}</div>
+      <div class="photo-picker-actions">
+        <label class="btn btn-outline btn-sm photo-picker-btn" for="${inputId}">
+          <input id="${inputId}" class="photo-picker-input" data-field="imageDataUrl imageUrl image" type="file" accept="image/jpeg,image/png,image/webp" />
+          <span data-photo-btn-text>${url ? 'Changer la photo' : 'Choisir une photo'}</span>
+        </label>
+        <button type="button" id="${clearId}" class="btn btn-outline btn-sm" ${url ? '' : 'hidden'}>${esc(clearLabel)}</button>
+        <span class="muted-text photo-picker-hint">JPG, PNG ou WebP</span>
+      </div>
+    </div>`;
+}
+function setProductPhotoPreview(previewId, inputId, clearId, url, emptyText) {
+  const prev = document.getElementById(previewId);
+  if (prev) prev.innerHTML = url ? `<img src="${esc(url)}" alt="Aperçu de la photo" />` : `<span class="photo-picker-empty">${esc(emptyText || 'Aucune photo')}</span>`;
+  const txt = document.getElementById(inputId)?.closest('label')?.querySelector('[data-photo-btn-text]');
+  if (txt) txt.textContent = url ? 'Changer la photo' : 'Choisir une photo';
+  const clr = document.getElementById(clearId);
+  if (clr) clr.hidden = !url;
+}
+
 function getCategoryAccentColor(categoryName, explicitColor) {
   if (explicitColor && /^#[0-9a-fA-F]{6}$/.test(String(explicitColor).trim())) {
     return String(explicitColor).trim();
@@ -4535,14 +4561,8 @@ function renderCatalog() {
                   <input id="prod-desc" data-field="description" placeholder="Ex: Feuilletage pur beurre, pâte à choux..." />
                 </div>
                 <div class="field">
-                  <label>Photo du produit (JPG, PNG, WebP — optionnel)</label>
-                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                    <input id="prod-photo-file" data-field="imageDataUrl imageUrl image" type="file" accept="image/jpeg,image/png,image/webp" style="flex:1;" />
-                    ${state.prodDraftImageUrl ? `<button type="button" id="btn-prod-photo-clear" class="btn btn-outline btn-sm">Supprimer photo</button>` : ''}
-                  </div>
-                  <div id="prod-photo-preview-wrap" style="margin-top:6px;">
-                    ${state.prodDraftImageUrl ? `<img src="${esc(state.prodDraftImageUrl)}" alt="Aperçu" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />` : ''}
-                  </div>
+                  <span class="field-label-text">Photo du produit (optionnel)</span>
+                  ${productPhotoPickerHtml({ inputId: 'prod-photo-file', previewId: 'prod-photo-preview-wrap', clearId: 'btn-prod-photo-clear', clearLabel: 'Supprimer la photo', url: state.prodDraftImageUrl })}
                 </div>
                 <button type="submit" class="btn btn-primary">Créer le produit</button>
               </form>
@@ -5213,10 +5233,7 @@ function bindCatalog() {
     if (!file) return;
     try {
       state.prodDraftImageUrl = await compressProductImageFile(file);
-      const wrap = document.getElementById('prod-photo-preview-wrap');
-      if (wrap && state.prodDraftImageUrl) {
-        wrap.innerHTML = `<img src="${esc(state.prodDraftImageUrl)}" alt="Aperçu" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />`;
-      }
+      setProductPhotoPreview('prod-photo-preview-wrap', 'prod-photo-file', 'btn-prod-photo-clear', state.prodDraftImageUrl);
       showToast('Photo prête à être enregistrée', 'info');
     } catch (err) {
       e.target.value = '';
@@ -5227,8 +5244,7 @@ function bindCatalog() {
   document.getElementById('btn-prod-photo-clear')?.addEventListener('click', () => {
     state.prodDraftImageUrl = null;
     if (prodPhotoInp) prodPhotoInp.value = '';
-    const wrap = document.getElementById('prod-photo-preview-wrap');
-    if (wrap) wrap.innerHTML = '';
+    setProductPhotoPreview('prod-photo-preview-wrap', 'prod-photo-file', 'btn-prod-photo-clear', null);
   });
 
   document.getElementById('btn-catalog-archived')?.addEventListener('click', () => openArchivedProductsModal());
@@ -5347,14 +5363,8 @@ function bindCatalog() {
               <input id="pe-desc" data-field="description" value="${esc(prod.description || '')}" placeholder="Description visible sur le menu QR" />
             </div>
             <div class="field">
-              <label for="pe-photo-file">Photo du produit (JPG, PNG, WebP)</label>
-              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <input id="pe-photo-file" data-field="imageDataUrl imageUrl image" type="file" accept="image/jpeg,image/png,image/webp" style="flex:1;" />
-                <button type="button" id="btn-pe-photo-del" class="btn btn-outline btn-sm" ${pendingImageUrl ? '' : 'style="display:none;"'}>Retirer photo</button>
-              </div>
-              <div id="pe-photo-preview" style="margin-top:6px;">
-                ${pendingImageUrl ? `<img src="${esc(pendingImageUrl)}" alt="Photo actuelle" style="width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />` : '<span class="muted-text" style="font-size:12px;">Aucune photo enregistrée.</span>'}
-              </div>
+              <span class="field-label-text">Photo du produit</span>
+              ${productPhotoPickerHtml({ inputId: 'pe-photo-file', previewId: 'pe-photo-preview', clearId: 'btn-pe-photo-del', clearLabel: 'Retirer la photo', url: pendingImageUrl })}
             </div>
             <div style="display:flex;gap:8px;justify-content:flex-end;">
               <button type="button" id="btn-pe-cancel" class="btn btn-outline">Annuler</button>
@@ -5366,17 +5376,13 @@ function bindCatalog() {
       document.getElementById('btn-pe-cancel')?.addEventListener('click', closeModal);
       const peFile = document.getElementById('pe-photo-file');
       const peDel = document.getElementById('btn-pe-photo-del');
-      const pePrev = document.getElementById('pe-photo-preview');
       peFile?.addEventListener('change', async (e) => {
         const f = e.target.files?.[0];
         if (!f) return;
         try {
           pendingImageUrl = await compressProductImageFile(f);
           imageDirty = true;
-          if (pePrev && pendingImageUrl) {
-            pePrev.innerHTML = `<img src="${esc(pendingImageUrl)}" alt="Aperçu" style="width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />`;
-          }
-          if (peDel) peDel.style.display = 'inline-flex';
+          setProductPhotoPreview('pe-photo-preview', 'pe-photo-file', 'btn-pe-photo-del', pendingImageUrl);
         } catch (err) {
           e.target.value = '';
           showToast(err.message, 'error');
@@ -5386,8 +5392,7 @@ function bindCatalog() {
         pendingImageUrl = null;
         imageDirty = true;
         if (peFile) peFile.value = '';
-        if (pePrev) pePrev.innerHTML = '<span class="muted-text" style="font-size:12px;">Photo supprimée à l’enregistrement.</span>';
-        peDel.style.display = 'none';
+        setProductPhotoPreview('pe-photo-preview', 'pe-photo-file', 'btn-pe-photo-del', null, 'Retirée à l’enregistrement');
       });
 
       const editForm = document.getElementById('product-edit-form');
