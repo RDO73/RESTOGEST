@@ -2,7 +2,7 @@
 // Les requêtes /api/* et /health passent systématiquement par le réseau (aucune vente hors-ligne simulée).
 // ASSET_VERSION doit rester identique au paramètre ?v= utilisé dans index.html : les URLs
 // mises en cache correspondent ainsi exactement à celles demandées par la page.
-const ASSET_VERSION = '20261238';
+const ASSET_VERSION = '20261239';
 const CACHE_NAME = `myrestogest-shell-${ASSET_VERSION}`;
 const SHELL_ASSETS = [
   '/',
