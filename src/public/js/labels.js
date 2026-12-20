@@ -125,6 +125,14 @@ export const VALUE_LABELS = {
   mobile_money: 'Mobile Money',
   transfer: 'Virement',
   check: 'Chèque',
+  // Source d'une dépense ou d'un paiement d'achat (lot C)
+  wave: 'Wave',
+  orange_money: 'Orange Money',
+  free_money: 'Free Money',
+  mtn_momo: 'MTN MoMo',
+  bank: 'Banque',
+  manager_pocket: 'Poche du gérant',
+  unknown: 'Source non renseignée',
   // Portée
   establishment: 'Établissement',
   organization: 'Organisation',
@@ -225,3 +233,50 @@ export function paymentBreakdownRows(pb, country) {
   ];
   return rows.filter((r) => r.always || (r.value !== null && r.value > 0));
 }
+
+// =====================================================================
+// Lot C, étape 2 : d'où sort l'argent d'une dépense ou d'un paiement d'achat (décision du 19/12/2026).
+// Sénégal : Caisse, Wave, Orange Money, Free Money, Banque, Poche du gérant, Autre.
+// Guinée  : Caisse, Orange Money, MTN MoMo, Banque, Poche du gérant, Autre.
+// =====================================================================
+const EXPENSE_SOURCE_LABELS = {
+  cash: 'Caisse',
+  wave: 'Wave',
+  orange_money: 'Orange Money',
+  free_money: 'Free Money',
+  mtn_momo: 'MTN MoMo',
+  bank: 'Banque',
+  manager_pocket: 'Poche du gérant',
+  other: 'Autre',
+  unknown: 'Source non renseignée',
+};
+const COUNTRY_EXPENSE_SOURCES = {
+  SN: ['cash', 'wave', 'orange_money', 'free_money', 'bank', 'manager_pocket', 'other'],
+  GN: ['cash', 'orange_money', 'mtn_momo', 'bank', 'manager_pocket', 'other'],
+};
+
+/** Sources proposées pour une dépense ou un paiement d'achat, dans l'ordre, pour le pays. */
+export function expenseSourcesFor(country) {
+  return (COUNTRY_EXPENSE_SOURCES[country] || COUNTRY_EXPENSE_SOURCES.SN).map((id) => ({ id, label: EXPENSE_SOURCE_LABELS[id] }));
+}
+
+/** Nom lisible d'une source (anciennes dépenses : « Caisse »). */
+export function expenseSourceLabel(code) {
+  return EXPENSE_SOURCE_LABELS[String(code || 'cash')] || String(code || '');
+}
+
+/** Catégories proposées pour une dépense (on peut toujours en écrire une autre). */
+export const EXPENSE_CATEGORY_SUGGESTIONS = [
+  'Marché / Ingrédients',
+  'Boissons',
+  'Gaz / Charbon',
+  'Glace',
+  'Transport',
+  'Électricité',
+  'Eau',
+  'Emballages',
+  'Produits d’entretien',
+  'Réparation',
+  'Avance sur salaire',
+  'Loyer',
+];
