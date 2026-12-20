@@ -6435,8 +6435,14 @@ function expenseFormCardHtml(cur, cashOpen) {
  */
 async function compressReceiptPhoto(file) {
   if (!file) return null;
-  const url = URL.createObjectURL(file);
-  try {
+  // Lecture en « data: » (la politique de sécurité de la page n'autorise pas les adresses « blob: »).
+  const url = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Cette image ne peut pas être lue. Choisissez une photo (JPEG ou PNG).'));
+    reader.readAsDataURL(file);
+  });
+  {
     const img = await new Promise((resolve, reject) => {
       const i = new Image();
       i.onload = () => resolve(i);
@@ -6463,8 +6469,6 @@ async function compressReceiptPhoto(file) {
       maxSide = Math.round(maxSide * 0.75);
     }
     throw new Error('La photo du reçu reste trop lourde. Reprenez-la de plus près.');
-  } finally {
-    URL.revokeObjectURL(url);
   }
 }
 
