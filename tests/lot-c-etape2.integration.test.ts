@@ -175,7 +175,7 @@ async function expense(t: Tenant, token: string, body: Record<string, unknown>) 
 }
 
 async function receivedPurchase(t: Tenant, qty: number, unitCost: number) {
-  const p = await api('/api/purchases', { method: 'POST', token: t.owner, body: { reference: `ACH-${t.country}-${Date.now()}-${(seq += 1)}` } });
+  const p = await api('/api/purchases', { method: 'POST', token: t.owner, body: { reference: `ACH-${t.country}-${Date.now()}-${(seq += 1)}`, withoutSupplier: true } });
   expect(p.status, JSON.stringify(p.body)).toBe(201);
   const it = await api(`/api/purchases/${p.body.data.id}/items`, { method: 'POST', token: t.owner, body: { productId: t.rawId, quantity: qty, unitCost } });
   expect(it.status, JSON.stringify(it.body)).toBe(201);

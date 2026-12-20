@@ -252,30 +252,81 @@ inventoryRouter.get('/movements', guard.perm(['inventory:read', 'reports:read'])
 // -------------------------------------------------------------
 inventoryRouter.post('/adjustments', guard.perm('inventory:write'), async (req, res, next) => {
   try {
-    const schema = z.object({
-      productId: z.string().uuid(),
-      movementType: z.enum(['loss', 'adjustment', 'production_in']),
-      quantityDelta: z.number().refine((val) => val !== 0, {
-        message: 'La quantité delta ne peut pas être égale à 0',
-      }),
-      notes: z.string().min(2, { message: 'Une justification est requise pour tout ajustement manuel' }),
-    });
+    const schema = z
+      .object({
+        productId: z.string().uuid(),
+        movementType: z.enum(['loss', 'adjustment', 'production_in']),
+        quantityDelta: z
+          .number()
+          .refine((val) => val !== 0, {
+            message: 'La quantité delta ne peut pas être égale à 0',
+          })
+          .optional(),
+        // Lot D (D2) : inventaire. La personne saisit la quantité comptée ; l'écart avec le stock
+        // enregistré est calculé ici, au moment de l'enregistrement (jamais à partir d'un écran ancien).
+        countedQuantity: z.number().min(0, { message: 'La quantité comptée ne peut pas être négative' }).optional(),
+        notes: z.string().min(2, { message: 'Une justification est requise pour tout ajustement manuel' }),
+      })
+      .superRefine((d, ctx) => {
+        if (d.countedQuantity !== undefined) {
+          if (d.movementType !== 'adjustment') {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['countedQuantity'], message: 'La quantité comptée sert seulement à l’inventaire' });
+          }
+          if (d.quantityDelta !== undefined) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['quantityDelta'], message: 'Donnez la quantité comptée ou la variation, pas les deux' });
+          }
+        } else if (d.quantityDelta === undefined) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['quantityDelta'], message: 'Indiquez la quantité' });
+        }
+      });
     const data = schema.parse(req.body);
 
-    const movement = await withTenantContext(req.auth!, async (client) => {
+    const outcome = await withTenantContext(req.auth!, async (client) => {
+      let delta = data.quantityDelta as number;
+      let previous: number | null = null;
+      if (data.countedQuantity !== undefined) {
+        const lvl = await client.query(
+          `SELECT p.inventory_tracking, COALESCE(sl.current_quantity, 0) AS qty
+             FROM public.products p
+             LEFT JOIN public.stock_levels sl ON sl.product_id = p.id AND sl.company_id = p.company_id
+            WHERE p.id = $1`,
+          [data.productId]
+        );
+        if (lvl.rows.length === 0) {
+          const err: any = new Error('Produit introuvable');
+          err.statusCode = 404;
+          err.code = 'NOT_FOUND';
+          throw err;
+        }
+        previous = Number(lvl.rows[0].qty);
+        delta = Math.round((data.countedQuantity - previous) * 1000) / 1000;
+        if (delta === 0) return { movement: null, previous, delta: 0 };
+      }
       const result = await client.query(
         `SELECT * FROM public.record_stock_adjustment(
           $1::UUID, $2::VARCHAR, $3::NUMERIC, $4::TEXT
         )`,
-        [data.productId, data.movementType, data.quantityDelta, data.notes]
+        [data.productId, data.movementType, delta, data.notes]
       );
-      return result.rows[0];
+      return { movement: result.rows[0], previous, delta };
     });
 
+    if (!outcome.movement) {
+      res.status(200).json({
+        success: true,
+        message: 'Le stock compté est égal au stock enregistré : aucun écart, rien à corriger.',
+        data: null,
+        inventory: { previousQuantity: outcome.previous, countedQuantity: data.countedQuantity, difference: 0 },
+      });
+      return;
+    }
     res.status(201).json({
       success: true,
       message: 'Mouvement de stock enregistré et niveau mis à jour avec succès',
-      data: movement,
+      data: outcome.movement,
+      ...(data.countedQuantity !== undefined
+        ? { inventory: { previousQuantity: outcome.previous, countedQuantity: data.countedQuantity, difference: outcome.delta } }
+        : {}),
     });
   } catch (error) {
     next(error);

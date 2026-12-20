@@ -6,6 +6,7 @@ import {
   fmtMoney,
   fmtQty,
   getToken,
+  phoneDial,
   phoneExample,
   probeServerConnection,
   roleLabel,
@@ -5717,15 +5718,16 @@ function renderInventory() {
               <label>Type de mouvement</label>
               <select id="adj-type" data-field="movementType">
                 <option value="production_in">Entrée production (+)</option>
-                <option value="adjustment">Ajustement inventaire (+/-)</option>
+                <option value="adjustment">Inventaire : quantité comptée</option>
                 <option value="loss">Perte / Casse (-)</option>
               </select>
             </div>
             <div class="field">
-              <label>Quantité delta</label>
-              <input id="adj-qty" data-field="quantityDelta quantity" type="number" step="0.001" required data-nonzero placeholder="Ex: 10 ou -2" />
+              <label for="adj-qty" id="adj-qty-label">Quantité</label>
+              <input id="adj-qty" data-field="quantityDelta quantity" type="number" step="0.001" required data-nonzero placeholder="Ex : 10" />
             </div>
           </div>
+          <p id="adj-count-info" class="muted-text" style="margin:0;font-size:13px;" hidden></p>
           <div class="field">
             <label>Justification obligatoire</label>
             <input id="adj-notes" data-field="notes reason" required minlength="2" placeholder="Ex: Cuisson matin ou perte service" />
@@ -5864,23 +5866,73 @@ function bindInventory() {
     renderRoute();
   });
 
-  document.getElementById('inv-adjust-form')?.addEventListener('submit', async (e) => {
+  // Lot D (D2) : inventaire par « Quantité comptée » ; l'écart est affiché pendant la saisie et
+  // recalculé par le serveur au moment de l'enregistrement.
+  const adjType = document.getElementById('adj-type');
+  const adjQty = document.getElementById('adj-qty');
+  const adjProduct = document.getElementById('adj-product');
+  const stockOf = (productId) => {
+    const lv = (state.levels || []).find((l) => l.product_id === productId);
+    const p = state.products.find((x) => x.id === productId);
+    return { qty: Number(lv ? lv.current_quantity : p?.current_stock || 0), unit: unitLabel(lv?.unit || p?.unit || '') };
+  };
+  const syncAdjForm = () => {
+    if (!adjType || !adjQty) return;
+    const counting = adjType.value === 'adjustment';
+    const label = document.getElementById('adj-qty-label');
+    const info = document.getElementById('adj-count-info');
+    if (label) label.textContent = counting ? 'Quantité comptée' : adjType.value === 'loss' ? 'Quantité perdue' : 'Quantité';
+    adjQty.dataset.field = counting ? 'countedQuantity' : 'quantityDelta quantity';
+    adjQty.min = counting ? '0' : '';
+    if (counting) adjQty.removeAttribute('data-nonzero');
+    else adjQty.setAttribute('data-nonzero', '');
+    adjQty.placeholder = counting ? 'Ce que vous avez compté' : 'Ex : 10';
+    if (!info) return;
+    if (!counting || !adjProduct?.value) {
+      info.hidden = true;
+      return;
+    }
+    const { qty, unit } = stockOf(adjProduct.value);
+    const typed = adjQty.value === '' ? null : parseFloat(adjQty.value);
+    let diff = '';
+    if (typed !== null && Number.isFinite(typed)) {
+      const d = Math.round((typed - qty) * 1000) / 1000;
+      diff = d === 0
+        ? ' · Écart : aucun'
+        : ` · Écart : <strong style="color:${d < 0 ? 'var(--danger)' : '#059669'};">${d > 0 ? '+' : ''}${esc(fmtQty(d))} ${esc(unit)}</strong>`;
+    }
+    info.innerHTML = `En stock selon le logiciel : <strong>${esc(fmtQty(qty))} ${esc(unit)}</strong>${diff}`;
+    info.hidden = false;
+  };
+  adjType?.addEventListener('change', syncAdjForm);
+  adjProduct?.addEventListener('change', syncAdjForm);
+  adjQty?.addEventListener('input', syncAdjForm);
+  syncAdjForm();
+
+  const adjForm = document.getElementById('inv-adjust-form');
+  adjForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try {
-      await apiFetch('/api/inventory/adjustments', {
+    await withFormSubmit(adjForm, async () => {
+      const counting = adjType?.value === 'adjustment';
+      const value = parseFloat(adjQty.value);
+      const res = await apiFetch('/api/inventory/adjustments', {
         method: 'POST',
         body: {
-          productId: document.getElementById('adj-product').value,
-          movementType: document.getElementById('adj-type').value,
-          quantityDelta: parseFloat(document.getElementById('adj-qty').value),
+          productId: adjProduct.value,
+          movementType: adjType.value,
+          ...(counting ? { countedQuantity: value } : { quantityDelta: value }),
           notes: document.getElementById('adj-notes').value,
         },
       });
-      showToast('Mouvement de stock enregistré', 'success');
+      if (counting && res.inventory) {
+        const { unit } = stockOf(adjProduct.value);
+        const d = Number(res.inventory.difference);
+        showToast(d === 0 ? 'Inventaire : le stock était déjà juste, aucun écart.' : `Inventaire enregistré : écart de ${d > 0 ? '+' : ''}${fmtQty(d)} ${unit}.`, 'success');
+      } else {
+        showToast('Mouvement de stock enregistré', 'success');
+      }
       await refreshAllData();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
+    });
   });
 }
 
@@ -5958,6 +6010,96 @@ function purchasePaymentsHtml(ap, cur) {
     </div>`;
 }
 
+/** Lot D (D2) : numéro WhatsApp d'un fournisseur ; un numéro local (9 chiffres) reçoit l'indicatif du pays. */
+function supplierWaDigits(phone) {
+  let d = cleanWaDigits(phone);
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.length === 9) d = phoneDial(state.company).replace('+', '') + d;
+  return d;
+}
+
+const MARKET_PURCHASE_LABEL = 'Achat au marché, sans fournisseur';
+
+/** Lot D (D2) : fournisseur d'un achat, avec son téléphone (touchez pour appeler). */
+function purchaseSupplierHtml(name, phone, block = false) {
+  if (!name) return `<span class="muted-text">${esc(MARKET_PURCHASE_LABEL)}</span>`;
+  const tel = phone ? `<a href="tel:${esc(String(phone).replace(/[^0-9+]/g, ''))}" style="white-space:nowrap;">${esc(phone)}</a>` : '';
+  if (block) return `${esc(name)}${tel ? `<div class="muted-text" style="font-size:12px;margin-top:2px;">Tél. ${tel}</div>` : ''}`;
+  return `<strong>${esc(name)}</strong>${tel ? ` · Tél. ${tel}` : ''}`;
+}
+
+/** Lot D (D2) : texte du bon de commande envoyé au fournisseur par WhatsApp. */
+function purchaseOrderText(ap, cur) {
+  const lines = (ap.items || []).map(
+    (it) => `- ${it.product_name} : ${fmtQty(it.quantity)} ${unitLabel(it.unit)} × ${fmtMoney(it.unit_cost, cur)} = ${fmtMoney(it.subtotal, cur)}`
+  );
+  return [
+    `*Bon de commande ${ap.reference}*`,
+    state.company?.name || '',
+    `Date : ${new Date(ap.purchased_at || Date.now()).toLocaleDateString('fr-FR')}`,
+    `Fournisseur : ${ap.supplier_name || MARKET_PURCHASE_LABEL}`,
+    '',
+    ...lines,
+    '',
+    `*Total : ${fmtMoney(ap.total_amount, cur)}*`,
+    ap.notes ? `Notes : ${ap.notes}` : '',
+    '',
+    'Merci de confirmer la commande et la date de livraison.',
+  ]
+    .filter((l, i, arr) => l !== '' || (arr[i - 1] !== '' && i > 0))
+    .join('\n');
+}
+
+/** Lot D (D2) : bon de commande en page propre (à l'écran, à l'impression et en PDF). */
+function purchaseOrderSheetHtml(ap, cur) {
+  return `<div class="po-sheet">
+    <div class="po-head">
+      <div><div class="po-company">${esc(state.company?.name || '')}</div><div class="po-title">Bon de commande</div></div>
+      <div class="po-meta"><div><strong>${esc(ap.reference)}</strong></div><div>${esc(new Date(ap.purchased_at || Date.now()).toLocaleDateString('fr-FR'))}</div></div>
+    </div>
+    <p class="po-supplier">Fournisseur : <strong>${esc(ap.supplier_name || MARKET_PURCHASE_LABEL)}</strong>${ap.supplier_phone ? ` · Tél. ${esc(ap.supplier_phone)}` : ''}</p>
+    <table class="po-table">
+      <thead><tr><th>Produit</th><th>Quantité</th><th>Prix unitaire</th><th>Total</th></tr></thead>
+      <tbody>${(ap.items || []).map((it) => `<tr><td>${esc(it.product_name)}</td><td>${esc(fmtQty(it.quantity))} ${esc(unitLabel(it.unit))}</td><td>${esc(fmtMoney(it.unit_cost, cur))}</td><td>${esc(fmtMoney(it.subtotal, cur))}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="3">Total</td><td>${esc(fmtMoney(ap.total_amount, cur))}</td></tr></tfoot>
+    </table>
+    ${ap.notes ? `<p class="po-notes">Notes : ${esc(ap.notes)}</p>` : ''}
+  </div>`;
+}
+
+function printPurchaseOrder(ap) {
+  let area = document.getElementById('purchase-print-area');
+  if (!area) {
+    area = document.createElement('div');
+    area.id = 'purchase-print-area';
+    document.body.appendChild(area);
+  }
+  area.innerHTML = purchaseOrderSheetHtml(ap, CURRENCY());
+  document.body.classList.add('printing-purchase');
+  const done = () => {
+    document.body.classList.remove('printing-purchase');
+    window.removeEventListener('afterprint', done);
+  };
+  window.addEventListener('afterprint', done);
+  window.print();
+}
+
+function openPurchaseOrder(ap) {
+  const cur = CURRENCY();
+  const digits = ap.supplier_phone ? supplierWaDigits(ap.supplier_phone) : '';
+  const wa = `https://wa.me/${digits}?text=${encodeURIComponent(purchaseOrderText(ap, cur))}`;
+  openModal(
+    `Bon de commande ${ap.reference}`,
+    `${purchaseOrderSheetHtml(ap, cur)}
+    ${digits ? '' : '<p class="muted-text" style="font-size:12.5px;margin:10px 0 0;">Pas de numéro de fournisseur : choisissez le contact dans WhatsApp.</p>'}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:14px;">
+      <button type="button" id="btn-po-print" class="btn btn-outline">Imprimer / Enregistrer en PDF</button>
+      <a id="btn-po-whatsapp" class="btn btn-whatsapp" style="text-decoration:none;" href="${esc(wa)}" target="_blank" rel="noopener">Envoyer par WhatsApp</a>
+    </div>`
+  );
+  document.getElementById('btn-po-print')?.addEventListener('click', () => printPurchaseOrder(ap));
+}
+
 function renderPurchases() {
   const cur = CURRENCY();
   const sub = state.subtabs.purchases;
@@ -5981,11 +6123,13 @@ function renderPurchases() {
                       <input id="purch-ref" data-field="reference" required value="${esc(state.draftPurchaseRef)}" />
                     </div>
                     <div class="field">
-                      <label>Fournisseur</label>
-                      <select id="purch-sup" data-field="supplierId">
-                        <option value="">Optionnel...</option>
+                      <label for="purch-sup">Fournisseur</label>
+                      <select id="purch-sup" data-field="supplierId" required data-required-message="Choisissez le fournisseur, ou « Achat au marché, sans fournisseur ».">
+                        <option value="">Choisir le fournisseur…</option>
+                        <option value="__market">${esc(MARKET_PURCHASE_LABEL)}</option>
                         ${state.suppliers.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}
                       </select>
+                      <p id="purch-sup-phone" class="muted-text" style="font-size:12.5px;margin:4px 0 0;">${state.suppliers.length ? '' : 'Aucun fournisseur enregistré : ajoutez-le dans l’onglet « Fournisseurs », ou choisissez « Achat au marché ».'}</p>
                     </div>
                   </div>
                   <div class="field">
@@ -6008,7 +6152,7 @@ function renderPurchases() {
           .map(
             (p) => `<tr>
                                   <td data-label="Référence" class="mono"><strong>${esc(p.reference)}</strong></td>
-                                  <td data-label="Fournisseur">${esc(p.supplier_name || '—')}</td>
+                                  <td data-label="Fournisseur">${purchaseSupplierHtml(p.supplier_name, p.supplier_phone, true)}</td>
                                   <td data-label="Total"><span class="mono">${esc(fmtMoney(p.total_amount, cur))}</span>${p.remaining_amount === null || p.remaining_amount === undefined ? '' : `<div style="font-size:12px;margin-top:2px;">${Number(p.remaining_amount) > 0 ? 'Reste : ' : ''}${purchaseRemainingHtml(p, cur)}</div>`}</td>
                                   <td data-label="Statut">${statusBadge(p.status)}</td>
                                   <td data-label="Action"><button class="btn btn-outline btn-sm" data-open-purch="${esc(p.id)}" type="button">Gérer</button></td>
@@ -6030,10 +6174,10 @@ function renderPurchases() {
               ${!ap
         ? '<p class="muted-text">Sélectionnez ou créez une commande pour y ajouter des articles et la réceptionner (calcul du PMP).</p>'
         : `
-                    <p class="muted-text" style="margin-bottom:12px;">Fournisseur : <strong>${esc(ap.supplier_name || 'Non spécifié')}</strong> • Total : <strong class="mono">${esc(fmtMoney(ap.total_amount, cur))}</strong>${Number(ap.paid_amount || 0) > 0 || ap.status === 'received' ? ` • Reste à payer : ${purchaseRemainingHtml(ap, cur)}` : ''}</p>
+                    <p class="muted-text" style="margin-bottom:12px;">Fournisseur : ${purchaseSupplierHtml(ap.supplier_name, ap.supplier_phone)} • Total : <strong class="mono">${esc(fmtMoney(ap.total_amount, cur))}</strong>${Number(ap.paid_amount || 0) > 0 || ap.status === 'received' ? ` • Reste à payer : ${purchaseRemainingHtml(ap, cur)}` : ''}</p>
                     <div class="table-wrap" style="margin-bottom:14px;">
                       <table class="responsive-table">
-                        <thead><tr><th>Produit</th><th>Qté</th><th>Coût unit.</th><th>Sous-total</th><th></th></tr></thead>
+                        <thead><tr><th>Produit</th><th>Qté</th><th>Prix unitaire</th><th>Sous-total</th><th></th></tr></thead>
                         <tbody>
                           ${(ap.items || []).length === 0
           ? '<tr><td colspan="5" class="muted-text">Aucune ligne ajoutée.</td></tr>'
@@ -6042,10 +6186,10 @@ function renderPurchases() {
               (it) => `<tr>
                                       <td data-label="Produit"><strong>${esc(it.product_name)}</strong>${purchaseItemTypeHtml(it)}</td>
                                       <td data-label="Qté" class="mono">${esc(fmtQty(it.quantity))} ${esc(unitLabel(it.unit))}</td>
-                                      <td data-label="Coût unit." class="mono">${esc(fmtMoney(it.unit_cost, cur))}</td>
+                                      <td data-label="Prix unitaire" class="mono">${esc(fmtMoney(it.unit_cost, cur))}</td>
                                       <td data-label="Sous-total" class="mono">${esc(fmtMoney(it.subtotal, cur))}</td>
-                                      <td data-label="Action">${ap.status === 'ordered' || ap.status === 'draft'
-                  ? `<button class="btn btn-danger btn-sm" data-del-purch-item="${esc(it.id)}" type="button">&times;</button>`
+                                      <td data-label="Action">${(ap.status === 'ordered' || ap.status === 'draft') && can('purchases:write')
+                  ? `<div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-outline btn-sm" data-edit-purch-item="${esc(it.id)}" type="button">Modifier</button><button class="btn btn-danger btn-sm" data-del-purch-item="${esc(it.id)}" type="button">Supprimer</button></div>`
                   : '—'
                 }</td>
                                     </tr>`
@@ -6056,6 +6200,9 @@ function renderPurchases() {
                       </table>
                     </div>
 
+                    ${ap.status !== 'cancelled' && (ap.items || []).length > 0
+          ? '<div style="margin-bottom:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;"><button type="button" id="btn-purchase-order" class="btn btn-outline">Bon de commande</button><span class="muted-text" style="font-size:12.5px;">À envoyer par WhatsApp, imprimer ou enregistrer en PDF</span></div>'
+          : ''}
                     ${ap.status === 'ordered' || ap.status === 'draft'
           ? `<form id="purch-add-item-form" class="form-stack" style="margin-bottom:14px;">
                             <div class="field">
@@ -6067,7 +6214,7 @@ function renderPurchases() {
                             </div>
                             <div class="field-row">
                               <div class="field"><label>Quantité</label><input id="purch-item-qty" data-field="quantity" type="number" step="0.001" min="0.001" required /></div>
-                              <div class="field"><label>Prix unitaire HT</label><input id="purch-item-cost" data-field="unitCost" type="number" step="0.01" min="0" required /></div>
+                              <div class="field"><label>Prix unitaire</label><input id="purch-item-cost" data-field="unitCost" type="number" step="0.01" min="0" required /></div>
                             </div>
                             <button type="submit" class="btn btn-outline">+ Ajouter ligne</button>
                           </form>
@@ -6159,14 +6306,24 @@ function bindPurchases() {
     }
   });
 
-  document.getElementById('purchase-create-form')?.addEventListener('submit', async (e) => {
+  const purchSup = document.getElementById('purch-sup');
+  purchSup?.addEventListener('change', () => {
+    const hint = document.getElementById('purch-sup-phone');
+    if (!hint) return;
+    const sup = state.suppliers.find((s) => s.id === purchSup.value);
+    hint.innerHTML = sup
+      ? (sup.phone ? `Tél. <a href="tel:${esc(String(sup.phone).replace(/[^0-9+]/g, ''))}">${esc(sup.phone)}</a>` : 'Pas de téléphone enregistré pour ce fournisseur.')
+      : '';
+  });
+  const purchForm = document.getElementById('purchase-create-form');
+  purchForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try {
+    await withFormSubmit(purchForm, async () => {
       const supId = document.getElementById('purch-sup').value;
       const res = await apiFetch('/api/purchases', {
         method: 'POST',
         body: {
-          supplierId: supId || undefined,
+          ...(supId === '__market' ? { withoutSupplier: true } : { supplierId: supId || undefined }),
           reference: document.getElementById('purch-ref').value,
           notes: document.getElementById('purch-notes').value || undefined,
         },
@@ -6175,9 +6332,7 @@ function bindPurchases() {
       state.draftPurchaseRef = `ACH-${Date.now().toString().slice(-5)}`;
       showToast('Commande créée', 'success');
       await refreshAllData();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
+    });
   });
 
   document.querySelectorAll('[data-edit-supplier]').forEach((btn) => {
@@ -6284,6 +6439,50 @@ function bindPurchases() {
     } catch (err) {
       showToast(err.message, 'error');
     }
+  });
+
+  document.getElementById('btn-purchase-order')?.addEventListener('click', () => {
+    if (state.activePurchase) openPurchaseOrder(state.activePurchase);
+  });
+
+  // Lot D (D2) : une ligne se corrige (quantité, prix unitaire) tant que l'achat n'est pas réceptionné.
+  document.querySelectorAll('[data-edit-purch-item]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ap = state.activePurchase;
+      const it = (ap?.items || []).find((x) => x.id === btn.dataset.editPurchItem);
+      if (!it) return;
+      const cur = CURRENCY();
+      openModal(
+        `Modifier la ligne • ${it.product_name}`,
+        `<form id="purch-item-edit-form" class="form-stack">
+          <div class="field-row">
+            <div class="field"><label for="pie-qty">Quantité (${esc(unitLabel(it.unit))})</label><input id="pie-qty" data-field="quantity" type="number" step="0.001" min="0.001" required value="${esc(Number(it.quantity))}" /></div>
+            <div class="field"><label for="pie-cost">Prix unitaire (${esc(currencyLabel(cur))})</label><input id="pie-cost" data-field="unitCost" type="number" step="0.01" min="0" required value="${esc(Number(it.unit_cost))}" /></div>
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" id="btn-pie-cancel" class="btn btn-outline">Annuler</button>
+            <button type="submit" class="btn btn-primary">Enregistrer</button>
+          </div>
+        </form>`
+      );
+      document.getElementById('btn-pie-cancel')?.addEventListener('click', closeModal);
+      const form = document.getElementById('purch-item-edit-form');
+      form?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await withFormSubmit(form, async () => {
+          await apiFetch(`/api/purchases/${ap.id}/items/${it.id}`, {
+            method: 'PUT',
+            body: {
+              quantity: parseFloat(document.getElementById('pie-qty').value),
+              unitCost: parseFloat(document.getElementById('pie-cost').value),
+            },
+          });
+          closeModal();
+          showToast('Ligne modifiée', 'success');
+          await refreshAllData();
+        });
+      });
+    });
   });
 
   document.querySelectorAll('[data-del-purch-item]').forEach((btn) => {
