@@ -2465,6 +2465,27 @@ html.rg-reduce-motion .m-halo::after { display: none; }
   .update-banner { left: 12px; right: 12px; transform: none; justify-content: space-between; }
 }
 #recipe-print-area { display: none; }
+/* Lot D (D2) : bon de commande fournisseur (fenêtre, impression, PDF). */
+.po-sheet { color: var(--text-main, #0f172a); }
+.po-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 10px; }
+.po-company { font-size: 13px; color: #475569; }
+.po-title { font-size: 20px; font-weight: 700; }
+.po-meta { text-align: right; font-size: 13px; }
+.po-supplier { margin: 0 0 10px; font-size: 14px; overflow-wrap: anywhere; }
+.po-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.po-table th, .po-table td { text-align: left; padding: 6px 4px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+.po-table th:nth-child(n+2), .po-table td:nth-child(n+2) { text-align: right; white-space: nowrap; }
+.po-table tfoot td { font-weight: 700; border-top: 2px solid #0f172a; border-bottom: none; }
+.po-notes { margin: 10px 0 0; font-size: 13px; }
+@media (max-width: 420px) { .po-table { font-size: 12px; } .po-table th, .po-table td { padding: 5px 2px; } }
+#purchase-print-area { display: none; }
+@media print {
+  body.printing-purchase { background: #fff !important; }
+  body.printing-purchase > *:not(#purchase-print-area) { display: none !important; }
+  body.printing-purchase #purchase-print-area { display: block !important; padding: 16px; color: #000; }
+  body.printing-purchase #purchase-print-area,
+  body.printing-purchase #purchase-print-area * { visibility: visible !important; }
+}
 @media print {
   body.printing-recipe > *:not(#recipe-print-area) { display: none !important; }
   body.printing-recipe #recipe-print-area { display: block !important; padding: 16px; color: #000; }

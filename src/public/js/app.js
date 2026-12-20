@@ -6,6 +6,7 @@ import {
   fmtMoney,
   fmtQty,
   getToken,
+  phoneDial,
   phoneExample,
   probeServerConnection,
   roleLabel,
@@ -5958,6 +5959,14 @@ function purchasePaymentsHtml(ap, cur) {
     </div>`;
 }
 
+/** Lot D (D2) : numéro WhatsApp d'un fournisseur ; un numéro local (9 chiffres) reçoit l'indicatif du pays. */
+function supplierWaDigits(phone) {
+  let d = cleanWaDigits(phone);
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.length === 9) d = phoneDial(state.company).replace('+', '') + d;
+  return d;
+}
+
 const MARKET_PURCHASE_LABEL = 'Achat au marché, sans fournisseur';
 
 /** Lot D (D2) : fournisseur d'un achat, avec son téléphone (touchez pour appeler). */
@@ -5966,6 +5975,78 @@ function purchaseSupplierHtml(name, phone, block = false) {
   const tel = phone ? `<a href="tel:${esc(String(phone).replace(/[^0-9+]/g, ''))}" style="white-space:nowrap;">${esc(phone)}</a>` : '';
   if (block) return `${esc(name)}${tel ? `<div class="muted-text" style="font-size:12px;margin-top:2px;">Tél. ${tel}</div>` : ''}`;
   return `<strong>${esc(name)}</strong>${tel ? ` · Tél. ${tel}` : ''}`;
+}
+
+/** Lot D (D2) : texte du bon de commande envoyé au fournisseur par WhatsApp. */
+function purchaseOrderText(ap, cur) {
+  const lines = (ap.items || []).map(
+    (it) => `- ${it.product_name} : ${fmtQty(it.quantity)} ${unitLabel(it.unit)} × ${fmtMoney(it.unit_cost, cur)} = ${fmtMoney(it.subtotal, cur)}`
+  );
+  return [
+    `*Bon de commande ${ap.reference}*`,
+    state.company?.name || '',
+    `Date : ${new Date(ap.purchased_at || Date.now()).toLocaleDateString('fr-FR')}`,
+    `Fournisseur : ${ap.supplier_name || MARKET_PURCHASE_LABEL}`,
+    '',
+    ...lines,
+    '',
+    `*Total : ${fmtMoney(ap.total_amount, cur)}*`,
+    ap.notes ? `Notes : ${ap.notes}` : '',
+    '',
+    'Merci de confirmer la commande et la date de livraison.',
+  ]
+    .filter((l, i, arr) => l !== '' || (arr[i - 1] !== '' && i > 0))
+    .join('\n');
+}
+
+/** Lot D (D2) : bon de commande en page propre (à l'écran, à l'impression et en PDF). */
+function purchaseOrderSheetHtml(ap, cur) {
+  return `<div class="po-sheet">
+    <div class="po-head">
+      <div><div class="po-company">${esc(state.company?.name || '')}</div><div class="po-title">Bon de commande</div></div>
+      <div class="po-meta"><div><strong>${esc(ap.reference)}</strong></div><div>${esc(new Date(ap.purchased_at || Date.now()).toLocaleDateString('fr-FR'))}</div></div>
+    </div>
+    <p class="po-supplier">Fournisseur : <strong>${esc(ap.supplier_name || MARKET_PURCHASE_LABEL)}</strong>${ap.supplier_phone ? ` · Tél. ${esc(ap.supplier_phone)}` : ''}</p>
+    <table class="po-table">
+      <thead><tr><th>Produit</th><th>Quantité</th><th>Prix unitaire</th><th>Total</th></tr></thead>
+      <tbody>${(ap.items || []).map((it) => `<tr><td>${esc(it.product_name)}</td><td>${esc(fmtQty(it.quantity))} ${esc(unitLabel(it.unit))}</td><td>${esc(fmtMoney(it.unit_cost, cur))}</td><td>${esc(fmtMoney(it.subtotal, cur))}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="3">Total</td><td>${esc(fmtMoney(ap.total_amount, cur))}</td></tr></tfoot>
+    </table>
+    ${ap.notes ? `<p class="po-notes">Notes : ${esc(ap.notes)}</p>` : ''}
+  </div>`;
+}
+
+function printPurchaseOrder(ap) {
+  let area = document.getElementById('purchase-print-area');
+  if (!area) {
+    area = document.createElement('div');
+    area.id = 'purchase-print-area';
+    document.body.appendChild(area);
+  }
+  area.innerHTML = purchaseOrderSheetHtml(ap, CURRENCY());
+  document.body.classList.add('printing-purchase');
+  const done = () => {
+    document.body.classList.remove('printing-purchase');
+    window.removeEventListener('afterprint', done);
+  };
+  window.addEventListener('afterprint', done);
+  window.print();
+}
+
+function openPurchaseOrder(ap) {
+  const cur = CURRENCY();
+  const digits = ap.supplier_phone ? supplierWaDigits(ap.supplier_phone) : '';
+  const wa = `https://wa.me/${digits}?text=${encodeURIComponent(purchaseOrderText(ap, cur))}`;
+  openModal(
+    `Bon de commande ${ap.reference}`,
+    `${purchaseOrderSheetHtml(ap, cur)}
+    ${digits ? '' : '<p class="muted-text" style="font-size:12.5px;margin:10px 0 0;">Pas de numéro de fournisseur : choisissez le contact dans WhatsApp.</p>'}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:14px;">
+      <button type="button" id="btn-po-print" class="btn btn-outline">Imprimer / Enregistrer en PDF</button>
+      <a id="btn-po-whatsapp" class="btn btn-whatsapp" style="text-decoration:none;" href="${esc(wa)}" target="_blank" rel="noopener">Envoyer par WhatsApp</a>
+    </div>`
+  );
+  document.getElementById('btn-po-print')?.addEventListener('click', () => printPurchaseOrder(ap));
 }
 
 function renderPurchases() {
@@ -6068,6 +6149,9 @@ function renderPurchases() {
                       </table>
                     </div>
 
+                    ${ap.status !== 'cancelled' && (ap.items || []).length > 0
+          ? '<div style="margin-bottom:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;"><button type="button" id="btn-purchase-order" class="btn btn-outline">Bon de commande</button><span class="muted-text" style="font-size:12.5px;">À envoyer par WhatsApp, imprimer ou enregistrer en PDF</span></div>'
+          : ''}
                     ${ap.status === 'ordered' || ap.status === 'draft'
           ? `<form id="purch-add-item-form" class="form-stack" style="margin-bottom:14px;">
                             <div class="field">
@@ -6304,6 +6388,10 @@ function bindPurchases() {
     } catch (err) {
       showToast(err.message, 'error');
     }
+  });
+
+  document.getElementById('btn-purchase-order')?.addEventListener('click', () => {
+    if (state.activePurchase) openPurchaseOrder(state.activePurchase);
   });
 
   // Lot D (D2) : une ligne se corrige (quantité, prix unitaire) tant que l'achat n'est pas réceptionné.
