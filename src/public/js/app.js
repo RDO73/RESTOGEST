@@ -5958,6 +5958,16 @@ function purchasePaymentsHtml(ap, cur) {
     </div>`;
 }
 
+const MARKET_PURCHASE_LABEL = 'Achat au marché, sans fournisseur';
+
+/** Lot D (D2) : fournisseur d'un achat, avec son téléphone (touchez pour appeler). */
+function purchaseSupplierHtml(name, phone, block = false) {
+  if (!name) return `<span class="muted-text">${esc(MARKET_PURCHASE_LABEL)}</span>`;
+  const tel = phone ? `<a href="tel:${esc(String(phone).replace(/[^0-9+]/g, ''))}" style="white-space:nowrap;">${esc(phone)}</a>` : '';
+  if (block) return `${esc(name)}${tel ? `<div class="muted-text" style="font-size:12px;margin-top:2px;">Tél. ${tel}</div>` : ''}`;
+  return `<strong>${esc(name)}</strong>${tel ? ` · Tél. ${tel}` : ''}`;
+}
+
 function renderPurchases() {
   const cur = CURRENCY();
   const sub = state.subtabs.purchases;
@@ -5981,11 +5991,13 @@ function renderPurchases() {
                       <input id="purch-ref" data-field="reference" required value="${esc(state.draftPurchaseRef)}" />
                     </div>
                     <div class="field">
-                      <label>Fournisseur</label>
-                      <select id="purch-sup" data-field="supplierId">
-                        <option value="">Optionnel...</option>
+                      <label for="purch-sup">Fournisseur</label>
+                      <select id="purch-sup" data-field="supplierId" required data-required-message="Choisissez le fournisseur, ou « Achat au marché, sans fournisseur ».">
+                        <option value="">Choisir le fournisseur…</option>
+                        <option value="__market">${esc(MARKET_PURCHASE_LABEL)}</option>
                         ${state.suppliers.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}
                       </select>
+                      <p id="purch-sup-phone" class="muted-text" style="font-size:12.5px;margin:4px 0 0;">${state.suppliers.length ? '' : 'Aucun fournisseur enregistré : ajoutez-le dans l’onglet « Fournisseurs », ou choisissez « Achat au marché ».'}</p>
                     </div>
                   </div>
                   <div class="field">
@@ -6008,7 +6020,7 @@ function renderPurchases() {
           .map(
             (p) => `<tr>
                                   <td data-label="Référence" class="mono"><strong>${esc(p.reference)}</strong></td>
-                                  <td data-label="Fournisseur">${esc(p.supplier_name || '—')}</td>
+                                  <td data-label="Fournisseur">${purchaseSupplierHtml(p.supplier_name, p.supplier_phone, true)}</td>
                                   <td data-label="Total"><span class="mono">${esc(fmtMoney(p.total_amount, cur))}</span>${p.remaining_amount === null || p.remaining_amount === undefined ? '' : `<div style="font-size:12px;margin-top:2px;">${Number(p.remaining_amount) > 0 ? 'Reste : ' : ''}${purchaseRemainingHtml(p, cur)}</div>`}</td>
                                   <td data-label="Statut">${statusBadge(p.status)}</td>
                                   <td data-label="Action"><button class="btn btn-outline btn-sm" data-open-purch="${esc(p.id)}" type="button">Gérer</button></td>
@@ -6030,7 +6042,7 @@ function renderPurchases() {
               ${!ap
         ? '<p class="muted-text">Sélectionnez ou créez une commande pour y ajouter des articles et la réceptionner (calcul du PMP).</p>'
         : `
-                    <p class="muted-text" style="margin-bottom:12px;">Fournisseur : <strong>${esc(ap.supplier_name || 'Non spécifié')}</strong> • Total : <strong class="mono">${esc(fmtMoney(ap.total_amount, cur))}</strong>${Number(ap.paid_amount || 0) > 0 || ap.status === 'received' ? ` • Reste à payer : ${purchaseRemainingHtml(ap, cur)}` : ''}</p>
+                    <p class="muted-text" style="margin-bottom:12px;">Fournisseur : ${purchaseSupplierHtml(ap.supplier_name, ap.supplier_phone)} • Total : <strong class="mono">${esc(fmtMoney(ap.total_amount, cur))}</strong>${Number(ap.paid_amount || 0) > 0 || ap.status === 'received' ? ` • Reste à payer : ${purchaseRemainingHtml(ap, cur)}` : ''}</p>
                     <div class="table-wrap" style="margin-bottom:14px;">
                       <table class="responsive-table">
                         <thead><tr><th>Produit</th><th>Qté</th><th>Coût unit.</th><th>Sous-total</th><th></th></tr></thead>
@@ -6159,14 +6171,24 @@ function bindPurchases() {
     }
   });
 
-  document.getElementById('purchase-create-form')?.addEventListener('submit', async (e) => {
+  const purchSup = document.getElementById('purch-sup');
+  purchSup?.addEventListener('change', () => {
+    const hint = document.getElementById('purch-sup-phone');
+    if (!hint) return;
+    const sup = state.suppliers.find((s) => s.id === purchSup.value);
+    hint.innerHTML = sup
+      ? (sup.phone ? `Tél. <a href="tel:${esc(String(sup.phone).replace(/[^0-9+]/g, ''))}">${esc(sup.phone)}</a>` : 'Pas de téléphone enregistré pour ce fournisseur.')
+      : '';
+  });
+  const purchForm = document.getElementById('purchase-create-form');
+  purchForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try {
+    await withFormSubmit(purchForm, async () => {
       const supId = document.getElementById('purch-sup').value;
       const res = await apiFetch('/api/purchases', {
         method: 'POST',
         body: {
-          supplierId: supId || undefined,
+          ...(supId === '__market' ? { withoutSupplier: true } : { supplierId: supId || undefined }),
           reference: document.getElementById('purch-ref').value,
           notes: document.getElementById('purch-notes').value || undefined,
         },
@@ -6175,9 +6197,7 @@ function bindPurchases() {
       state.draftPurchaseRef = `ACH-${Date.now().toString().slice(-5)}`;
       showToast('Commande créée', 'success');
       await refreshAllData();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
+    });
   });
 
   document.querySelectorAll('[data-edit-supplier]').forEach((btn) => {

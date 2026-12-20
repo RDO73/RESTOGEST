@@ -201,7 +201,7 @@ describe.each(['SN', 'GN'] as const)('CALCUL — Reste après dépenses (%s)', (
     expect(await remainingOf(t)).toBe(base + 2 * t.price - 1000 * t.k);
 
     // Achat payé en espèces : compté, comme dans la carte « Dépenses ».
-    const p = await api('/api/purchases', { method: 'POST', token: t.owner, body: { reference: `ACH-D1-${country}-${Date.now()}` } });
+    const p = await api('/api/purchases', { method: 'POST', token: t.owner, body: { reference: `ACH-D1-${country}-${Date.now()}`, withoutSupplier: true } });
     expect(p.status, JSON.stringify(p.body)).toBe(201);
     const item = await api(`/api/purchases/${p.body.data.id}/items`, { method: 'POST', token: t.owner, body: { productId: t.rawId, quantity: 2, unitCost: 500 * t.k } });
     expect(item.status, JSON.stringify(item.body)).toBe(201);

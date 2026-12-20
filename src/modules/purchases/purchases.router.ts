@@ -12,6 +12,8 @@ import { CASH_CLOSED_MESSAGE, drawerRefusalMessage, lockDrawerAndReadCash } from
 
 export const purchasesRouter = Router();
 
+export const SUPPLIER_REQUIRED_MESSAGE = 'Choisissez le fournisseur, ou « Achat au marché, sans fournisseur ».';
+
 function createHttpError(
   statusCode: number,
   message: string,
@@ -393,12 +395,24 @@ purchasesRouter.post('/', guard.perm('purchases:write'), async (req, res, next) 
   try {
     const schema = z.object({
       supplierId: z.string().uuid().optional(),
+      // Lot D (D2) : sans fournisseur, seulement par un choix exprès « Achat au marché, sans fournisseur ».
+      withoutSupplier: z.boolean().optional(),
       reference: z.string().min(1).max(100),
       notes: z.string().optional(),
     });
     const data = schema.parse(req.body);
+    if (!data.supplierId && data.withoutSupplier !== true) {
+      throw createHttpError(400, SUPPLIER_REQUIRED_MESSAGE, 'SUPPLIER_REQUIRED', 'supplierId');
+    }
+    if (data.supplierId && data.withoutSupplier === true) {
+      throw createHttpError(400, 'Choisissez un fournisseur ou « Achat au marché, sans fournisseur », pas les deux.', 'SUPPLIER_CONFLICT', 'supplierId');
+    }
 
     const purchase = await withTenantContext(req.auth!, async (client) => {
+      if (data.supplierId) {
+        const sup = await client.query(`SELECT 1 FROM public.suppliers WHERE id = $1`, [data.supplierId]);
+        if (sup.rows.length === 0) throw createHttpError(400, 'Ce fournisseur n’existe plus. Choisissez-en un autre.', 'SUPPLIER_NOT_FOUND', 'supplierId');
+      }
       const result = await client.query(
         `INSERT INTO public.purchases (company_id, user_id, supplier_id, reference, notes, status, total_amount)
          VALUES ($1, $2, $3, $4, $5, 'ordered', 0)

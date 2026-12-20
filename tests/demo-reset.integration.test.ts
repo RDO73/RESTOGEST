@@ -268,7 +268,7 @@ describe('Démo — réinitialisation fiable', () => {
     expect(open.length).toBe(1);
     const first = open[0];
     expect((await api('/api/cash/expenses', { method: 'POST', token, body: { category: 'Test', amount: 10000, description: 'Essai A' } })).status).toBe(201);
-    expect((await api('/api/purchases', { method: 'POST', token, body: { reference: `ACH-A-${Date.now()}` } })).status).toBe(201);
+    expect((await api('/api/purchases', { method: 'POST', token, body: { reference: `ACH-A-${Date.now()}`, withoutSupplier: true } })).status).toBe(201);
     await waitResetThrottle();
     let r = await api('/api/auth/demo/reset', { method: 'POST', token });
     expect(r.status).toBe(200);
