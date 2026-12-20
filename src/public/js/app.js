@@ -47,6 +47,10 @@ import {
   feasiblePortions,
   normalizeSearch,
   unitFor,
+  cleanIngredientName,
+  ingredientExactKey,
+  findSimilarIngredient,
+  ingredientSuggestions,
 } from './catalog-helpers.js';
 import { applyMotionPreference, mark, take, onEnter, setEntering, countUpAll, fadeIn, noteOrderChanges } from './motion.js';
 import {
@@ -4248,7 +4252,7 @@ function catalogCostCell(p, cur) {
   const rec = (state.recipes || []).find((r) => r.finished_product_id === p.id && r.is_active !== false);
   if (!rec) return '<span class="muted-text" title="Aucune fiche recette">—</span>';
   const c = recipeCost(rec, new Map(state.products.map((x) => [x.id, x])), cur);
-  if (c.status !== 'ok') return `<span class="muted-text" title="${c.status === 'incomplete' ? esc(`Coût incomplet : ${c.missing.join(', ')} sans prix d’achat`) : ''}">—</span>`;
+  if (c.status !== 'ok') return `<span class="muted-text" title="${c.status === 'incomplete' ? esc(`Coût incomplet : prix de ${c.missing.join(', ')} à renseigner`) : ''}">—</span>`;
   return `<span class="nowrap">${esc(fmtCost(c.perPortion, cur))}</span> <span class="muted-text nowrap">(recette)</span>`;
 }
 
@@ -4408,8 +4412,10 @@ function recipeCostHtml(r, cur) {
   const c = recipeCost(r, new Map(state.products.map((x) => [x.id, x])), cur);
   if (c.status === 'hidden') return '';
   if (c.status === 'incomplete') {
-    const names = c.missing.join(', ');
-    return `<p class="recipe-cost recipe-cost-incomplete">Coût incomplet : ${esc(names)} sans prix d’achat.</p>`;
+    // Lot D (D4) : jamais de fausse marge ; le prix arrive avec la première réception d'achat.
+    const quoted = c.missing.map((n) => `« ${n} »`);
+    const names = quoted.length > 1 ? `${quoted.slice(0, -1).join(', ')} et ${quoted[quoted.length - 1]}` : quoted[0];
+    return `<p class="recipe-cost recipe-cost-incomplete">Coût incomplet : prix de ${esc(names)} à renseigner.</p>`;
   }
   const parts = [`Coût par portion : <strong class="mono">${esc(fmtCost(c.perPortion, cur))}</strong>`];
   if (c.price !== null) {
@@ -4724,23 +4730,258 @@ function recipeIngredientOptions(dishId, selectedId = '') {
     .join('');
 }
 
-function addRecipeIngredientRow() {
-  const container = document.getElementById('recipe-ing-rows');
-  if (!container) return;
-  const row = document.createElement('div');
-  row.className = 'field-row recipe-ing-row';
-  row.innerHTML = `
-    <select class="ing-select input-inline" required>
-      <option value="">Ingrédient...</option>
-      ${recipeIngredientOptions(document.getElementById('rec-finished')?.value || '')}
-    </select>
-    <div style="display:flex;gap:6px;">
-      <input class="ing-qty input-inline" type="number" step="0.0001" min="0.0001" required placeholder="Qté requise" />
-      <button type="button" class="btn btn-danger btn-sm btn-rem-ing">&times;</button>
-    </div>
-  `;
-  row.querySelector('.btn-rem-ing').addEventListener('click', () => row.remove());
+// ---------------------------------------------------------------------------------------------
+// Lot D (D4) : ligne d'ingrédient écrite en texte (« Ex : Tomate »), comme « Étapes de préparation ».
+// Chaque ligne reste rattachée à un vrai article du stock :
+//  - nom connu (sans majuscules ni espaces en trop) ou suggestion choisie (« Oig » → « Oignon (kg) ») ;
+//  - nom proche : « Vouliez-vous dire Oignon ? » avant de créer quoi que ce soit ;
+//  - nom inconnu : nouvel ingrédient (matière première) créé à l'enregistrement, à 0 en stock, avec une
+//    unité obligatoire et un prix d'achat facultatif (visible seulement pour qui voit les coûts).
+// Le serveur refait les mêmes contrôles (src/modules/catalog/recipe-ingredients.ts).
+// ---------------------------------------------------------------------------------------------
+const NEW_INGREDIENT_UNITS = ['kg', 'g', 'L', 'cl', 'ml', 'pièce', 'botte', 'sachet', 'sac', 'boîte', 'bouteille', 'canette'];
+let ingRowSeq = 0;
+
+function ingredientCandidates(dishId) {
+  return state.products.filter((p) => isRecipeIngredientCandidate(p, dishId));
+}
+
+/**
+ * Ligne d'ingrédient. ingredientId : article déjà choisi (fiche existante) ; archivedName : article
+ * archivé encore présent dans la fiche (« à remplacer »).
+ */
+function recipeIngRowHtml({ ingredientId = '', name = '', qty = '', unit = '', archived = false } = {}) {
+  ingRowSeq += 1;
+  const id = `ing-${ingRowSeq}`;
+  const canCreate = can('catalog:write');
+  const showPrice = canCreate && canSeeCosts();
+  return `
+    <div class="recipe-ing-row${archived ? ' rec-ing-archived' : ''}" data-ing-row data-ingredient-id="${esc(ingredientId)}"${archived ? ' data-archived="1"' : ''}>
+      <div class="ing-line">
+        <div class="ing-name-wrap">
+          <input id="${id}-name" class="ing-name input-inline" type="text" autocomplete="off" spellcheck="false" maxlength="120"
+            placeholder="Ex : Tomate" value="${esc(name)}" required data-required-message="Écrivez le nom de l’ingrédient (ex : Tomate)."
+            role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${id}-list" aria-label="Ingrédient" />
+          <ul id="${id}-list" class="ing-suggest" role="listbox" hidden></ul>
+        </div>
+        <div class="ing-qty-wrap">
+          <input class="ing-qty input-inline" type="number" step="0.0001" min="0.0001" required placeholder="Qté" aria-label="Quantité" value="${esc(qty)}"
+            data-required-message="Indiquez la quantité." />
+          <span class="ing-unit-tag muted-text" aria-live="polite">${esc(unit ? unitLabel(unit) : '')}</span>
+          <button type="button" class="btn btn-danger btn-sm btn-rem-ing" aria-label="Retirer cet ingrédient" title="Retirer">&times;</button>
+        </div>
+      </div>
+      ${archived ? '<p class="ing-note ing-note-warn">Ingrédient archivé : remplacez-le, ou restaurez-le depuis « Produits archivés ».</p>' : ''}
+      <div class="ing-similar ing-note ing-note-warn" hidden>
+        <span class="ing-similar-text"></span>
+        <span class="ing-similar-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-ing-use-suggestion>Oui</button>
+          <button type="button" class="btn btn-outline btn-sm" data-ing-confirm-new>Non, c’est un autre produit</button>
+        </span>
+      </div>
+      <div class="ing-new" hidden>
+        ${canCreate
+          ? `<p class="ing-note">Nouvel ingrédient : il sera ajouté aux stocks à 0 à l’enregistrement.</p>
+            <div class="ing-new-fields">
+              <label class="ing-new-field"><span>Unité</span>
+                <select class="ing-new-unit input-inline" required data-required-message="Choisissez l’unité (kg, g, L, pièce…).">
+                  <option value="">Choisir…</option>
+                  ${NEW_INGREDIENT_UNITS.map((u) => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}
+                </select>
+              </label>
+              ${showPrice ? `<label class="ing-new-field"><span>Prix d’achat par unité (facultatif)</span>
+                <input class="ing-new-cost input-inline" type="number" min="0" step="any" inputmode="decimal" /></label>` : ''}
+            </div>`
+          : '<p class="ing-note ing-note-warn">Cet ingrédient n’existe pas dans le stock : choisissez-en un dans la liste, ou demandez au propriétaire de le créer.</p>'}
+      </div>
+    </div>`;
+}
+
+/** Met la ligne à jour d'après le nom écrit : article reconnu, nom proche ou nouvel ingrédient. */
+function refreshIngRowState(row, dishId) {
+  const nameEl = row.querySelector('.ing-name');
+  const name = cleanIngredientName(nameEl.value);
+  const similarBox = row.querySelector('.ing-similar');
+  const newBox = row.querySelector('.ing-new');
+  const tag = row.querySelector('.ing-unit-tag');
+  const bound = row.dataset.ingredientId ? state.products.find((p) => p.id === row.dataset.ingredientId) : null;
+  similarBox.hidden = true;
+  newBox.hidden = true;
+  // Article archivé encore dans la fiche : gardé tel quel tant qu'on ne le remplace pas.
+  if (row.dataset.archived === '1') return;
+  if (bound) {
+    tag.textContent = unitLabel(bound.unit);
+    return;
+  }
+  tag.textContent = '';
+  if (!name) return;
+  const cands = ingredientCandidates(dishId);
+  const exact = cands.find((p) => ingredientExactKey(p.name) === ingredientExactKey(name));
+  if (exact) {
+    row.dataset.ingredientId = exact.id;
+    tag.textContent = unitLabel(exact.unit);
+    return;
+  }
+  if (row.dataset.confirmedNew !== '1') {
+    const similar = findSimilarIngredient(name, cands);
+    if (similar) {
+      row.dataset.suggestionId = similar.id;
+      row.querySelector('.ing-similar-text').textContent = `Vouliez-vous dire « ${similar.name} » (${unitLabel(similar.unit)}) ?`;
+      similarBox.hidden = false;
+      return;
+    }
+  }
+  newBox.hidden = false;
+}
+
+function bindRecipeIngRow(row, getDishId) {
+  const nameEl = row.querySelector('.ing-name');
+  const list = row.querySelector('.ing-suggest');
+  let active = -1;
+  let items = [];
+  const closeList = () => {
+    list.hidden = true;
+    list.innerHTML = '';
+    nameEl.setAttribute('aria-expanded', 'false');
+    nameEl.removeAttribute('aria-activedescendant');
+    active = -1;
+  };
+  const choose = (p) => {
+    nameEl.value = p.name;
+    row.dataset.ingredientId = p.id;
+    delete row.dataset.archived;
+    delete row.dataset.confirmedNew;
+    row.querySelector('.ing-note-warn:not(.ing-similar)')?.remove();
+    row.classList.remove('rec-ing-archived');
+    closeList();
+    window.RestoFormErrors?.clearFieldError(nameEl);
+    refreshIngRowState(row, getDishId());
+    row.querySelector('.ing-qty')?.focus();
+  };
+  const paint = () => {
+    list.innerHTML = items
+      .map((p, i) => `<li id="${nameEl.id}-opt-${i}" role="option" class="${i === active ? 'is-active' : ''}" aria-selected="${i === active}" data-i="${i}">${esc(p.name)} <span class="muted-text">(${esc(unitLabel(p.unit))})</span></li>`)
+      .join('');
+    list.hidden = items.length === 0;
+    nameEl.setAttribute('aria-expanded', items.length ? 'true' : 'false');
+    if (active >= 0) nameEl.setAttribute('aria-activedescendant', `${nameEl.id}-opt-${active}`);
+    else nameEl.removeAttribute('aria-activedescendant');
+  };
+  nameEl.addEventListener('input', () => {
+    delete row.dataset.ingredientId;
+    delete row.dataset.archived;
+    delete row.dataset.confirmedNew;
+    delete row.dataset.suggestionId;
+    items = ingredientSuggestions(nameEl.value, ingredientCandidates(getDishId()));
+    active = -1;
+    paint();
+    refreshIngRowState(row, getDishId());
+  });
+  nameEl.addEventListener('keydown', (e) => {
+    if (list.hidden || !items.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); active = (active + 1) % items.length; paint(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); active = (active - 1 + items.length) % items.length; paint(); }
+    else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); choose(items[active]); }
+    else if (e.key === 'Escape') { closeList(); }
+  });
+  nameEl.addEventListener('blur', () => setTimeout(closeList, 150));
+  // mousedown (avant le blur) : le choix est pris même si la liste se ferme au même moment.
+  list.addEventListener('mousedown', (e) => {
+    const li = e.target.closest('li[data-i]');
+    if (!li) return;
+    e.preventDefault();
+    choose(items[Number(li.dataset.i)]);
+  });
+  row.querySelector('[data-ing-use-suggestion]')?.addEventListener('click', () => {
+    const p = state.products.find((x) => x.id === row.dataset.suggestionId);
+    if (p) choose(p);
+  });
+  row.querySelector('[data-ing-confirm-new]')?.addEventListener('click', () => {
+    row.dataset.confirmedNew = '1';
+    refreshIngRowState(row, getDishId());
+    row.querySelector('.ing-new-unit')?.focus();
+  });
+  row.querySelector('.btn-rem-ing')?.addEventListener('click', () => row.remove());
+  refreshIngRowState(row, getDishId());
+}
+
+function appendRecipeIngRow(container, getDishId, opts) {
+  if (!container) return null;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = recipeIngRowHtml(opts);
+  const row = tmp.firstElementChild;
   container.appendChild(row);
+  bindRecipeIngRow(row, getDishId);
+  return row;
+}
+
+/**
+ * Lignes → corps envoyé au serveur ; null si une ligne attend une réponse (« Vouliez-vous dire… ? »).
+ * Chaque case reçoit son nom de champ (ingredients.N.name…) pour que les refus du serveur s'affichent
+ * sous la bonne ligne.
+ */
+function collectRecipeIngRows(container) {
+  const rows = [...container.querySelectorAll('[data-ing-row]')];
+  const out = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const nameEl = row.querySelector('.ing-name');
+    nameEl.dataset.field = `ingredients.${i}.name`;
+    row.querySelector('.ing-qty').dataset.field = `ingredients.${i}.quantityRequired`;
+    const unitEl = row.querySelector('.ing-new-unit');
+    if (unitEl) unitEl.dataset.field = `ingredients.${i}.unit`;
+    const costEl = row.querySelector('.ing-new-cost');
+    if (costEl) costEl.dataset.field = `ingredients.${i}.costPrice`;
+    const quantityRequired = parseFloat(row.querySelector('.ing-qty').value);
+    if (row.dataset.ingredientId) {
+      out.push({ ingredientId: row.dataset.ingredientId, quantityRequired });
+      continue;
+    }
+    if (!row.querySelector('.ing-similar').hidden) {
+      window.RestoFormErrors?.setFieldError(nameEl, 'Répondez d’abord à la question ci-dessous : même produit, ou un autre ?');
+      window.RestoFormErrors?.focusField(nameEl);
+      return null;
+    }
+    const cost = costEl && costEl.value.trim() !== '' ? Number(costEl.value.replace(',', '.')) : null;
+    out.push({
+      newIngredient: {
+        name: cleanIngredientName(nameEl.value),
+        unit: unitEl ? unitEl.value : null,
+        ...(cost !== null ? { costPrice: cost } : {}),
+        ...(row.dataset.confirmedNew === '1' ? { confirmedNew: true } : {}),
+      },
+      quantityRequired,
+    });
+  }
+  return out;
+}
+
+/** Refus « Vouliez-vous dire… ? » renvoyé par le serveur (liste rechargée entre-temps) : question sur la ligne. */
+function showServerIngredientSuggestion(container, err, getDishId) {
+  if (err?.code !== 'INGREDIENT_SIMILAR' || !err.details) return false;
+  const row = container.querySelectorAll('[data-ing-row]')[err.details.index];
+  const s = err.details.suggestion;
+  if (!row || !s) return false;
+  if (!state.products.some((p) => p.id === s.id)) state.products.push({ id: s.id, name: s.name, unit: s.unit, product_type: 'raw_material', is_active: true });
+  row.dataset.suggestionId = s.id;
+  row.querySelector('.ing-similar-text').textContent = `Vouliez-vous dire « ${s.name} » (${unitLabel(s.unit)}) ?`;
+  row.querySelector('.ing-similar').hidden = false;
+  row.querySelector('.ing-new').hidden = true;
+  row.querySelector('.ing-name')?.focus();
+  void getDishId;
+  return true;
+}
+
+/** Message après enregistrement : nouveaux ingrédients ajoutés aux stocks. */
+function createdIngredientsNote(res) {
+  const list = res?.createdIngredients || [];
+  if (!list.length) return '';
+  const names = list.map((p) => `${p.name} (0 ${unitLabel(p.unit)})`).join(', ');
+  return list.length > 1 ? ` Nouveaux ingrédients ajoutés aux stocks : ${names}.` : ` Nouvel ingrédient ajouté aux stocks : ${names}.`;
+}
+
+function addRecipeIngredientRow() {
+  appendRecipeIngRow(document.getElementById('recipe-ing-rows'), () => document.getElementById('rec-finished')?.value || '');
 }
 
 const STARTER_CATALOG_PACKS = [
@@ -5536,29 +5777,17 @@ function bindCatalog() {
     btn.addEventListener('click', () => {
       const rec = state.recipes.find((r) => r.id === btn.dataset.editRecipe);
       if (!rec) return;
-      // Ingrédient archivé (retiré du catalogue) : ligne « Nom (archivé) — à remplacer » au lieu d'une ligne vide.
-      const archivedIng = (ingId) => {
-        if (!ingId) return null;
-        const inList = state.products.find((p) => p.id === ingId);
-        if (inList && inList.is_active !== false) return null;
-        const ing = (rec.ingredients || []).find((i) => i.ingredientId === ingId);
-        return { name: inList?.name || ing?.ingredientName || 'Ingrédient' };
-      };
-      const buildIngRowHtml = (ingId = '', qty = '') => {
-        const archived = archivedIng(ingId);
-        return `
-        <div class="field-row rec-edit-ing-row${archived ? ' rec-ing-archived' : ''}">
-          <select class="re-ing-select input-inline" required>
-            <option value="">Ingrédient...</option>
-            ${archived ? `<option value="${esc(ingId)}" selected>${esc(archived.name)} (archivé) — à remplacer</option>` : ''}
-            ${recipeIngredientOptions(rec.finished_product_id, archived ? '' : ingId)}
-          </select>
-          <div style="display:flex;gap:6px;">
-            <input class="re-ing-qty input-inline" type="number" step="0.0001" min="0.0001" required value="${esc(qty)}" placeholder="Qté" />
-            <button type="button" class="btn btn-danger btn-sm btn-rem-re-ing">&times;</button>
-          </div>
-        </div>
-      `;
+      // Lot D (D4) : lignes écrites en texte ; un ingrédient archivé reste affiché « à remplacer ».
+      const editIngRowHtml = (ing) => {
+        const inList = state.products.find((p) => p.id === ing.ingredientId);
+        const archived = !inList || inList.is_active === false;
+        return recipeIngRowHtml({
+          ingredientId: ing.ingredientId,
+          name: inList?.name || ing.ingredientName || 'Ingrédient',
+          qty: ing.quantityRequired,
+          unit: inList?.unit || ing.unit || '',
+          archived,
+        });
       };
       openModal(
         `Modifier la recette • ${rec.recipe_name}`,
@@ -5571,7 +5800,7 @@ function bindCatalog() {
           <div class="field">
             <label>Ingrédients</label>
             <div id="re-ing-rows" class="form-stack">
-              ${(rec.ingredients || []).map((ing) => buildIngRowHtml(ing.ingredientId, ing.quantityRequired)).join('')}
+              ${(rec.ingredients || []).map((ing) => editIngRowHtml(ing)).join('')}
             </div>
             <button id="btn-re-add-ing" type="button" class="btn btn-outline btn-sm" style="align-self:flex-start;margin-top:6px;">+ Ajouter un ingrédient</button>
           </div>
@@ -5583,39 +5812,48 @@ function bindCatalog() {
       );
       document.getElementById('btn-re-cancel')?.addEventListener('click', closeModal);
       const rowsWrap = document.getElementById('re-ing-rows');
-      rowsWrap?.querySelectorAll('.btn-rem-re-ing').forEach((b) => b.addEventListener('click', () => b.closest('.rec-edit-ing-row')?.remove()));
+      const editDishId = () => rec.finished_product_id;
+      rowsWrap?.querySelectorAll('[data-ing-row]').forEach((row) => bindRecipeIngRow(row, editDishId));
       document.getElementById('btn-re-add-ing')?.addEventListener('click', () => {
-        if (!rowsWrap) return;
-        const tmp = document.createElement('div');
-        tmp.innerHTML = buildIngRowHtml();
-        const row = tmp.firstElementChild;
-        row.querySelector('.btn-rem-re-ing')?.addEventListener('click', () => row.remove());
-        rowsWrap.appendChild(row);
+        appendRecipeIngRow(rowsWrap, editDishId)?.querySelector('.ing-name')?.focus();
       });
       const form = document.getElementById('recipe-edit-form');
       form?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        const ingredients = collectRecipeIngRows(rowsWrap);
+        if (!ingredients) return;
         await withFormSubmit(form, async () => {
-          const ingredients = [...document.querySelectorAll('#re-ing-rows .rec-edit-ing-row')].map((row) => ({
-            ingredientId: row.querySelector('.re-ing-select').value,
-            quantityRequired: parseFloat(row.querySelector('.re-ing-qty').value),
-          }));
-          const saved = await apiFetch(`/api/catalog/recipes/${rec.id}`, {
-            method: 'PUT',
-            body: {
-              name: document.getElementById('re-name').value.trim(),
-              outputQuantity: parseFloat(document.getElementById('re-output').value || '1'),
-              instructions: document.getElementById('re-inst').value.trim() || null,
-              isActive: true,
-              ingredients,
-            },
-          });
+          let saved;
+          try {
+            saved = await apiFetch(`/api/catalog/recipes/${rec.id}`, {
+              method: 'PUT',
+              body: {
+                name: document.getElementById('re-name').value.trim(),
+                outputQuantity: parseFloat(document.getElementById('re-output').value || '1'),
+                instructions: document.getElementById('re-inst').value.trim() || null,
+                isActive: true,
+                ingredients,
+              },
+            });
+          } catch (err) {
+            if (showServerIngredientSuggestion(rowsWrap, err, editDishId)) return;
+            throw err;
+          }
+          const savedLines = saved?.data?.ingredients || ingredients;
+          const created = saved?.createdIngredients || [];
+          if (created.length) {
+            for (const p of created) {
+              if (!state.products.some((x) => x.id === p.id)) {
+                state.products.push({ id: p.id, name: p.name, unit: p.unit, product_type: 'raw_material', inventory_tracking: 'direct', is_active: true, current_stock: 0, cost_price: canSeeCosts() ? 0 : null });
+              }
+            }
+          }
           // La fiche affichée reprend tout de suite ce que le serveur a enregistré (étapes, nom, portions,
           // ingrédients), sans attendre le rechargement : s'il est lent ou échoue, rien ne reste périmé.
-          applySavedRecipe(rec, saved?.data, ingredients);
+          applySavedRecipe(rec, saved?.data, savedLines);
           closeModal();
           renderRoute();
-          showToast('Fiche recette mise à jour', 'success');
+          showToast(`Fiche recette mise à jour.${createdIngredientsNote(saved)}`, 'success');
           await refreshAllData({ force: true });
         });
       });
@@ -5669,27 +5907,28 @@ function bindCatalog() {
   if (document.getElementById('recipe-ing-rows')) {
     addRecipeIngredientRow();
     document.getElementById('btn-add-ing-row')?.addEventListener('click', addRecipeIngredientRow);
-    // Plat choisi : il disparaît des listes d'ingrédients (les autres choix sont conservés).
+    // Plat choisi : une ligne qui le désignait comme ingrédient est vidée (un plat n'est pas son propre ingrédient).
     document.getElementById('rec-finished')?.addEventListener('change', (e) => {
       const dishId = e.target.value;
-      document.querySelectorAll('.recipe-ing-row .ing-select').forEach((sel) => {
-        const keep = sel.value === dishId ? '' : sel.value;
-        sel.innerHTML = `<option value="">Ingrédient...</option>${recipeIngredientOptions(dishId, keep)}`;
-        sel.value = keep;
+      document.querySelectorAll('#recipe-ing-rows [data-ing-row]').forEach((row) => {
+        if (row.dataset.ingredientId === dishId) {
+          delete row.dataset.ingredientId;
+          row.querySelector('.ing-name').value = '';
+        }
+        refreshIngRowState(row, dishId);
       });
     });
     document.getElementById('recipe-create-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const rowsWrap = document.getElementById('recipe-ing-rows');
+      const ingredients = collectRecipeIngRows(rowsWrap);
+      if (!ingredients) return;
       try {
-        const ingredients = [...document.querySelectorAll('.recipe-ing-row')].map((row) => ({
-          ingredientId: row.querySelector('.ing-select').value,
-          quantityRequired: parseFloat(row.querySelector('.ing-qty').value),
-        }));
         if (ingredients.some((i) => i.ingredientId === document.getElementById('rec-finished').value)) {
           showToast('Un plat ne peut pas être son propre ingrédient.', 'error');
           return;
         }
-        await apiFetch('/api/catalog/recipes', {
+        const res = await apiFetch('/api/catalog/recipes', {
           method: 'POST',
           body: {
             finishedProductId: document.getElementById('rec-finished').value,
@@ -5699,10 +5938,11 @@ function bindCatalog() {
             ingredients,
           },
         });
-        showToast('Recette enregistrée', 'success');
-        await refreshAllData();
+        showToast(`Recette enregistrée.${createdIngredientsNote(res)}`, 'success');
+        await refreshAllData({ force: true });
       } catch (err) {
-        showToast(err.message, 'error');
+        if (showServerIngredientSuggestion(rowsWrap, err, () => document.getElementById('rec-finished')?.value || '')) return;
+        if (!err?.shownInline) showToast(err.message, 'error');
       }
     });
   }

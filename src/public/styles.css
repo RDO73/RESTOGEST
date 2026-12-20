@@ -2603,3 +2603,27 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 .photo-picker-btn:focus-within { outline: 3px solid var(--primary); outline-offset: 2px; }
 .photo-picker-hint { font-size: 11px; width: 100%; }
 .catalog-soldout-pill { display: inline-block; margin-top: 4px; font-size: 11px; }
+
+/* Lot D (D4) : ingrédients des fiches recettes écrits en texte, avec suggestions */
+.recipe-ing-row { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; }
+.recipe-ing-row [hidden] { display: none !important; }
+.ing-line { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.ing-name-wrap { position: relative; flex: 2 1 180px; min-width: 0; }
+.ing-name-wrap .ing-name { width: 100%; }
+.ing-qty-wrap { display: flex; gap: 6px; align-items: center; flex: 1 1 150px; min-width: 0; }
+.ing-qty-wrap .ing-qty { flex: 1 1 70px; min-width: 0; width: 90px; }
+.ing-unit-tag { min-width: 24px; font-size: 12px; white-space: nowrap; }
+.ing-suggest {
+  position: absolute; z-index: 40; left: 0; right: 0; top: 100%; margin: 2px 0 0; padding: 4px 0; list-style: none;
+  background: #fff; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); box-shadow: var(--shadow-md);
+  max-height: 220px; overflow: auto;
+}
+.ing-suggest li { padding: 10px 12px; cursor: pointer; font-size: 14px; line-height: 1.3; }
+.ing-suggest li.is-active, .ing-suggest li:hover { background: var(--primary-soft); }
+.ing-note { margin: 0; font-size: 12px; color: var(--text-secondary); }
+.ing-note-warn { color: var(--warning); background: var(--warning-bg); padding: 6px 8px; border-radius: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ing-similar-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.ing-new { display: flex; flex-direction: column; gap: 6px; }
+.ing-new-fields { display: flex; gap: 8px; flex-wrap: wrap; }
+.ing-new-field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; flex: 1 1 140px; min-width: 0; }
+.ing-new-field > span { font-weight: 600; color: var(--text-secondary); }
