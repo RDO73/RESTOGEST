@@ -1909,7 +1909,8 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
       }
       const countryName = (state.subscriptionData?.countries || []).find((c) => c.code === res.data.country)?.name || res.data.country;
       showToast(changed ? `Pays : ${countryName}. Devise : ${currencyLabel(res.data.currency)}.` : 'Paramètres enregistrés.', 'success');
-      await refreshAllData();
+      // force : la Vue d'ensemble et les Finances (gardées en mémoire) se rechargent dans la nouvelle devise.
+      await refreshAllData({ force: true });
     } catch (err) {
       showToast(err.message, 'error');
     }
