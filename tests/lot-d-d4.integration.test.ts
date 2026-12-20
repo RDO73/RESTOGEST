@@ -262,3 +262,51 @@ describe('SOLD-OUT : « Épuisé aujourd’hui », disponible tout seul à 5 h',
     }, 120_000);
   }
 });
+
+describe('POS-PORTIONS : la caisse montre les portions faisables d’un plat par recette', () => {
+  for (const country of ['SN', 'GN'] as const) {
+    it(`${country} : portions = plus petit (stock × portions de la fiche ÷ quantité), comme le catalogue`, async () => {
+      const t = tenants[country];
+      const ing = async (name: string, qty: number) => {
+        const p = await product(t.owner, { name: `${name} ${country}`, productType: 'raw_material', unit: 'kg', inventoryTracking: 'direct' });
+        if (qty > 0) {
+          const adj = await api('/api/inventory/adjustments', { method: 'POST', token: t.owner, body: { productId: p.id, movementType: 'production_in', quantityDelta: qty, notes: 'Stock de départ' } });
+          expect(adj.status, JSON.stringify(adj.body)).toBe(201);
+        }
+        return p;
+      };
+      const poulet = await ing('Poulet portions', 5);
+      const oignon = await ing('Oignon portions', 3);
+      const riz = await ing('Riz portions', 10);
+      const dish = await product(t.owner, { name: `Yassa portions ${country}`, sellingPrice: 3500 * t.k, inventoryTracking: 'recipe_on_sale' });
+      const rec = await api('/api/catalog/recipes', {
+        method: 'POST', token: t.owner,
+        body: {
+          finishedProductId: dish.id, name: 'Yassa maison', outputQuantity: 4,
+          ingredients: [
+            { ingredientId: poulet.id, quantityRequired: 1 },
+            { ingredientId: oignon.id, quantityRequired: 0.5 },
+            { ingredientId: riz.id, quantityRequired: 1 },
+          ],
+        },
+      });
+      expect(rec.status, JSON.stringify(rec.body)).toBe(201);
+      const cashier = await createEmployee(t.owner, 'cashier', `caissier-portions-${country}`);
+      const portionsOf = async (id: string) =>
+        (await api('/api/catalog/products?sellableOnly=true', { token: cashier })).body.data.find((p: any) => p.id === id)?.feasible_portions;
+      // Poulet 5 × 4 / 1 = 20 ; Oignon 3 × 4 / 0,5 = 24 ; Riz 10 × 4 / 1 = 40 → 20 portions
+      expect(await portionsOf(dish.id)).toBe(20);
+      // Produit vendu en stock direct : pas de portions (la caisse montre son stock)
+      const coca = await product(t.owner, { name: `Coca portions ${country}`, sellingPrice: 500 * t.k, unit: 'canette', inventoryTracking: 'direct' });
+      expect(await portionsOf(coca.id)).toBeNull();
+      // Plat par recette sans fiche : rien à calculer
+      const sansFiche = await product(t.owner, { name: `Plat sans fiche ${country}`, sellingPrice: 1000 * t.k, inventoryTracking: 'recipe_on_sale' });
+      expect(await portionsOf(sansFiche.id)).toBeNull();
+      // Stock d'un ingrédient à 0 : 0 portion
+      const vide = await ing('Citron portions', 0);
+      const dish2 = await product(t.owner, { name: `Jus portions ${country}`, sellingPrice: 800 * t.k, inventoryTracking: 'recipe_on_sale' });
+      expect((await api('/api/catalog/recipes', { method: 'POST', token: t.owner, body: { finishedProductId: dish2.id, name: 'Jus', outputQuantity: 1, ingredients: [{ ingredientId: vide.id, quantityRequired: 0.2 }] } })).status).toBe(201);
+      expect(await portionsOf(dish2.id)).toBe(0);
+    }, 120_000);
+  }
+});

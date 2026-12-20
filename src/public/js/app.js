@@ -2756,11 +2756,14 @@ function renderPos() {
               : p.inventory_tracking === 'none'
                 ? 'is-service'
                 : '';
+          // Lot D (D4) : plat par recette = portions encore faisables avec le stock des ingrédients
+          // (« Recette » seulement si un ingrédient n'a pas de stock suivi).
+          const portions = p.feasible_portions === null || p.feasible_portions === undefined ? null : Number(p.feasible_portions);
           const stockText =
             p.inventory_tracking === 'none'
               ? 'Service'
               : p.inventory_tracking === 'recipe_on_sale'
-                ? 'Recette'
+                ? (portions === null ? 'Recette' : `${fmtQty(portions)} ${portions > 1 ? 'portions' : 'portion'}`)
                 : `${fmtQty(p.current_stock)} ${unitFor(p.current_stock, p.unit)}`;
           const soldOut = p.is_sold_out_today === true;
           const accentColor = getCategoryAccentColor(p.category_name, p.category_color);

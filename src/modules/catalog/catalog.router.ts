@@ -228,7 +228,26 @@ catalogRouter.get('/products', guard.perm(['catalog:read', 'recipes:read']), asy
                 COALESCE(sl.current_quantity, 0) as current_stock,
                 c.sort_order AS category_sort_order,
                 p.sold_out_until,
-                (p.sold_out_until IS NOT NULL AND p.sold_out_until > NOW()) AS is_sold_out_today
+                (p.sold_out_until IS NOT NULL AND p.sold_out_until > NOW()) AS is_sold_out_today,
+                -- Lot D (D4) : portions faisables d'un plat « par recette », d'après le stock des ingrédients
+                -- de sa fiche active (même calcul que le catalogue) ; NULL si un ingrédient n'a pas de stock suivi.
+                CASE WHEN p.inventory_tracking = 'recipe_on_sale' THEN (
+                  SELECT CASE
+                           WHEN COUNT(ri.id) = 0 THEN NULL
+                           WHEN BOOL_OR(ing.inventory_tracking <> 'direct' OR ri.quantity_required <= 0) THEN NULL
+                           ELSE LEAST(FLOOR(MIN(
+                                  GREATEST(COALESCE(isl.current_quantity, 0), 0)
+                                  * (CASE WHEN r.output_quantity > 0 THEN r.output_quantity ELSE 1 END)
+                                  / NULLIF(ri.quantity_required, 0)) + 0.000000001), 1000000000)::INT
+                         END
+                  FROM public.recipes r
+                  JOIN public.recipe_ingredients ri ON ri.recipe_id = r.id
+                  JOIN public.products ing ON ing.id = ri.ingredient_id
+                  LEFT JOIN public.stock_levels isl ON isl.product_id = ing.id
+                  WHERE r.finished_product_id = p.id AND r.is_active = TRUE
+                  GROUP BY r.id
+                  LIMIT 1
+                ) END AS feasible_portions
          FROM public.products p
          LEFT JOIN public.categories c ON c.id = p.category_id
          LEFT JOIN public.stock_levels sl ON sl.product_id = p.id
