@@ -5945,17 +5945,16 @@ function renderPurchases() {
                 <div class="section-head"><h3>Commandes enregistrées</h3></div>
                 <div class="table-wrap">
                   <table class="responsive-table">
-                    <thead><tr><th>Réf.</th><th>Fournisseur</th><th>Total</th><th>Reste à payer</th><th>Statut</th><th>Action</th></tr></thead>
+                    <thead><tr><th>Réf.</th><th>Fournisseur</th><th>Total</th><th>Statut</th><th>Action</th></tr></thead>
                     <tbody>
                       ${state.purchases.length === 0
-        ? `<tr><td colspan="6">${emptyHtml('purchases', 'Aucune commande d’achat', 'Créez une commande ci-dessus, puis réceptionnez-la pour mettre à jour le stock et le PMP.')}</td></tr>`
+        ? `<tr><td colspan="5">${emptyHtml('purchases', 'Aucune commande d’achat', 'Créez une commande ci-dessus, puis réceptionnez-la pour mettre à jour le stock et le PMP.')}</td></tr>`
         : state.purchases
           .map(
             (p) => `<tr>
                                   <td data-label="Référence" class="mono"><strong>${esc(p.reference)}</strong></td>
                                   <td data-label="Fournisseur">${esc(p.supplier_name || '—')}</td>
-                                  <td data-label="Total" class="mono">${esc(fmtMoney(p.total_amount, cur))}</td>
-                                  <td data-label="Reste à payer">${purchaseRemainingHtml(p, cur)}</td>
+                                  <td data-label="Total"><span class="mono">${esc(fmtMoney(p.total_amount, cur))}</span>${p.remaining_amount === null || p.remaining_amount === undefined ? '' : `<div style="font-size:12px;margin-top:2px;">${Number(p.remaining_amount) > 0 ? 'Reste : ' : ''}${purchaseRemainingHtml(p, cur)}</div>`}</td>
                                   <td data-label="Statut">${statusBadge(p.status)}</td>
                                   <td data-label="Action"><button class="btn btn-outline btn-sm" data-open-purch="${esc(p.id)}" type="button">Gérer</button></td>
                                 </tr>`
