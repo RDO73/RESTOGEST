@@ -190,6 +190,8 @@ const AUDIT_ACTION_LABELS = {
   'cash.closed': 'Caisse clôturée (Z)',
   'cash.expense_refused': 'Dépense refusée : pas assez d’espèces',
   'cash.refund_refused': 'Remboursement refusé : pas assez d’espèces',
+  'purchase.payment_recorded': 'Paiement d’un achat',
+  'purchase.payment_refused': 'Paiement d’achat refusé : pas assez d’espèces',
   'settings.stock_rule_changed': 'Réglage « stock insuffisant » modifié',
   'company.country_changed': 'Pays et devise modifiés',
   SUPER_ADMIN_COUNTRY_UNLOCKED: 'Changement de pays autorisé (support)',

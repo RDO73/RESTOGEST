@@ -313,6 +313,8 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
         category: 'Fournitures',
         amount: 500,
         description: 'Dépense débloquée après réacceptation CGU/CGV',
+        // Lot C, étape 2 : aucune caisse ouverte ici, la dépense sort donc d'une autre source.
+        source: 'bank',
       },
     });
     expect(unblockedExpenseAfterReaccept.status).toBe(201);

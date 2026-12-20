@@ -31,7 +31,7 @@ import {
   bindCustomersModule,
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
-import { valueLabel, companyCountry, paymentChannelsFor, paymentMethodLabel, paymentBreakdownRows } from './labels.js';
+import { valueLabel, companyCountry, paymentChannelsFor, paymentMethodLabel, paymentBreakdownRows, expenseSourcesFor, expenseSourceLabel, EXPENSE_CATEGORY_SUGGESTIONS } from './labels.js';
 import {
   productTypeLabel,
   isSellableProduct,
@@ -5851,6 +5851,58 @@ function purchaseProductOptionsHtml() {
     .join('');
 }
 
+/** Lot C, étape 2 : « Reste à payer » d'un achat (réceptionné ou déjà payé en partie). */
+function purchaseRemainingHtml(p, cur) {
+  if (p.remaining_amount === null || p.remaining_amount === undefined) return '<span class="muted-text">—</span>';
+  if (Number(p.remaining_amount) <= 0) {
+    return p.paid_source_unknown || (p.payments || []).some((x) => x.source === 'unknown')
+      ? '<span class="muted-text">Payé, source non renseignée</span>'
+      : '<span class="status-pill status-completed">Payé</span>';
+  }
+  return `<strong class="mono" style="color:var(--danger);">${esc(fmtMoney(p.remaining_amount, cur))}</strong>`;
+}
+
+/** Lot C, étape 2 : paiements d'un achat (acompte puis solde) et formulaire « Payer le fournisseur ». */
+function purchasePaymentsHtml(ap, cur) {
+  if (!ap || ap.status === 'cancelled') return '';
+  const payments = ap.payments || [];
+  const total = Number(ap.total_amount || 0);
+  const remaining = Math.max(0, Math.round((total - Number(ap.paid_amount || 0)) * 100) / 100);
+  const list = payments.length
+    ? `<div class="table-wrap" style="margin:10px 0;">
+        <table class="responsive-table">
+          <thead><tr><th>Date</th><th>Payé avec</th><th>Montant</th><th>Par</th></tr></thead>
+          <tbody>${payments.map((x) => `<tr>
+            <td data-label="Date">${esc(fmtDate(x.paid_at))}</td>
+            <td data-label="Payé avec">${esc(expenseSourceLabel(x.source))}</td>
+            <td data-label="Montant" class="mono">${esc(fmtMoney(x.amount, cur))}</td>
+            <td data-label="Par">${esc(x.author_name || '—')}</td>
+          </tr>`).join('')}</tbody>
+        </table>
+      </div>`
+    : '';
+  const form = can('purchases:write') && total > 0 && remaining > 0
+    ? `<form id="purch-pay-form" class="form-stack" style="margin-top:10px;">
+        <div class="field-row">
+          <div class="field">
+            <label for="purch-pay-amount">Montant payé (${esc(currencyLabel(cur))})</label>
+            <input id="purch-pay-amount" data-field="amount" type="number" step="0.01" min="0.01" max="${esc(remaining)}" value="${esc(remaining)}" required />
+          </div>
+          <div class="field">
+            <label for="purch-pay-source">Payé avec</label>
+            <select id="purch-pay-source" data-field="source">${expenseSourceOptionsHtml('cash')}</select>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-amber">Enregistrer le paiement</button>
+      </form>`
+    : '';
+  if (!list && !form) return '';
+  return `<div style="border-top:1px solid var(--border);margin-top:14px;padding-top:12px;">
+      <h4 style="margin:0 0 4px;">Paiement du fournisseur</h4>
+      ${list}${form}
+    </div>`;
+}
+
 function renderPurchases() {
   const cur = CURRENCY();
   const sub = state.subtabs.purchases;
@@ -5902,7 +5954,7 @@ function renderPurchases() {
             (p) => `<tr>
                                   <td data-label="Référence" class="mono"><strong>${esc(p.reference)}</strong></td>
                                   <td data-label="Fournisseur">${esc(p.supplier_name || '—')}</td>
-                                  <td data-label="Total" class="mono">${esc(fmtMoney(p.total_amount, cur))}</td>
+                                  <td data-label="Total"><span class="mono">${esc(fmtMoney(p.total_amount, cur))}</span>${p.remaining_amount === null || p.remaining_amount === undefined ? '' : `<div style="font-size:12px;margin-top:2px;">${Number(p.remaining_amount) > 0 ? 'Reste : ' : ''}${purchaseRemainingHtml(p, cur)}</div>`}</td>
                                   <td data-label="Statut">${statusBadge(p.status)}</td>
                                   <td data-label="Action"><button class="btn btn-outline btn-sm" data-open-purch="${esc(p.id)}" type="button">Gérer</button></td>
                                 </tr>`
@@ -5923,7 +5975,7 @@ function renderPurchases() {
               ${!ap
         ? '<p class="muted-text">Sélectionnez ou créez une commande pour y ajouter des articles et la réceptionner (calcul du PMP).</p>'
         : `
-                    <p class="muted-text" style="margin-bottom:12px;">Fournisseur : <strong>${esc(ap.supplier_name || 'Non spécifié')}</strong> • Total : <strong class="mono">${esc(fmtMoney(ap.total_amount, cur))}</strong></p>
+                    <p class="muted-text" style="margin-bottom:12px;">Fournisseur : <strong>${esc(ap.supplier_name || 'Non spécifié')}</strong> • Total : <strong class="mono">${esc(fmtMoney(ap.total_amount, cur))}</strong>${Number(ap.paid_amount || 0) > 0 || ap.status === 'received' ? ` • Reste à payer : ${purchaseRemainingHtml(ap, cur)}` : ''}</p>
                     <div class="table-wrap" style="margin-bottom:14px;">
                       <table class="responsive-table">
                         <thead><tr><th>Produit</th><th>Qté</th><th>Coût unit.</th><th>Sous-total</th><th></th></tr></thead>
@@ -5966,10 +6018,11 @@ function renderPurchases() {
                           </form>
                           <div class="field-row">
                             <button id="btn-receive-purch" type="button" class="btn btn-success" ${(ap.items || []).length === 0 ? 'disabled' : ''}>Réceptionner la marchandise</button>
-                            <button id="btn-cancel-purch" type="button" class="btn btn-danger">Annuler</button>
+                            ${Number(ap.paid_amount || 0) > 0 ? '' : '<button id="btn-cancel-purch" type="button" class="btn btn-danger">Annuler</button>'}
                           </div>`
           : '<p class="muted-text">Commande clôturée — ses lignes sont verrouillées et immuables.</p>'
         }
+                    ${purchasePaymentsHtml(ap, cur)}
                   `
       }
             </div>
@@ -6144,6 +6197,22 @@ function bindPurchases() {
     });
   });
 
+  const payForm = document.getElementById('purch-pay-form');
+  payForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await withFormSubmit(payForm, async () => {
+      await apiFetch(`/api/purchases/${state.activePurchase.id}/payments`, {
+        method: 'POST',
+        body: {
+          amount: parseFloat(document.getElementById('purch-pay-amount').value),
+          source: document.getElementById('purch-pay-source').value,
+        },
+      });
+      showToast('Paiement enregistré', 'success');
+      await refreshAllData({ force: true });
+    });
+  });
+
   document.getElementById('purch-add-item-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -6307,6 +6376,123 @@ function openZReportModal(session) {
   });
 }
 
+/** Lot C, étape 2 : date du jour au format des champs date (Dakar et Conakry : heure universelle). */
+function todayIsoDate() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/** Lot C, étape 2 : sources « Payé avec » du pays (Caisse, mobile money du pays, Banque, Poche du gérant, Autre). */
+function expenseSourceOptionsHtml(selected = 'cash') {
+  return expenseSourcesFor(payCountry())
+    .map((s) => `<option value="${esc(s.id)}" ${s.id === selected ? 'selected' : ''}>${esc(s.label)}</option>`)
+    .join('');
+}
+
+/** Formulaire « Enregistrer une dépense » : caisse ouverte ou fermée (une dépense peut ne pas sortir de la caisse). */
+function expenseFormCardHtml(cur, cashOpen) {
+  const today = todayIsoDate();
+  return `<div class="card">
+    <div class="section-head"><h3>Enregistrer une dépense</h3></div>
+    <form id="expense-create-form" class="form-stack">
+      <div class="field-row">
+        <div class="field">
+          <label for="exp-cat">Catégorie</label>
+          <input id="exp-cat" data-field="category" required list="exp-cat-list" autocomplete="off" placeholder="Marché / Ingrédients" />
+          <datalist id="exp-cat-list">${EXPENSE_CATEGORY_SUGGESTIONS.map((c) => `<option value="${esc(c)}"></option>`).join('')}</datalist>
+        </div>
+        <div class="field">
+          <label for="exp-amount">Montant (${esc(currencyLabel(cur))})</label>
+          <input id="exp-amount" data-field="amount" type="number" step="0.01" min="0.01" required />
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="exp-source">Payé avec</label>
+          <select id="exp-source" data-field="source">${expenseSourceOptionsHtml('cash')}</select>
+        </div>
+        <div class="field">
+          <label for="exp-date">Date</label>
+          <input id="exp-date" data-field="expenseDate" type="date" max="${esc(today)}" value="${esc(today)}" disabled />
+        </div>
+      </div>
+      <p id="exp-source-hint" class="muted-text" style="font-size:12px;margin:-4px 0 0;">${cashOpen ? 'Caisse : l’argent sort du tiroir aujourd’hui.' : 'La caisse est fermée : ouvrez-la ou choisissez une autre source.'}</p>
+      <div class="field">
+        <label for="exp-desc">Description / Motif</label>
+        <input id="exp-desc" data-field="description" required placeholder="Poisson au marché" />
+      </div>
+      <div class="field">
+        <label for="exp-photo">Photo du reçu (facultatif)</label>
+        <input id="exp-photo" data-field="receipt" type="file" accept="image/*" capture="environment" />
+      </div>
+      <button type="submit" class="btn btn-amber">Enregistrer la dépense</button>
+    </form>
+  </div>`;
+}
+
+/**
+ * Lot C, étape 2 : le téléphone réduit la photo du reçu avant l'envoi (JPEG, 1 280 px au plus,
+ * environ 300 Ko) ; le serveur refuse au-delà de 500 Ko.
+ */
+async function compressReceiptPhoto(file) {
+  if (!file) return null;
+  // Lecture en « data: » (la politique de sécurité de la page n'autorise pas les adresses « blob: »).
+  const url = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Cette image ne peut pas être lue. Choisissez une photo (JPEG ou PNG).'));
+    reader.readAsDataURL(file);
+  });
+  {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('Cette image ne peut pas être lue. Choisissez une photo (JPEG ou PNG).'));
+      i.src = url;
+    });
+    let maxSide = 1280;
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+      const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      for (const quality of [0.72, 0.6, 0.5, 0.4]) {
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        const bytes = Math.floor((dataUrl.length - dataUrl.indexOf(',') - 1) * 0.75);
+        if (bytes <= 300 * 1024) return { mimeType: 'image/jpeg', data: dataUrl.slice(dataUrl.indexOf(',') + 1) };
+      }
+      maxSide = Math.round(maxSide * 0.75);
+    }
+    throw new Error('La photo du reçu reste trop lourde. Reprenez-la de plus près.');
+  }
+}
+
+/** Photo du reçu : le propriétaire et le gérant seulement (même règle que le serveur). */
+function canSeeReceipts() {
+  return can('staff:manage');
+}
+
+/** Date affichée d'une dépense : sa date si elle a été payée un autre jour que sa saisie. */
+function expenseDateText(ex) {
+  const entered = fmtDate(ex.created_at);
+  const day = String(ex.expense_date || '').slice(0, 10);
+  const enteredDay = String(ex.created_at || '').slice(0, 10);
+  if (day && enteredDay && day !== enteredDay) {
+    const [y, m, d] = day.split('-');
+    return `Payée le ${d}/${m}/${y} · saisie le ${entered}`;
+  }
+  return entered;
+}
+
+function openExpenseReceipt(expenseId) {
+  openModal('Photo du reçu', `<div style="text-align:center;"><img src="/api/cash/expenses/${encodeURIComponent(expenseId)}/receipt" alt="Photo du reçu" style="max-width:100%;max-height:70vh;border-radius:8px;" /></div>`);
+}
+
 function renderCash() {
   const cur = CURRENCY();
   const cs = state.cashCurrent;
@@ -6317,7 +6503,7 @@ function renderCash() {
   return `
     ${!cs
       ? canWrite
-        ? `<div class="card" style="max-width:520px;">
+        ? `<div class="${can('expenses:write') ? 'two-col' : ''}"><div class="card" style="max-width:520px;">
             <div class="section-head"><h3>Ouvrir une session de caisse</h3></div>
             <p class="muted-text" style="margin-bottom:14px;">Aucune session active. Saisissez le fond de caisse initial pour encaisser et générer votre rapport Z.</p>
             <form id="cash-open-form" class="form-stack">
@@ -6327,9 +6513,9 @@ function renderCash() {
               </div>
               <button type="submit" class="btn btn-primary">Ouvrir la caisse</button>
             </form>
-          </div>`
-        : `<div class="card"><p class="muted-text" style="margin:0;">Aucune session de caisse ouverte actuellement (mode consultation uniquement).</p></div>`
-      : `<div class="kpi-grid">
+          </div>${can('expenses:write') ? expenseFormCardHtml(cur, false) : ''}</div>`
+        : `<div class="card"><p class="muted-text" style="margin:0;">Aucune session de caisse ouverte actuellement (mode consultation uniquement).</p></div>${can('expenses:write') ? `<div style="margin-top:16px;max-width:640px;">${expenseFormCardHtml(cur, false)}</div>` : ''}`
+      : `<div class="kpi-grid kpi-grid-5">
             <div class="card kpi-card">
               <div class="kpi-label">Chiffre d'affaires Net</div>
               <div class="kpi-value">${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(z?.netSales || 0, cur))}</div>
@@ -6341,9 +6527,14 @@ function renderCash() {
               <div class="kpi-foot">Espèces : ${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(pb.especes || 0, cur))}</div>
             </div>
             <div class="card kpi-card">
-              <div class="kpi-label">Dépenses &amp; Remb. Cash</div>
-              <div class="kpi-value">${esc(fmtMoney((cs.metrics?.totalExpenses || 0) + (cs.metrics?.cashRefunds || 0), cur))}</div>
-              <div class="kpi-foot">Fond initial : ${esc(fmtMoney(cs.openingAmount, cur))}</div>
+              <div class="kpi-label">Dépenses</div>
+              <div class="kpi-value">${esc(fmtMoney(cs.metrics?.totalExpenses || 0, cur))}</div>
+              <div class="kpi-foot">Payées par la caisse · Fond initial : ${esc(fmtMoney(cs.openingAmount, cur))}</div>
+            </div>
+            <div class="card kpi-card">
+              <div class="kpi-label">Remboursements</div>
+              <div class="kpi-value">${esc(fmtMoney(cs.metrics?.cashRefunds || 0, cur))}</div>
+              <div class="kpi-foot">Rendus en espèces aux clients</div>
             </div>
             <div class="card kpi-card">
               <div class="kpi-label">Comptage aveugle</div>
@@ -6380,26 +6571,7 @@ function renderCash() {
             </div>
 
             ${(canWrite || can('expenses:write')) ? `<div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
-              ${can('expenses:write') ? `<div class="card">
-                <div class="section-head"><h3>Enregistrer une dépense</h3></div>
-                <form id="expense-create-form" class="form-stack">
-                  <div class="field-row">
-                    <div class="field">
-                      <label>Catégorie</label>
-                      <input id="exp-cat" data-field="category" required placeholder="Fournitures / Glaçons" />
-                    </div>
-                    <div class="field">
-                      <label>Montant (${esc(currencyLabel(cur))})</label>
-                      <input id="exp-amount" data-field="amount" type="number" step="0.01" min="0.01" required />
-                    </div>
-                  </div>
-                  <div class="field">
-                    <label>Description / Motif</label>
-                    <input id="exp-desc" data-field="description" required placeholder="Achat urgent en espèces" />
-                  </div>
-                  <button type="submit" class="btn btn-amber">Décaisser dépense</button>
-                </form>
-              </div>` : ''}
+              ${can('expenses:write') ? expenseFormCardHtml(cur, true) : ''}
 
               ${canWrite ? `<div class="card">
                 <div class="section-head"><h3>Clôturer la session de caisse (Comptage à l’aveugle)</h3></div>
@@ -6449,17 +6621,18 @@ function renderCash() {
         <div class="section-head"><h3>Dépenses récentes (${state.expenses.length})</h3></div>
         <div class="table-wrap">
           <table class="responsive-table">
-            <thead><tr><th>Catégorie</th><th>Montant</th><th>Motif</th><th>Auteur / Date</th></tr></thead>
+            <thead><tr><th>Catégorie</th><th>Montant</th><th>Payé avec</th><th>Motif</th><th>Auteur / Date</th></tr></thead>
             <tbody>
               ${state.expenses.length === 0
-      ? `<tr><td colspan="4">${emptyHtml('cash', 'Aucune dépense enregistrée', 'Les sorties de caisse (achats au marché, transport…) apparaîtront ici.')}</td></tr>`
+      ? `<tr><td colspan="5">${emptyHtml('cash', 'Aucune dépense enregistrée', 'Les dépenses (achats au marché, transport…) apparaîtront ici.')}</td></tr>`
       : state.expenses
         .map(
           (ex) => `<tr>
                           <td data-label="Catégorie"><strong>${esc(ex.category)}</strong></td>
                           <td data-label="Montant" class="mono">${esc(fmtMoney(ex.amount, cur))}</td>
-                          <td data-label="Motif">${esc(ex.description)}</td>
-                          <td data-label="Date"><div>${esc(ex.author_name || '—')}</div><div class="muted-text" style="font-size:11px;">${esc(fmtDate(ex.created_at))}</div></td>
+                          <td data-label="Payé avec">${esc(expenseSourceLabel(ex.source))}</td>
+                          <td data-label="Motif">${esc(ex.description)}${ex.has_receipt && canSeeReceipts() ? `<div><button type="button" class="btn btn-outline btn-sm" style="margin-top:4px;" data-expense-receipt="${esc(ex.id)}">Voir le reçu</button></div>` : ''}</td>
+                          <td data-label="Date"><div>${esc(ex.author_name || '—')}</div><div class="muted-text" style="font-size:11px;">${esc(expenseDateText(ex))}</div></td>
                         </tr>`
         )
         .join('')
@@ -6505,16 +6678,43 @@ function bindCash() {
   });
 
   const expForm = document.getElementById('expense-create-form');
+  const expSource = document.getElementById('exp-source');
+  const expDate = document.getElementById('exp-date');
+  const expHint = document.getElementById('exp-source-hint');
+  const syncExpenseSource = () => {
+    if (!expSource || !expDate) return;
+    const isCash = expSource.value === 'cash';
+    // L'argent de la caisse sort aujourd'hui ; les autres sources peuvent dater d'un autre jour.
+    expDate.disabled = isCash;
+    if (isCash) expDate.value = todayIsoDate();
+    if (expHint) {
+      expHint.textContent = isCash
+        ? (state.cashCurrent ? 'Caisse : l’argent sort du tiroir aujourd’hui.' : 'La caisse est fermée : ouvrez-la ou choisissez une autre source.')
+        : 'Cette dépense ne touche pas la caisse ni le rapport Z.';
+    }
+  };
+  expSource?.addEventListener('change', syncExpenseSource);
+  syncExpenseSource();
+  document.querySelectorAll('[data-expense-receipt]').forEach((btn) => {
+    btn.addEventListener('click', () => openExpenseReceipt(btn.dataset.expenseReceipt));
+  });
   expForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     await withFormSubmit(expForm, async () => {
+      const source = expSource?.value || 'cash';
+      const photo = document.getElementById('exp-photo')?.files?.[0] || null;
+      const receipt = photo ? await compressReceiptPhoto(photo) : null;
       const res = await apiFetch('/api/cash/expenses', {
         method: 'POST',
+        timeoutMs: receipt ? 45000 : 15000,
         body: {
-          cashSessionId: state.cashCurrent?.id,
+          cashSessionId: source === 'cash' ? state.cashCurrent?.id : undefined,
           category: document.getElementById('exp-cat').value.trim(),
           amount: parseFloat(document.getElementById('exp-amount').value),
           description: document.getElementById('exp-desc').value.trim(),
+          source,
+          expenseDate: source === 'cash' ? undefined : (expDate?.value || undefined),
+          receipt,
         },
       });
       if (res?.data) {

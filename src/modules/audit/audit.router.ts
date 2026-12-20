@@ -32,7 +32,7 @@ export const AUDIT_GROUPS: Record<string, { label: string; sql: string; financia
   caisse: { label: 'Caisse', sql: `al.action IN ('cash.opened','cash.closed','cash.expense_refused','cash.refund_refused') OR al.table_name IN ('expenses','cash_sessions')` },
   prix: { label: 'Prix', sql: `al.action IN ('product.price_changed')` },
   catalogue: { label: 'Catalogue et recettes', sql: `al.action LIKE 'catalog.%' OR al.action = 'product.price_changed'` },
-  stocks: { label: 'Stocks et achats', sql: `al.table_name IN ('purchases','stock_movements','inventory') OR al.action = 'settings.stock_rule_changed'` },
+  stocks: { label: 'Stocks et achats', sql: `al.table_name IN ('purchases','purchase_payments','stock_movements','inventory') OR al.action = 'settings.stock_rule_changed'` },
   equipe: {
     label: 'Équipe et droits',
     sql: `al.action LIKE 'account.%' OR al.action LIKE 'role.%' OR al.action LIKE 'access.%' OR al.action LIKE 'STAFF\\_%'
@@ -55,7 +55,7 @@ const TECHNICAL_SQL = `(al.action IN ('INSERT','UPDATE','DELETE') AND al.table_n
 const FINANCIAL_TABLES_SQL = `al.table_name IN ('payments','refunds','expenses')`;
 
 /** Détail d'une ligne : liste blanche de champs non sensibles. */
-const DETAIL_KEY = /^(note|dish|ingredients|steps|output_?quantity|product_?type|inventory_?tracking|unit|min_?stock_?alert|description|reference|invoice_?number|status|state|reason|[a-z_]*reason|cancel[a-z_]*|role|roles|role_?name|role_?code|permissions|permission_?overrides|overrides|grant|deny|limits|max_?discount_?pct|is_?active|is_?primary|scope|count|self|establishments|was_?temporary|name|full_?name|payment_?method|method|quantity|[a-z_]*price[a-z_]*|[a-z_]*amount[a-z_]*|[a-z_]*total[a-z_]*|discount[a-z_]*|cap[a-z_]*|currency|country|category|stock_?rule)$/i;
+const DETAIL_KEY = /^(note|dish|ingredients|steps|output_?quantity|product_?type|inventory_?tracking|unit|min_?stock_?alert|description|reference|invoice_?number|status|state|reason|[a-z_]*reason|cancel[a-z_]*|role|roles|role_?name|role_?code|permissions|permission_?overrides|overrides|grant|deny|limits|max_?discount_?pct|is_?active|is_?primary|scope|count|self|establishments|was_?temporary|name|full_?name|payment_?method|method|quantity|[a-z_]*price[a-z_]*|[a-z_]*amount[a-z_]*|[a-z_]*total[a-z_]*|discount[a-z_]*|cap[a-z_]*|currency|country|category|stock_?rule|source)$/i;
 const FINANCIAL_KEY = /(price|amount|total|cost|paid|change_?due|balance|discount_?value)/i;
 
 export function whitelistAuditDetail(value: unknown, opts: { financial: boolean }): Record<string, unknown> | null {
@@ -158,6 +158,8 @@ const ACTION_LABELS: Record<string, string> = {
   'cash.closed': 'Caisse clôturée',
   'cash.expense_refused': 'Dépense refusée : pas assez d’espèces',
   'cash.refund_refused': 'Remboursement refusé : pas assez d’espèces',
+  'purchase.payment_recorded': 'Paiement d’un achat',
+  'purchase.payment_refused': 'Paiement d’achat refusé : pas assez d’espèces',
   'settings.stock_rule_changed': 'Réglage « stock insuffisant » modifié',
   'company.country_changed': 'Pays et devise modifiés',
   SUPER_ADMIN_COUNTRY_UNLOCKED: 'Changement de pays autorisé (support)',
