@@ -1,7 +1,6 @@
 import { checkCountryPhone } from '../shared/country-phone.js';
 import {
   MAX_TABLES_AT_SIGNUP,
-  createDefaultCompanyTables,
   createNewCompanyQrSettings,
   createNewCompanyTables,
 } from '../qr/new-company-setup.js';
@@ -294,12 +293,12 @@ authRouter.post('/register', guard.public('inscription d’un nouvel établissem
       [company_id, resolvedCurrency, resolvedCountryCode, normalizedWhatsapp]
     );
     // Lot D (D3) : nouveau restaurant, le menu QR demande d'office le nom et le téléphone du client.
-    await createNewCompanyQrSettings(adminPool, company_id, data.companyName.trim());
-    // Sans nombre indiqué (ancien client de l'API), les tables par défaut sont créées comme avant.
+    // L'écran d'inscription envoie toujours le nombre de tables : le menu QR demande alors d'office le nom
+    // et le téléphone du client, et les tables demandées sont créées. Sans ce nombre (ancien appel de l'API),
+    // rien ne change : réglages et tables par défaut sont créés à la première ouverture, comme avant.
     if (typeof data.tableCount === 'number') {
+      await createNewCompanyQrSettings(adminPool, company_id, data.companyName.trim());
       await createNewCompanyTables(adminPool, company_id, data.tableCount);
-    } else {
-      await createDefaultCompanyTables(adminPool, company_id, null);
     }
 
     // Enregistrement immuable de la preuve d'acceptation des CGU & CGV (horodatage serveur NOW())
@@ -999,11 +998,9 @@ authRouter.post('/establishments', requireAuth, guard.owner({ readOnly: 'not-app
            ON CONFLICT (company_id) DO NOTHING`,
           [newCompany.id, resolvedCurrency, resolvedCountryCode]
         );
-        await createNewCompanyQrSettings(client, newCompany.id, data.companyName.trim());
         if (typeof data.tableCount === 'number') {
+          await createNewCompanyQrSettings(client, newCompany.id, data.companyName.trim());
           await createNewCompanyTables(client, newCompany.id, data.tableCount);
-        } else {
-          await createDefaultCompanyTables(client, newCompany.id, parentSubState.quotas.maxTables);
         }
 
         // 3. Héritage direct de l'abonnement ENTREPRISE actif (sans créer d'essai PRO de 14 jours ni de double facturation)

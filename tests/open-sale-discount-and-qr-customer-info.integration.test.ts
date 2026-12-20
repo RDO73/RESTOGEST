@@ -120,20 +120,16 @@ afterAll(async () => {
 describe('Menu QR : nom et téléphone du client obligatoires', () => {
   it('réglage réservé au propriétaire ou à « Gérer les paramètres » ; vérifié par le serveur', async () => {
     const route = '/api/qr/settings/customer-info';
-    // Lot D (D3) : un nouveau restaurant demande d'office le nom et le téléphone du client
-    const initial = await api('/api/qr/settings', { token: owner.token });
-    expect(initial.body.data.require_customer_name).toBe(true);
-    expect(initial.body.data.require_customer_phone).toBe(true);
     expect((await api(route, { method: 'PUT', body: { requireCustomerName: true } })).status).toBe(401);
 
     // Responsable de salle : configure tables et menu QR (tables:write) mais pas ce réglage
     const floor = await createStaff('salle', { rolePreset: 'floor_manager' });
-    const denied = await api(route, { method: 'PUT', token: floor, body: { requireCustomerName: false } });
+    const denied = await api(route, { method: 'PUT', token: floor, body: { requireCustomerName: true } });
     expect(denied.status).toBe(403);
     // …et le formulaire général du menu ne permet pas de le contourner
-    await api('/api/qr/settings', { method: 'PUT', token: floor, body: { requireCustomerName: false, displayName: 'Salle' } });
+    await api('/api/qr/settings', { method: 'PUT', token: floor, body: { requireCustomerName: true, displayName: 'Salle' } });
     const after = await api('/api/qr/settings', { token: owner.token });
-    expect(after.body.data.require_customer_name).toBe(true);
+    expect(after.body.data.require_customer_name).toBe(false);
 
     // Compte de niveau gérant disposant de settings:manage
     const manager = await createStaff('gerant', {
