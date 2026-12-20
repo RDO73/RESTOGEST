@@ -95,12 +95,21 @@ export function applyBlindCount<T extends Record<string, any> | null>(
   if (canSeeDrawerAmount(auth)) {
     const owner: Record<string, any> = { ...session, expectedHidden: true, expected_closing_amount: null };
     if (owner.metrics) owner.metrics = { ...owner.metrics, theoreticalCashInDrawer: null, pendingCashInDrawer: null };
+    // Lot D (D1) : « Reste après dépenses » = ventes de la caisse ouverte moins les dépenses payées par
+    // cette caisse (source « Caisse », achats payés en espèces compris ; Wave, Orange Money, MTN MoMo,
+    // banque ou poche du gérant n'y sont pas rattachés). Propriétaire seul, jamais aux autres rôles.
+    const net = Number(owner.zReport?.netSales);
+    const spent = Number(owner.metrics?.totalExpenses);
+    if (owner.metrics && Number.isFinite(net) && Number.isFinite(spent)) {
+      owner.metrics.remainingAfterExpenses = Math.round((net - spent) * 100) / 100;
+    }
     if (owner.zReport) owner.zReport = { ...owner.zReport, expectedCashInDrawer: null };
     return owner as T;
   }
   const copy: Record<string, any> = { ...session, blindCount: true, expectedHidden: true, expected_closing_amount: null };
   if (copy.metrics) {
     copy.metrics = { ...copy.metrics, theoreticalCashInDrawer: null, pendingCashInDrawer: null, cashIn: null };
+    delete copy.metrics.remainingAfterExpenses;
   }
   if (copy.zReport) {
     copy.zReport = {

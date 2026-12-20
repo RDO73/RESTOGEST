@@ -550,19 +550,7 @@ async function showDrawerAmount() {
         <p class="muted-text" style="margin:10px 0 0;font-size:12.5px;">Visible par vous seul. Vos employés ne le voient pas, et il n’apparaît pas sur le Z en cours (WhatsApp, e-mail, impression).</p>
       </div>`
     );
-    // La touche Échap ferme cette fenêtre (une seule fois, retirée à la fermeture).
-    const onKey = (e) => {
-      const open = !document.getElementById('modal-backdrop').classList.contains('hidden') && document.getElementById('drawer-amount-value');
-      if (!open) {
-        document.removeEventListener('keydown', onKey);
-        return;
-      }
-      if (e.key === 'Escape') {
-        document.removeEventListener('keydown', onKey);
-        closeModal();
-      }
-    };
-    document.addEventListener('keydown', onKey);
+    // La touche Échap ferme cette fenêtre, comme toutes les autres (js/back-nav.js).
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -1757,6 +1745,61 @@ async function reloadDashboardMetricsOnly() {
   }
 }
 
+/** Accord simple : « 1 commande », « 2 commandes ». */
+function plural(n, one, many) {
+  return `${n} ${n > 1 ? many : one}`;
+}
+
+/**
+ * Lot D (D1) : commandes QR servies mais pas encore encaissées (ni la commande, ni sa vente liée).
+ * Une commande encaissée depuis le POS garde « non payée » côté QR : sa vente liée « Validée » suffit.
+ */
+function servedUnpaidOrders() {
+  return (state.qrOrders || []).filter(
+    (o) => o.status === 'served' && o.payment_status !== 'paid' && o.sale_status !== 'completed' && o.sale_status !== 'cancelled'
+  );
+}
+
+function dashboardServedUnpaidHtml() {
+  if (!can(['qr_orders:read', 'pos:read'])) return '';
+  const list = servedUnpaidOrders();
+  if (list.length === 0) return '';
+  const tables = [...new Set(list.map((o) => o.table_name_snapshot || o.table_code_snapshot).filter(Boolean))];
+  return `<div class="card" id="dash-served-unpaid" style="border-left:4px solid var(--warning);">
+    <div class="section-head" style="margin-bottom:6px;">
+      <h3>Commandes servies non encaissées</h3>
+      <button type="button" class="btn btn-amber btn-sm" id="btn-dash-served-unpaid">Encaisser</button>
+    </div>
+    <p class="muted-text" style="margin:0;">${esc(plural(list.length, 'commande servie attend', 'commandes servies attendent'))} d’être encaissée${list.length > 1 ? 's' : ''}${tables.length ? ` : ${esc(tables.join(', '))}` : ''}.</p>
+  </div>`;
+}
+
+/** Lot D (D1) : achats du jour et achats en attente de réception (écran Achats en un coup d'œil). */
+function dashboardPurchasesHtml(cur) {
+  if (!can('purchases:read')) return '';
+  const today = todayIsoDate();
+  const list = state.purchases || [];
+  const receivedToday = list.filter((p) => p.status === 'received' && String(p.received_at || '').slice(0, 10) === today);
+  const waiting = list.filter((p) => p.status === 'ordered' || p.status === 'draft');
+  const sum = (arr) => arr.reduce((s, p) => s + Number(p.total_amount || 0), 0);
+  return `<div class="card" id="dash-purchases">
+    <div class="section-head" style="margin-bottom:8px;">
+      <h3>Achats</h3>
+      <button type="button" class="btn btn-outline btn-sm" data-jump="purchases">Voir les achats</button>
+    </div>
+    <div class="z-report-grid" style="margin:0;">
+      <div class="z-stat-box">
+        <div class="z-stat-label">Réceptionnés aujourd’hui</div>
+        <div class="z-stat-val">${esc(plural(receivedToday.length, 'achat', 'achats'))} · ${esc(fmtMoney(sum(receivedToday), cur))}</div>
+      </div>
+      <div class="z-stat-box">
+        <div class="z-stat-label">En attente de réception</div>
+        <div class="z-stat-val">${esc(plural(waiting.length, 'achat', 'achats'))} · ${esc(fmtMoney(sum(waiting), cur))}</div>
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderDashboard() {
   const cur = CURRENCY();
   const period = state.dashboardPeriod || 'all';
@@ -1936,13 +1979,13 @@ function renderDashboard() {
 
       <div class="card kpi-card">
         <div class="kpi-top">
-          <span class="kpi-label">${canSeeCosts() ? 'Caisse &amp; Valorisation PMP' : 'Caisse'}</span>
+          <span class="kpi-label">${canSeeCosts() ? 'Caisse &amp; valeur du stock' : 'Caisse'}</span>
           <span class="kpi-icon ${cashIsOpen ? 'is-blue' : 'is-red'}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/></svg>
           </span>
         </div>
         <div class="kpi-value">${cashIsOpen ? 'Caisse ouverte' : 'Caisse fermée'}</div>
-        <div class="kpi-foot">${canSeeCosts() ? `Stock PMP : ${esc(fmtCost(state.invSummary ? state.invSummary.total_inventory_valuation : 0, cur))}` : (cashIsOpen ? 'Session en cours' : 'Aucune session ouverte')}</div>
+        <div class="kpi-foot">${canSeeCosts() ? `Valeur du stock : ${esc(fmtCost(state.invSummary ? state.invSummary.total_inventory_valuation : 0, cur))}` : (cashIsOpen ? 'Session en cours' : 'Aucune session ouverte')}</div>
       </div>
 
       <div class="card kpi-card">
@@ -1956,6 +1999,9 @@ function renderDashboard() {
         <div class="kpi-foot">${state.invSummary?.out_of_stock_count || 0} rupture(s) critique(s)</div>
       </div>
     </div>
+
+    ${dashboardServedUnpaidHtml()}
+    ${dashboardPurchasesHtml(cur)}
 
     <div class="two-col">
       <div class="card">
@@ -1982,10 +2028,12 @@ function renderDashboard() {
       </div>
       <div class="toolbar">
         <button class="btn btn-primary" data-jump="tables" type="button">Plan de Salle (${occupiedTablesCount}/${activeFloorTables.length})</button>
-        <button class="btn btn-amber" data-jump="pos" type="button">Ouvrir Caisse POS</button>
+        <button class="btn btn-amber" data-jump="pos" type="button">Vendre (POS)</button>
         <button class="btn btn-outline" data-jump="catalog" type="button">Catalogue &amp; Recettes</button>
         <button class="btn btn-outline" data-jump="purchases" type="button">Achats &amp; Fournisseurs</button>
-        <button class="btn btn-outline" data-jump="cash" type="button">${state.cashCurrent ? 'Rapport Z &amp; Clôture' : 'Ouvrir Caisse'}</button>
+        ${state.cashCurrent || !can('cash:write')
+          ? `<button class="btn btn-outline" data-jump="cash" type="button">${state.cashCurrent ? 'Fermer la caisse (Z)' : 'Ouvrir la caisse'}</button>`
+          : '<button class="btn btn-outline" id="btn-dash-open-cash" type="button">Ouvrir la caisse</button>'}
         ${can('subscription:manage') ? `<button class="btn btn-outline" data-jump="subscription" type="button">Licence (${esc(currencyLabel(cur))})</button>` : ''}
       </div>
     </div>
@@ -2100,6 +2148,13 @@ function renderDashboard() {
 }
 
 function bindDashboard() {
+  document.getElementById('btn-dash-open-cash')?.addEventListener('click', () => openCashOpeningModal());
+  // « Encaisser » : la liste des commandes s'ouvre sur « Servies » (l'onglet « En cours » ne les montre pas).
+  document.getElementById('btn-dash-served-unpaid')?.addEventListener('click', () => {
+    state.subtabs.qrOrders = 'live';
+    state.qrOrderStatusFilter = 'served';
+    setRoute('qr-orders');
+  });
   document.querySelectorAll('[data-dash-period]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const nextPeriod = btn.dataset.dashPeriod || 'all';
@@ -3400,7 +3455,7 @@ function bindPos() {
     document.getElementById('pos-ticket-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
-  document.getElementById('btn-pos-open-cash')?.addEventListener('click', () => setRoute('cash'));
+  document.getElementById('btn-pos-open-cash')?.addEventListener('click', () => openCashOpeningModal());
 
   document.getElementById('btn-pos-clear-receipt')?.addEventListener('click', () => {
     state.lastPosReceipt = null;
@@ -6493,6 +6548,58 @@ function openExpenseReceipt(expenseId) {
   openModal('Photo du reçu', `<div style="text-align:center;"><img src="/api/cash/expenses/${encodeURIComponent(expenseId)}/receipt" alt="Photo du reçu" style="max-width:100%;max-height:70vh;border-radius:8px;" /></div>`);
 }
 
+/** Lot D (D1) : « Reste après dépenses », envoyé par le serveur au propriétaire seul (caisse ouverte). */
+function hasRemainingCard(cs) {
+  return !!cs && typeof cs.metrics?.remainingAfterExpenses === 'number';
+}
+
+/** Lot D (D1) : ouvrir la caisse dans une petite fenêtre, sans quitter l'écran en cours (POS, tableau de bord). */
+function openCashOpeningModal() {
+  if (!can('cash:write')) {
+    setRoute('cash');
+    return;
+  }
+  const cur = CURRENCY();
+  openModal(
+    'Ouvrir la caisse',
+    `<form id="modal-open-cash-form" class="form-stack">
+      <div class="field">
+        <label for="modal-cash-opening">Fond de caisse initial (${esc(currencyLabel(cur))})</label>
+        <input id="modal-cash-opening" data-field="openingAmount" type="number" step="0.01" min="0" value="50000" required />
+      </div>
+      <p class="muted-text" style="margin:0;font-size:12.5px;">Les espèces déjà dans le tiroir avant le premier client.</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button type="button" id="btn-modal-open-cash-cancel" class="btn btn-outline">Annuler</button>
+        <button type="submit" class="btn btn-primary">Ouvrir la caisse</button>
+      </div>
+    </form>`
+  );
+  document.getElementById('btn-modal-open-cash-cancel')?.addEventListener('click', closeModal);
+  const form = document.getElementById('modal-open-cash-form');
+  setTimeout(() => document.getElementById('modal-cash-opening')?.focus(), 50);
+  const doOpen = async (openingAmount) => {
+    await apiFetch('/api/cash/sessions/open', { method: 'POST', body: { openingAmount } });
+    closeModal();
+    showToast('Caisse ouverte', 'success');
+    await refreshAllData({ force: true });
+  };
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const openingAmount = parseFloat(document.getElementById('modal-cash-opening').value || '0');
+    if (needsCashOpeningConfirmation(openingAmount, cur)) {
+      confirmActionModal({
+        title: 'Confirmer le fond de caisse',
+        message: `Vous allez ouvrir la caisse avec un fond initial de ${fmtMoney(openingAmount, cur)}. Ce montant dépasse ${fmtMoney(cashOpeningConfirmThreshold(cur), cur)} : vérifiez qu’il n’y a pas de zéro en trop. Confirmez-vous ce montant ?`,
+        confirmLabel: 'Oui, ouvrir la caisse',
+        variant: 'primary',
+        onConfirm: () => doOpen(openingAmount),
+      });
+      return;
+    }
+    await withFormSubmit(form, () => doOpen(openingAmount));
+  });
+}
+
 function renderCash() {
   const cur = CURRENCY();
   const cs = state.cashCurrent;
@@ -6515,7 +6622,7 @@ function renderCash() {
             </form>
           </div>${can('expenses:write') ? expenseFormCardHtml(cur, false) : ''}</div>`
         : `<div class="card"><p class="muted-text" style="margin:0;">Aucune session de caisse ouverte actuellement (mode consultation uniquement).</p></div>${can('expenses:write') ? `<div style="margin-top:16px;max-width:640px;">${expenseFormCardHtml(cur, false)}</div>` : ''}`
-      : `<div class="kpi-grid kpi-grid-5">
+      : `<div class="kpi-grid ${hasRemainingCard(cs) ? 'kpi-grid-6' : 'kpi-grid-5'}">
             <div class="card kpi-card">
               <div class="kpi-label">Chiffre d'affaires Net</div>
               <div class="kpi-value">${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(z?.netSales || 0, cur))}</div>
@@ -6531,6 +6638,11 @@ function renderCash() {
               <div class="kpi-value">${esc(fmtMoney(cs.metrics?.totalExpenses || 0, cur))}</div>
               <div class="kpi-foot">Payées par la caisse · Fond initial : ${esc(fmtMoney(cs.openingAmount, cur))}</div>
             </div>
+            ${hasRemainingCard(cs) ? `<div class="card kpi-card" id="kpi-remaining-after-expenses">
+              <div class="kpi-label">Reste après dépenses</div>
+              <div class="kpi-value" style="${Number(cs.metrics.remainingAfterExpenses) < 0 ? 'color:var(--danger);' : ''}">${esc(fmtMoney(cs.metrics.remainingAfterExpenses, cur))}</div>
+              <div class="kpi-foot">Ventes moins dépenses payées par la caisse · Visible par vous seul</div>
+            </div>` : ''}
             <div class="card kpi-card">
               <div class="kpi-label">Remboursements</div>
               <div class="kpi-value">${esc(fmtMoney(cs.metrics?.cashRefunds || 0, cur))}</div>

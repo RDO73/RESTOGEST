@@ -217,6 +217,27 @@
     },
   };
 
+  // Touche Échap (ordinateur) : ferme la fenêtre ou le menu ouvert du dessus, comme sa croix. Toutes les fenêtres
+  // déclarées ici en profitent (application, site, menu QR), sans gestionnaire propre à chaque fenêtre.
+  function topOpenOverlay() {
+    for (let i = openStack.length - 1; i >= 0; i -= 1) {
+      const ov = overlays.find((o) => o.id === openStack[i]);
+      if (ov && ov.isOpen()) return ov;
+    }
+    for (let i = overlays.length - 1; i >= 0; i -= 1) {
+      if (overlays[i].isOpen()) return overlays[i];
+    }
+    return null;
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+    check();
+    const ov = topOpenOverlay();
+    if (!ov) return;
+    e.preventDefault();
+    ov.close();
+  });
+
   window.addEventListener('popstate', onPop);
   window.RgBackNav = api;
 })();

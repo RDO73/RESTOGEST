@@ -167,7 +167,7 @@ export function renderOverview(state) {
               .map(
                 (e) => `<tr>
                 <td data-label="Établissement"><strong>${esc(e.name)}</strong>${e.current ? ' <span class="muted-text">(actif)</span>' : ''}</td>
-                <td data-label="Aujourd’hui">${fmtMoney(e.todayRevenue, e.currency)} <span class="muted-text">· ${esc(e.todayTickets)} t.</span></td>
+                <td data-label="Aujourd’hui">${fmtMoney(e.todayRevenue, e.currency)} <span class="muted-text">· ${esc(e.todayTickets)} ${Number(e.todayTickets) > 1 ? 'tickets' : 'ticket'}</span></td>
                 <td data-label="Hier">${fmtMoney(e.yesterdayRevenue, e.currency)}</td>
                 <td data-label="Annulations">${esc(e.todayCancelled)}</td>
                 <td data-label="Caisse">${e.openCashSessions > 0 ? '<span class="status-pill status-open">Ouverte</span>' : '<span class="status-pill status-closed">Fermée</span>'}</td>
