@@ -177,3 +177,87 @@ describe.each(['SN', 'GN'] as const)('CLIENT QR (%s)', (country) => {
     expect(after.establishment.requireCustomerPhone).toBe(true);
   });
 });
+
+async function createEmployee(ownerToken: string, rolePreset: string, label: string) {
+  seq += 1;
+  const email = `lotd3.${label}.${Date.now()}.${seq}@teranga.sn`;
+  const created = await api('/api/staff', { method: 'POST', token: ownerToken, body: { fullName: `Employé ${label}`, email, password: PASSWORD, rolePreset } });
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  const login = await api('/api/auth/login', { method: 'POST', body: { email, password: PASSWORD } });
+  expect(login.status).toBe(200);
+  return login.body.data.token as string;
+}
+
+describe.each(['SN', 'GN'] as const)('TABLES EN SÉRIE (%s)', (country) => {
+  it('ajouter 3 tables : la numérotation continue (Table 7 à Table 9), zone et places choisies', async () => {
+    const r = await register(country, { tableCount: 6 });
+    const add = await api('/api/qr/tables/batch', { method: 'POST', token: r.owner, body: { count: 3, zone: 'Terrasse', seats: 2 } });
+    expect(add.status, JSON.stringify(add.body)).toBe(201);
+    expect(add.body.data.map((t: any) => t.name)).toEqual(['Table 7', 'Table 8', 'Table 9']);
+    expect(add.body.data.map((t: any) => t.code)).toEqual(['T07', 'T08', 'T09']);
+    expect(add.body.data.every((t: any) => t.zone === 'Terrasse' && Number(t.seats) === 2 && t.qr_token)).toBe(true);
+    const tokens = new Set((await tablesOf(r.owner)).map((t) => t.qr_token));
+    expect(tokens.size).toBe(10);
+  });
+  it('nombre absent, nul ou au-delà de la formule : refusé, rien n’est créé', async () => {
+    const r = await register(country, { tableCount: 1 });
+    const none = await api('/api/qr/tables/batch', { method: 'POST', token: r.owner, body: { count: 0 } });
+    expect(none.status).toBe(400);
+    expect(JSON.stringify(none.body)).toContain('count');
+    await adminPoolRef!.query(`UPDATE public.company_subscriptions SET custom_max_tables = 5 WHERE company_id = $1`, [r.companyId]);
+    const over = await api('/api/qr/tables/batch', { method: 'POST', token: r.owner, body: { count: 4 } });
+    expect(over.status).toBe(403);
+    expect(await tablesOf(r.owner)).toHaveLength(2);
+  });
+  it('modifier une table : nom, zone et places ; le QR code ne change pas', async () => {
+    const t = tenants[country];
+    const before = (await tablesOf(t.owner)).find((x) => x.name === 'Table 2');
+    const put = await api(`/api/qr/tables/${before.id}`, { method: 'PUT', token: t.owner, body: { name: 'Terrasse 1', zone: 'Terrasse', seats: 6 } });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    const after = (await tablesOf(t.owner)).find((x) => x.id === before.id);
+    expect([after.name, after.zone, Number(after.seats), after.qr_token]).toEqual(['Terrasse 1', 'Terrasse', 6, before.qr_token]);
+  });
+  it('supprimer une sélection : les tables sans commande partent, une table déjà utilisée est gardée', async () => {
+    const r = await register(country, { tableCount: 3 });
+    await api('/api/qr/settings/customer-info', { method: 'PUT', token: r.owner, body: { requireCustomerName: false, requireCustomerPhone: false } });
+    const prod = await api('/api/catalog/products', {
+      method: 'POST',
+      token: r.owner,
+      body: { name: `Thé ${country}`, productType: 'finished_good', unit: 'tasse', sellingPrice: country === 'SN' ? 300 : 3000, costPrice: 0, inventoryTracking: 'none' },
+    });
+    const list = (await tablesOf(r.owner)).filter((x) => x.table_type === 'table');
+    const used = list.find((x) => x.name === 'Table 1');
+    const order = await api(`/api/public/qr/menu/${used.qr_token}/orders`, { method: 'POST', body: { orderType: 'dine_in', items: [{ productId: prod.body.data.id, quantity: 1 }] } });
+    expect(order.status, JSON.stringify(order.body)).toBe(201);
+    const del = await api('/api/qr/tables/delete-many', { method: 'POST', token: r.owner, body: { ids: list.map((x) => x.id) } });
+    expect(del.status, JSON.stringify(del.body)).toBe(200);
+    expect(del.body.data.deleted).toBe(2);
+    expect(del.body.data.kept).toEqual([{ id: used.id, name: 'Table 1' }]);
+    const left = (await tablesOf(r.owner)).filter((x) => x.table_type === 'table');
+    expect(left.map((x) => x.name)).toEqual(['Table 1']);
+    expect((await api('/api/qr/tables/delete-many', { method: 'POST', token: r.owner, body: { ids: [] } })).status).toBe(400);
+  });
+  it('une table d’un autre restaurant n’est ni supprimée ni modifiée', async () => {
+    const t = tenants[country];
+    const other = tenants[country === 'SN' ? 'GN' : 'SN'];
+    const foreign = (await tablesOf(other.owner)).find((x) => x.name === 'Table 3');
+    const del = await api('/api/qr/tables/delete-many', { method: 'POST', token: t.owner, body: { ids: [foreign.id] } });
+    expect(del.status).toBe(200);
+    expect(del.body.data.deleted).toBe(0);
+    expect((await api(`/api/qr/tables/${foreign.id}`, { method: 'PUT', token: t.owner, body: { name: 'Piratée' } })).status).toBe(404);
+    expect((await tablesOf(other.owner)).find((x) => x.id === foreign.id).name).toBe('Table 3');
+  });
+  it('droits : le gérant ajoute et supprime ; le caissier voit les tables mais ne peut rien changer', async () => {
+    const t = tenants[country];
+    const manager = await createEmployee(t.owner, 'manager', `gerant-${country}`);
+    const cashier = await createEmployee(t.owner, 'cashier', `caissier-${country}`);
+    const add = await api('/api/qr/tables/batch', { method: 'POST', token: manager, body: { count: 1 } });
+    expect(add.status, JSON.stringify(add.body)).toBe(201);
+    expect((await tablesOf(cashier)).length).toBeGreaterThan(0);
+    expect((await api('/api/qr/tables/batch', { method: 'POST', token: cashier, body: { count: 1 } })).status).toBe(403);
+    expect((await api('/api/qr/tables/delete-many', { method: 'POST', token: cashier, body: { ids: [add.body.data[0].id] } })).status).toBe(403);
+    expect((await api(`/api/qr/tables/${add.body.data[0].id}`, { method: 'PUT', token: cashier, body: { name: 'X' } })).status).toBe(403);
+    const del = await api('/api/qr/tables/delete-many', { method: 'POST', token: manager, body: { ids: [add.body.data[0].id] } });
+    expect(del.body.data.deleted).toBe(1);
+  });
+});

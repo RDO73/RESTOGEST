@@ -273,6 +273,99 @@ qrAdminRouter.post('/tables', guard.perm('tables:write'), async (req, res, next)
   }
 });
 
+/**
+ * Lot D (D3) : ajouter plusieurs tables d'un coup. Elles suivent la numérotation existante
+ * (« Table 7 », « Table 8 »… si « Table 6 » existe), dans la limite de la formule.
+ */
+qrAdminRouter.post('/tables/batch', guard.perm('tables:write'), async (req, res, next) => {
+  try {
+    const schema = z.object({
+      count: z.number({ invalid_type_error: 'Indiquez un nombre de tables.' }).int().min(1, 'Au moins 1 table.').max(50, '50 tables au plus à la fois.'),
+      zone: z.string().trim().min(1).max(80).default('Salle'),
+      seats: z.number().int().min(1).max(100).default(4),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      throw createHttpError(400, issue?.message || 'Données invalides', 'VALIDATION_ERROR', String(issue?.path?.[0] || 'count'));
+    }
+    const data = parsed.data;
+
+    const created = await withCompanyQuotaLock(`tables:${req.auth!.companyId}`, async () => {
+      await enforceSubscriptionQuota(adminPool, req.auth!.companyId, 'tables', { incrementBy: data.count });
+      return withTenantContext(req.auth!, async (client) => {
+        const existing = await client.query(
+          `SELECT code, name FROM public.dining_tables WHERE company_id = $1`,
+          [req.auth!.companyId]
+        );
+        const codes = new Set(existing.rows.map((r: any) => String(r.code).toUpperCase()));
+        let last = 0;
+        for (const r of existing.rows) {
+          const byName = /^table\s+0*(\d+)$/i.exec(String(r.name).trim());
+          const byCode = /^T0*(\d+)$/i.exec(String(r.code).trim());
+          for (const m of [byName, byCode]) if (m) last = Math.max(last, Number(m[1]));
+        }
+        const rows: any[] = [];
+        let n = last;
+        while (rows.length < data.count) {
+          n += 1;
+          const code = `T${String(n).padStart(2, '0')}`;
+          if (codes.has(code)) continue;
+          const ins = await client.query(
+            `INSERT INTO public.dining_tables (company_id, code, name, zone, seats, table_type, qr_token, is_active, current_status)
+             VALUES ($1, $2, $3, $4, $5, 'table', $6, TRUE, 'free')
+             RETURNING *`,
+            [req.auth!.companyId, code, `Table ${n}`, data.zone, data.seats, generateSecureToken(24)]
+          );
+          codes.add(code);
+          rows.push({ ...ins.rows[0], public_menu_path: `/menu/${ins.rows[0].qr_token}` });
+        }
+        return rows;
+      });
+    });
+
+    res.status(201).json({ success: true, data: created, message: `${created.length} table(s) ajoutée(s)` });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * Lot D (D3) : supprimer plusieurs tables d'un coup. Une table qui a déjà reçu des commandes est gardée
+ * (historique conservé) : elle est seulement listée, pour que le propriétaire la désactive s'il le souhaite.
+ */
+qrAdminRouter.post('/tables/delete-many', guard.perm('tables:write'), async (req, res, next) => {
+  try {
+    const schema = z.object({ ids: z.array(z.string().uuid()).min(1, 'Cochez au moins une table.').max(200) });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      throw createHttpError(400, parsed.error.issues[0]?.message || 'Données invalides', 'VALIDATION_ERROR', 'ids');
+    }
+    const ids = Array.from(new Set(parsed.data.ids));
+    const result = await withTenantContext(req.auth!, async (client) => {
+      const found = await client.query(
+        `SELECT dt.id, dt.name,
+                (SELECT COUNT(*)::INT FROM public.qr_orders qo WHERE qo.table_id = dt.id AND qo.company_id = dt.company_id) AS orders_count
+         FROM public.dining_tables dt
+         WHERE dt.company_id = $1 AND dt.id = ANY($2::UUID[])`,
+        [req.auth!.companyId, ids]
+      );
+      const deletable = found.rows.filter((r: any) => Number(r.orders_count) === 0).map((r: any) => r.id);
+      const kept = found.rows.filter((r: any) => Number(r.orders_count) > 0).map((r: any) => ({ id: r.id, name: r.name }));
+      if (deletable.length > 0) {
+        await client.query(
+          `DELETE FROM public.dining_tables WHERE company_id = $1 AND id = ANY($2::UUID[])`,
+          [req.auth!.companyId, deletable]
+        );
+      }
+      return { deleted: deletable.length, kept, notFound: ids.length - found.rows.length };
+    });
+    res.json({ success: true, data: result });
+  } catch (error) {
+    next(error);
+  }
+});
+
 qrAdminRouter.put('/tables/:id', guard.perm('tables:write'), async (req, res, next) => {
   try {
     const tableId = req.params.id;

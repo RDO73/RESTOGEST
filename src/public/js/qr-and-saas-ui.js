@@ -251,9 +251,27 @@ function renderQrCustomerInfoSettings(qrSettings, canManage) {
     </form>`;
 }
 
+/** Lot D (D3) : numéro de la prochaine « Table N » (même règle que le serveur). */
+export function nextTableNumber(tables) {
+  let last = 0;
+  for (const t of tables || []) {
+    const byName = /^table\s+0*(\d+)$/i.exec(String(t.name || '').trim());
+    const byCode = /^T0*(\d+)$/i.exec(String(t.code || '').trim());
+    for (const m of [byName, byCode]) if (m) last = Math.max(last, Number(m[1]));
+  }
+  return last + 1;
+}
+
 export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
-  const subtab = state.subtabs.tables || 'floor';
+  const canWriteTables = typeof can === 'function' && can('tables:write');
+  const requestedSubtab = state.subtabs.tables || 'floor';
+  // Gérer les tables : réservé aux comptes qui peuvent les modifier (le caissier voit le plan de salle).
+  const subtab = requestedSubtab === 'manage' && !canWriteTables ? 'floor' : requestedSubtab;
   const qrTables = state.qrTables || [];
+  const zoneNames = Array.from(new Set(qrTables.map((t) => t.zone).filter(Boolean)));
+  const salleTables = qrTables.filter((t) => t.table_type === 'table');
+  const defaultZone = salleTables[salleTables.length - 1]?.zone || zoneNames[0] || 'Salle';
+  const nextTableHint = `prochaine : Table ${nextTableNumber(qrTables)}`;
   const qrSettings = state.qrSettings || {};
   const qrOptions = state.qrOptions || [];
   const zoneFilter = state.tableZone || 'all';
@@ -271,9 +289,9 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
       <button type="button" class="subtab ${subtab === 'floor' ? 'active' : ''}" data-tables-subtab="floor">
         🪑 Plan de Salle &amp; QR Codes (${qrTables.length})
       </button>
-      <button type="button" class="subtab ${subtab === 'manage' ? 'active' : ''}" data-tables-subtab="manage">
-        ➕ Créer / Gérer les Tables
-      </button>
+      ${canWriteTables ? `<button type="button" class="subtab ${subtab === 'manage' ? 'active' : ''}" data-tables-subtab="manage">
+        Gérer les tables
+      </button>` : ''}
       <button type="button" class="subtab ${subtab === 'menu-config' ? 'active' : ''}" data-tables-subtab="menu-config">
         🎨 Menu Digital &amp; Options Produits
       </button>
@@ -405,91 +423,122 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
       : ''
     }
 
-    ${subtab === 'manage'
+    ${subtab === 'manage' && canWriteTables
       ? `
           <div class="two-col">
-            <div class="card">
-              <div class="section-head"><h3>Créer une nouvelle Table ou Comptoir QR</h3></div>
-              <form id="form-create-qr-table" class="form-stack">
-                <div class="field-row">
-                  <div class="field">
-                    <label>Code unique (ex: T15, VIP2)</label>
-                    <input id="qt-code" data-field="code" required placeholder="T15" />
+            <div>
+              <div class="card">
+                <div class="section-head"><h3>Ajouter plusieurs tables</h3></div>
+                <form id="form-batch-qr-tables" class="form-stack" novalidate>
+                  <p class="muted-text" style="margin:0;font-size:13px;">Les nouvelles tables suivent vos numéros (${esc(nextTableHint)}). Chaque table a son QR code.</p>
+                  <div class="field-row">
+                    <div class="field">
+                      <label for="qtb-count">Nombre de tables</label>
+                      <input id="qtb-count" data-field="count" type="number" inputmode="numeric" min="1" max="50" step="1" value="5" required data-required-message="Indiquez le nombre de tables à ajouter." />
+                    </div>
+                    <div class="field">
+                      <label for="qtb-seats">Places par table</label>
+                      <input id="qtb-seats" data-field="seats" type="number" inputmode="numeric" min="1" max="100" step="1" value="4" required />
+                    </div>
                   </div>
                   <div class="field">
-                    <label>Nom affiché</label>
-                    <input id="qt-name" data-field="name" required placeholder="Table 15" />
+                    <label for="qtb-zone">Zone</label>
+                    <input id="qtb-zone" data-field="zone" list="qt-zone-list" value="${esc(defaultZone)}" required placeholder="Salle, Terrasse…" />
                   </div>
-                </div>
-                <div class="field-row">
+                  <button type="submit" class="btn btn-primary">Ajouter les tables</button>
+                </form>
+              </div>
+
+              <div class="card">
+                <div class="section-head"><h3>Ajouter une table</h3></div>
+                <form id="form-create-qr-table" class="form-stack">
+                  <div class="field-row">
+                    <div class="field">
+                      <label for="qt-name">Nom de la table</label>
+                      <input id="qt-name" data-field="name" required placeholder="Table 15, Terrasse 2…" />
+                    </div>
+                    <div class="field">
+                      <label for="qt-code">Code court</label>
+                      <input id="qt-code" data-field="code" required placeholder="T15" />
+                    </div>
+                  </div>
+                  <div class="field-row">
+                    <div class="field">
+                      <label for="qt-zone">Zone</label>
+                      <input id="qt-zone" data-field="zone" list="qt-zone-list" required value="${esc(defaultZone)}" placeholder="Salle, Terrasse…" />
+                    </div>
+                    <div class="field">
+                      <label for="qt-seats">Places</label>
+                      <input id="qt-seats" data-field="seats" type="number" min="1" max="100" value="4" required />
+                    </div>
+                  </div>
                   <div class="field">
-                    <label>Zone / Espace</label>
-                    <input id="qt-zone" data-field="zone" required value="Salle intérieure" placeholder="Salle intérieure, Terrasse, VIP..." />
+                    <label for="qt-type">Type de QR code</label>
+                    <select id="qt-type" data-field="tableType">
+                      <option value="table">Table (service à table)</option>
+                      <option value="takeaway_qr">À emporter</option>
+                      <option value="counter">Comptoir</option>
+                    </select>
                   </div>
-                  <div class="field">
-                    <label>Nombre de places</label>
-                    <input id="qt-seats" data-field="seats" type="number" min="1" max="50" value="4" required />
-                  </div>
-                </div>
-                <div class="field">
-                  <label>Type de QR Code</label>
-                  <select id="qt-type" data-field="tableType">
-                    <option value="table">🍽️ Table de salle / terrasse (service à table)</option>
-                    <option value="takeaway_qr">🛍️ QR Code général « À Emporter » (Pâtisserie / Fast-food)</option>
-                    <option value="counter">🏪 QR Code Comptoir</option>
-                  </select>
-                </div>
-                <button type="submit" class="btn btn-primary">Générer la table &amp; son QR Code sécurisé</button>
-              </form>
+                  <button type="submit" class="btn btn-outline">Ajouter la table</button>
+                </form>
+                <datalist id="qt-zone-list">${zoneNames.map((z) => `<option value="${esc(z)}"></option>`).join('')}</datalist>
+              </div>
             </div>
 
             <div class="card">
-              <div class="section-head"><h3>Administration &amp; Sécurité des QR Codes</h3></div>
+              <div class="section-head">
+                <h3>Vos tables (${qrTables.length})</h3>
+              </div>
+              ${qrTables.length === 0
+        ? '<p class="muted-text" id="qt-empty">Aucune table pour le moment. Ajoutez-en avec le formulaire.</p>'
+        : `
+              <div class="qt-bulk-bar" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                  <input type="checkbox" id="qt-select-all" /> Tout cocher
+                </label>
+                <button type="button" id="btn-delete-selected-tables" class="btn btn-danger btn-sm" disabled>Supprimer la sélection</button>
+              </div>
               <div class="table-wrap">
-                <table class="responsive-table">
+                <table class="responsive-table" id="qt-manage-list">
                   <thead>
                     <tr>
-                      <th>Code / Nom</th>
+                      <th style="width:34px;"><span class="sr-only">Cocher</span></th>
+                      <th>Table</th>
                       <th>Zone</th>
                       <th>Statut</th>
-                      <th>Actions QR &amp; Sécurité</th>
+                      <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     ${qrTables
-        .map(
-          (t) => `
-                          <tr>
+          .map(
+            (t) => `
+                          <tr data-table-row="${esc(t.id)}">
+                            <td data-label="Cocher"><input type="checkbox" class="qt-select" value="${esc(t.id)}" aria-label="Cocher ${esc(t.name)}" /></td>
                             <td data-label="Table">
-                              <strong>${esc(t.code)}</strong> — ${esc(t.name)}
-                              <div class="muted-text mono" style="font-size:10px;">Token: ${esc(String(t.qr_token).slice(0, 12))}…</div>
+                              <strong>${esc(t.name)}</strong> <span class="muted-text mono" style="font-size:11px;">(${esc(t.code)})</span>
+                              ${t.table_type === 'takeaway_qr' ? '<div class="muted-text" style="font-size:12px;">À emporter</div>' : t.table_type === 'counter' ? '<div class="muted-text" style="font-size:12px;">Comptoir</div>' : ''}
                             </td>
-                            <td data-label="Zone">${esc(t.zone)} (${t.seats} pl.)</td>
+                            <td data-label="Zone">${esc(t.zone)} · ${esc(String(t.seats))} ${Number(t.seats) > 1 ? 'places' : 'place'}</td>
                             <td data-label="Statut">
-                              <span class="status-pill ${t.is_active ? 'status-open' : 'status-closed'}">
-                                ${t.is_active ? 'Active' : 'Désactivée'}
-                              </span>
+                              <span class="status-pill ${t.is_active ? 'status-open' : 'status-closed'}">${t.is_active ? 'Active' : 'Désactivée'}</span>
                             </td>
                             <td data-label="Actions">
                               <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                                <button type="button" class="btn btn-outline btn-sm" data-regen-qr="${esc(t.id)}" title="Révoquer l'ancien QR et en générer un nouveau">
-                                  🔄 Régénérer QR
-                                </button>
-                                <button type="button" class="btn btn-outline btn-sm" data-toggle-qr-table="${esc(t.id)}" data-current-active="${t.is_active ? '1' : '0'}">
-                                  ${t.is_active ? '⏸ Désactiver' : '▶️ Réactiver'}
-                                </button>
-                                <button type="button" class="btn btn-danger btn-sm" data-delete-qr-table="${esc(t.id)}">
-                                  🗑
-                                </button>
+                                <button type="button" class="btn btn-outline btn-sm" data-edit-qr-table="${esc(t.id)}">Modifier</button>
+                                <button type="button" class="btn btn-outline btn-sm" data-regen-qr="${esc(t.id)}" title="L'ancien QR code ne marchera plus">Nouveau QR code</button>
+                                <button type="button" class="btn btn-outline btn-sm" data-toggle-qr-table="${esc(t.id)}" data-current-active="${t.is_active ? '1' : '0'}">${t.is_active ? 'Désactiver' : 'Réactiver'}</button>
+                                <button type="button" class="btn btn-danger btn-sm" data-delete-qr-table="${esc(t.id)}">Supprimer</button>
                               </div>
                             </td>
                           </tr>
                         `
-        )
-        .join('')}
+          )
+          .join('')}
                   </tbody>
                 </table>
-              </div>
+              </div>`}
             </div>
           </div>
         `
@@ -631,7 +680,7 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
   `;
 }
 
-export function bindTablesAndQrModule(state, { cur, openModal, closeModal, refreshAllData, renderRoute, setRoute, serializeSaleMeta }) {
+export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confirmActionModal, refreshAllData, renderRoute, setRoute, serializeSaleMeta, withFormSubmit }) {
   document.querySelectorAll('[data-tables-subtab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.subtabs.tables = btn.dataset.tablesSubtab;
@@ -836,6 +885,120 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, refre
     } catch (err) {
       showToast(err.message, 'error');
     }
+  });
+
+  // Lot D (D3) : ajouter plusieurs tables d'un coup
+  const batchForm = document.getElementById('form-batch-qr-tables');
+  batchForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    withFormSubmit(batchForm, async () => {
+      const res = await apiFetch('/api/qr/tables/batch', {
+        method: 'POST',
+        body: {
+          count: parseInt(document.getElementById('qtb-count').value, 10),
+          seats: parseInt(document.getElementById('qtb-seats').value || '4', 10),
+          zone: document.getElementById('qtb-zone').value.trim() || 'Salle',
+        },
+      });
+      const list = res.data || [];
+      const names = list.length > 1 ? `${list[0].name} à ${list[list.length - 1].name}` : list[0]?.name || '';
+      showToast(`${list.length} ${list.length > 1 ? 'tables ajoutées' : 'table ajoutée'} : ${names}.`, 'success');
+      await refreshAllData();
+    });
+  });
+
+  // Lot D (D3) : modifier une table (nom, zone, places)
+  document.querySelectorAll('[data-edit-qr-table]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const t = (state.qrTables || []).find((x) => x.id === btn.dataset.editQrTable);
+      if (!t) return;
+      const zones = Array.from(new Set((state.qrTables || []).map((x) => x.zone).filter(Boolean)));
+      openModal(
+        `Modifier « ${t.name} »`,
+        `<form id="qt-edit-form" class="form-stack">
+          <div class="field">
+            <label for="qte-name">Nom de la table</label>
+            <input id="qte-name" data-field="name" required maxlength="120" value="${esc(t.name)}" />
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="qte-zone">Zone</label>
+              <input id="qte-zone" data-field="zone" list="qte-zone-list" required maxlength="80" value="${esc(t.zone || '')}" />
+              <datalist id="qte-zone-list">${zones.map((z) => `<option value="${esc(z)}"></option>`).join('')}</datalist>
+            </div>
+            <div class="field">
+              <label for="qte-seats">Places</label>
+              <input id="qte-seats" data-field="seats" type="number" inputmode="numeric" min="1" max="100" step="1" required value="${esc(String(t.seats))}" />
+            </div>
+          </div>
+          <p class="muted-text" style="margin:0;font-size:12px;">Le QR code de la table ne change pas : inutile de le réimprimer.</p>
+          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+            <button type="button" id="btn-cancel-edit-table" class="btn btn-outline">Annuler</button>
+            <button type="submit" class="btn btn-primary">Enregistrer</button>
+          </div>
+        </form>`
+      );
+      document.getElementById('btn-cancel-edit-table')?.addEventListener('click', closeModal);
+      const form = document.getElementById('qt-edit-form');
+      form?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        withFormSubmit(form, async () => {
+          await apiFetch(`/api/qr/tables/${t.id}`, {
+            method: 'PUT',
+            body: {
+              name: document.getElementById('qte-name').value.trim(),
+              zone: document.getElementById('qte-zone').value.trim(),
+              seats: parseInt(document.getElementById('qte-seats').value, 10),
+            },
+          });
+          closeModal();
+          showToast('Table modifiée.', 'success');
+          await refreshAllData();
+        });
+      });
+    });
+  });
+
+  // Lot D (D3) : cocher des tables puis « Supprimer la sélection »
+  const selectAll = document.getElementById('qt-select-all');
+  const deleteSelectedBtn = document.getElementById('btn-delete-selected-tables');
+  const selectedIds = () => Array.from(document.querySelectorAll('.qt-select:checked')).map((el) => el.value);
+  const syncSelection = () => {
+    const n = selectedIds().length;
+    const all = document.querySelectorAll('.qt-select').length;
+    if (deleteSelectedBtn) {
+      deleteSelectedBtn.disabled = n === 0;
+      deleteSelectedBtn.textContent = n > 0 ? `Supprimer la sélection (${n})` : 'Supprimer la sélection';
+    }
+    if (selectAll) {
+      selectAll.checked = n > 0 && n === all;
+      selectAll.indeterminate = n > 0 && n < all;
+    }
+  };
+  selectAll?.addEventListener('change', () => {
+    document.querySelectorAll('.qt-select').forEach((el) => { el.checked = selectAll.checked; });
+    syncSelection();
+  });
+  document.querySelectorAll('.qt-select').forEach((el) => el.addEventListener('change', syncSelection));
+  deleteSelectedBtn?.addEventListener('click', () => {
+    const ids = selectedIds();
+    if (ids.length === 0) return;
+    const names = ids.map((id) => (state.qrTables || []).find((t) => t.id === id)?.name).filter(Boolean);
+    confirmActionModal({
+      title: ids.length > 1 ? `Supprimer ${ids.length} tables ?` : 'Supprimer cette table ?',
+      message: 'Leurs QR codes ne marcheront plus. Une table qui a déjà reçu des commandes est gardée pour l’historique : vous pourrez la désactiver.',
+      detailsHtml: `<p class="muted-text" style="margin:8px 0 0;font-size:13px;">${names.map((n) => esc(n)).join(', ')}</p>`,
+      confirmLabel: 'Supprimer',
+      onConfirm: async () => {
+        const res = await apiFetch('/api/qr/tables/delete-many', { method: 'POST', body: { ids } });
+        const { deleted = 0, kept = [] } = res.data || {};
+        if (deleted > 0) showToast(`${deleted} ${deleted > 1 ? 'tables supprimées' : 'table supprimée'}.`, 'success');
+        if (kept.length > 0) {
+          showToast(`Gardée${kept.length > 1 ? 's' : ''} car déjà utilisée${kept.length > 1 ? 's' : ''} (historique des commandes) : ${kept.map((k) => k.name).join(', ')}. Vous pouvez la désactiver.`, 'warning');
+        }
+        await refreshAllData();
+      },
+    });
   });
 
   document.querySelectorAll('[data-regen-qr]').forEach((btn) => {
