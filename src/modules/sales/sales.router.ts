@@ -1,3 +1,4 @@
+import { soldOutMessage } from '../shared/sold-out.js';
 import { unitFor } from '../shared/units.js';
 import { guard } from '../../auth/guard.js';
 import { Router } from 'express';
@@ -885,7 +886,8 @@ salesRouter.post('/express', guard.perm(['pos:pay', 'cash:write']), async (req, 
       // Validation et insertion ordonnée de chaque article vendable
       for (const item of data.items) {
         const prodRes = await client.query(
-          `SELECT id, name, selling_price, is_active, product_type
+          `SELECT id, name, selling_price, is_active, product_type,
+                  (sold_out_until IS NOT NULL AND sold_out_until > NOW()) AS is_sold_out
            FROM public.products WHERE id = $1`,
           [item.productId]
         );
@@ -906,6 +908,9 @@ salesRouter.post('/express', guard.perm(['pos:pay', 'cash:write']), async (req, 
             `« ${prod.name} » est une matière première / semi-fini et ne peut pas être encaissé au comptoir.`,
             'INVALID_POS_PRODUCT_TYPE'
           );
+        }
+        if (prod.is_sold_out) {
+          throw createHttpError(409, soldOutMessage(prod.name), 'PRODUCT_SOLD_OUT');
         }
         const unitPrice = resolveLineUnitPrice(req.auth, prod, item.unitPrice);
         const subtotal = roundMoney(item.quantity * unitPrice);
@@ -1023,7 +1028,9 @@ salesRouter.post('/:id/items', guard.perm('pos:write'), async (req, res, next) =
 
     const item = await withTenantContext(req.auth!, async (client) => {
       const prod = await client.query(
-        `SELECT name, selling_price, is_active, product_type FROM public.products WHERE id = $1`,
+        `SELECT name, selling_price, is_active, product_type,
+                (sold_out_until IS NOT NULL AND sold_out_until > NOW()) AS is_sold_out
+         FROM public.products WHERE id = $1`,
         [data.productId]
       );
       if (prod.rows.length === 0) {
@@ -1042,6 +1049,9 @@ salesRouter.post('/:id/items', guard.perm('pos:write'), async (req, res, next) =
           `« ${prod.rows[0].name} » est une matière première / semi-fini et ne peut pas être vendu au comptoir.`,
           'INVALID_POS_PRODUCT_TYPE'
         );
+      }
+      if (prod.rows[0].is_sold_out) {
+        throw createHttpError(409, soldOutMessage(prod.rows[0].name), 'PRODUCT_SOLD_OUT');
       }
 
       const price = resolveLineUnitPrice(req.auth, prod.rows[0], data.unitPrice);

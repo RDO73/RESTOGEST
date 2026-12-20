@@ -1069,6 +1069,22 @@ tbody tr:hover {
   transform: translateY(-1px);
 }
 .product-tile:active { transform: scale(0.98); }
+/* Lot D (D4) : plat « Épuisé aujourd’hui » : grisé, non cliquable, bandeau rouge lisible sur téléphone. */
+.product-tile.is-sold-out { cursor: not-allowed; background: #f8fafc; }
+.product-tile.is-sold-out:hover { transform: none; box-shadow: none; border-color: var(--border); }
+.product-tile.is-sold-out .product-tile-name,
+.product-tile.is-sold-out .product-tile-price { text-decoration: line-through; color: var(--text-muted); }
+.product-tile-soldout {
+  align-self: flex-start;
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid #fecaca;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+}
 
 .product-tile-badge {
   position: absolute;
@@ -2553,3 +2569,4 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 @media (max-width: 420px) {
   .og-line { grid-template-columns: minmax(0, 1fr) 84px auto; }
 }
+.catalog-soldout-pill { display: inline-block; margin-top: 4px; font-size: 11px; }

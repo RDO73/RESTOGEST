@@ -18,6 +18,7 @@ import {
   parseCatalogSpreadsheet,
 } from './spreadsheet-import.js';
 import { canSeeCostData, maskCostFields } from '../../auth/permissions.js';
+import { nextSoldOutReset } from '../shared/sold-out.js';
 
 const PRODUCT_COST_FIELDS = ['cost_price'];
 const COST_NOT_ALLOWED_MESSAGE =
@@ -37,12 +38,12 @@ catalogRouter.get('/categories', guard.perm(['catalog:read', 'recipes:read']), a
   try {
     const categories = await withTenantContext(req.auth!, async (client) => {
       const result = await client.query(
-        `SELECT c.id, c.name, c.description, c.color, c.created_at,
+        `SELECT c.id, c.name, c.description, c.color, c.sort_order, c.created_at,
                 COUNT(p.id)::INT AS products_count
          FROM public.categories c
          LEFT JOIN public.products p ON p.category_id = c.id AND p.is_active = TRUE
          GROUP BY c.id
-         ORDER BY c.name ASC`
+         ORDER BY c.sort_order ASC, c.name ASC`
       );
       return result.rows;
     });
@@ -224,7 +225,10 @@ catalogRouter.get('/products', guard.perm(['catalog:read', 'recipes:read']), asy
                 p.name, p.sku, p.product_type, p.unit, p.selling_price, p.cost_price,
                 p.inventory_tracking, p.min_stock_alert, p.is_active,
                 p.image_url, p.description,
-                COALESCE(sl.current_quantity, 0) as current_stock
+                COALESCE(sl.current_quantity, 0) as current_stock,
+                c.sort_order AS category_sort_order,
+                p.sold_out_until,
+                (p.sold_out_until IS NOT NULL AND p.sold_out_until > NOW()) AS is_sold_out_today
          FROM public.products p
          LEFT JOIN public.categories c ON c.id = p.category_id
          LEFT JOIN public.stock_levels sl ON sl.product_id = p.id
@@ -453,6 +457,59 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
       success: true,
       message: 'Produit mis à jour avec succès',
       data: canSeeCostData(req.auth) ? productRow : maskCostFields(productRow, PRODUCT_COST_FIELDS),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Lot D (D4) : « Épuisé aujourd’hui ». Le produit redevient disponible tout seul à la prochaine
+// échéance de 5 h (heure de Dakar et de Conakry, UTC), ou dès qu’on le remet en vente. Ne touche ni au
+// stock, ni aux prix, ni aux ventes déjà faites : la caisse et le menu QR refusent seulement de le vendre.
+catalogRouter.put('/products/:id/availability', guard.perm('catalog:write'), async (req, res, next) => {
+  try {
+    const productId = z.string().uuid().parse(req.params.id);
+    const { soldOut } = z.object({ soldOut: z.boolean() }).parse(req.body);
+    const until = soldOut ? nextSoldOutReset() : null;
+    const result = await withTenantContext(req.auth!, async (client) => {
+      const cur = await client.query(
+        `SELECT id, name, product_type, is_active,
+                (sold_out_until IS NOT NULL AND sold_out_until > NOW()) AS was_sold_out
+         FROM public.products WHERE id = $1`,
+        [productId]
+      );
+      if (cur.rows.length === 0) return null;
+      const row = cur.rows[0];
+      if (!['finished_good', 'service'].includes(row.product_type)) return { notSellable: true, name: row.name };
+      const upd = await client.query(
+        `UPDATE public.products SET sold_out_until = $2, updated_at = NOW() WHERE id = $1
+         RETURNING id, name, sold_out_until,
+                   (sold_out_until IS NOT NULL AND sold_out_until > NOW()) AS is_sold_out_today`,
+        [productId, until]
+      );
+      return { row: upd.rows[0], wasSoldOut: Boolean(row.was_sold_out) };
+    });
+    if (!result) {
+      res.status(404).json({ success: false, error: 'Produit introuvable' });
+      return;
+    }
+    if ((result as any).notSellable) {
+      res.status(400).json({
+        success: false,
+        error: { code: 'NOT_SELLABLE', message: `« ${(result as any).name} » n’est pas un produit vendu : il ne peut pas être mis « Épuisé aujourd’hui ».` },
+      });
+      return;
+    }
+    const { row, wasSoldOut } = result as any;
+    if (wasSoldOut !== soldOut) {
+      const label = (v: boolean) => (v ? 'Épuisé aujourd’hui' : 'Disponible');
+      await writeCatalogAudit(req, 'catalog.product_availability', 'products', productId,
+        { name: row.name, availability: label(wasSoldOut) }, { name: row.name, availability: label(soldOut) });
+    }
+    res.json({
+      success: true,
+      message: soldOut ? `« ${row.name} » est épuisé aujourd’hui. Il revient tout seul à 5 h du matin.` : `« ${row.name} » est de nouveau en vente.`,
+      data: row,
     });
   } catch (error) {
     next(error);

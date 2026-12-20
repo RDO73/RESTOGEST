@@ -156,3 +156,109 @@ describe('MIG-020', () => {
     expect(await counts()).toEqual(before);
   });
 });
+
+describe('SOLD-OUT : « Épuisé aujourd’hui », disponible tout seul à 5 h', () => {
+  it('échéance : prochain 5 h du matin (UTC = Dakar et Conakry), jamais minuit', async () => {
+    const { nextSoldOutReset } = await import('../src/modules/shared/sold-out.js');
+    expect(nextSoldOutReset(new Date('2026-12-20T14:30:00Z')).toISOString()).toBe('2026-12-21T05:00:00.000Z');
+    expect(nextSoldOutReset(new Date('2026-12-20T23:59:00Z')).toISOString()).toBe('2026-12-21T05:00:00.000Z');
+    // Après minuit, le service de la veille continue : retour le matin même à 5 h
+    expect(nextSoldOutReset(new Date('2026-12-21T01:30:00Z')).toISOString()).toBe('2026-12-21T05:00:00.000Z');
+    expect(nextSoldOutReset(new Date('2026-12-21T05:00:00Z')).toISOString()).toBe('2026-12-22T05:00:00.000Z');
+    expect(nextSoldOutReset(new Date('2026-12-31T20:00:00Z')).toISOString()).toBe('2027-01-01T05:00:00.000Z');
+  });
+
+  for (const country of ['SN', 'GN'] as const) {
+    it(`${country} : caisse et menu QR refusent le plat épuisé ; droits ; retour en vente ; retour tout seul après l’échéance`, async () => {
+      const t = tenants[country];
+      const dish = await product(t.owner, { name: `Thieboudienne ${country}`, sellingPrice: 3000 * t.k });
+      const other = await product(t.owner, { name: `Bissap ${country}`, sellingPrice: 500 * t.k, unit: 'verre' });
+      const manager = await createEmployee(t.owner, 'manager', `gerant-sold-${country}`);
+      const cashier = await createEmployee(t.owner, 'cashier', `caissier-sold-${country}`);
+      const setSold = (token: string, id: string, soldOut: boolean) =>
+        api(`/api/catalog/products/${id}/availability`, { method: 'PUT', token, body: { soldOut } });
+
+      // Droits : comme la modification du catalogue (le caissier ne peut pas)
+      expect((await setSold(cashier, dish.id, true)).status).toBe(403);
+      const mark = await setSold(manager, dish.id, true);
+      expect(mark.status, JSON.stringify(mark.body)).toBe(200);
+      expect(mark.body.message).toMatch(/épuisé aujourd’hui.*5 h du matin/);
+      const until = new Date(mark.body.data.sold_out_until);
+      expect(until.getUTCHours()).toBe(5);
+      expect(until.getTime()).toBeGreaterThan(Date.now());
+      expect(until.getTime() - Date.now()).toBeLessThanOrEqual(24 * 3600 * 1000);
+
+      // Liste des produits : vue par la caisse (caissier compris)
+      const list = await api('/api/catalog/products?sellableOnly=true', { token: cashier });
+      const row = list.body.data.find((p: any) => p.id === dish.id);
+      expect(row.is_sold_out_today).toBe(true);
+      expect(list.body.data.find((p: any) => p.id === other.id).is_sold_out_today).toBe(false);
+
+      // Caisse : vente rapide et ajout à une commande refusés, message clair
+      const open = await api('/api/cash/sessions/open', { method: 'POST', token: t.owner, body: { openingAmount: 0 } });
+      expect([200, 201, 409]).toContain(open.status);
+      const express = (id: string, price: number) => api('/api/sales/express', {
+        method: 'POST', token: cashier,
+        body: { items: [{ productId: id, quantity: 1 }], paymentMethod: 'cash', amount: price, tenderedAmount: price },
+      });
+      const refused = await express(dish.id, 3000 * t.k);
+      expect(refused.status).toBe(409);
+      expect(refused.body.error.code).toBe('PRODUCT_SOLD_OUT');
+      expect(refused.body.error.message).toBe(`« Thieboudienne ${country} » est épuisé aujourd’hui. Il revient tout seul à 5 h du matin, ou dès qu’on le remet en vente.`);
+      expect((await express(other.id, 500 * t.k)).status).toBe(201);
+      const sale = await api('/api/sales', { method: 'POST', token: cashier, body: { orderType: 'takeaway' } });
+      expect(sale.status, JSON.stringify(sale.body)).toBe(201);
+      const add = await api(`/api/sales/${sale.body.data.id}/items`, { method: 'POST', token: cashier, body: { productId: dish.id, quantity: 1 } });
+      expect(add.status).toBe(409);
+      expect(add.body.error.code).toBe('PRODUCT_SOLD_OUT');
+
+      // Menu QR : visible mais « Épuisé aujourd’hui », commande refusée
+      const tables = await api('/api/qr/tables', { token: t.owner });
+      const qrToken = String(tables.body.data.find((x: any) => x.public_menu_path)?.public_menu_path || '').split('/').pop();
+      const menu = await api(`/api/public/qr/menu/${qrToken}`);
+      expect(menu.status).toBe(200);
+      const findIn = (m: any, id: string) => JSON.stringify(m.body).includes(id) ? (m.body.data.products || []).find((p: any) => p.id === id) : null;
+      const pub = findIn(menu, dish.id);
+      expect(pub).toBeTruthy();
+      expect(pub.isSoldOutToday).toBe(true);
+      expect(pub.isAvailable).toBe(false);
+      expect(findIn(menu, other.id).isAvailable).toBe(true);
+      const order = (id: string) => api(`/api/public/qr/menu/${qrToken}/orders`, {
+        method: 'POST', body: { orderType: 'dine_in', items: [{ productId: id, quantity: 1 }], customerName: 'Awa', customerPhone: '+221770000000' },
+      });
+      const qrRefused = await order(dish.id);
+      expect(qrRefused.status).toBe(400);
+      expect(qrRefused.body.error.code).toBe('PRODUCT_SOLD_OUT');
+      expect(qrRefused.body.error.message).toMatch(/épuisé aujourd’hui/);
+
+      // Historique : une ligne lisible ; remettre « épuisé » deux fois n'en écrit pas une seconde
+      expect((await setSold(t.owner, dish.id, true)).status).toBe(200);
+      const audit = await adminPoolRef!.query(
+        `SELECT old_values, new_values FROM public.audit_logs WHERE company_id = $1 AND action = 'catalog.product_availability' AND record_id = $2`,
+        [t.companyId, dish.id]);
+      expect(audit.rows).toHaveLength(1);
+      expect(audit.rows[0].new_values.availability).toBe('Épuisé aujourd’hui');
+
+      // Remis en vente à la main
+      const back = await setSold(manager, dish.id, false);
+      expect(back.status).toBe(200);
+      expect(back.body.data.sold_out_until).toBeNull();
+      expect((await express(dish.id, 3000 * t.k)).status).toBe(201);
+      expect((await order(dish.id)).status).toBe(201);
+
+      // Retour tout seul : une fois l'échéance passée, le plat se vend sans rien toucher
+      expect((await setSold(t.owner, dish.id, true)).status).toBe(200);
+      expect((await express(dish.id, 3000 * t.k)).status).toBe(409);
+      await adminPoolRef!.query(`UPDATE public.products SET sold_out_until = NOW() - INTERVAL '1 minute' WHERE id = $1`, [dish.id]);
+      expect((await api('/api/catalog/products', { token: cashier })).body.data.find((p: any) => p.id === dish.id).is_sold_out_today).toBe(false);
+      expect((await express(dish.id, 3000 * t.k)).status).toBe(201);
+      expect(findIn(await api(`/api/public/qr/menu/${qrToken}`), dish.id).isAvailable).toBe(true);
+
+      // Seuls les produits vendus peuvent être « épuisés aujourd’hui »
+      const raw = await product(t.owner, { name: `Riz ${country}`, productType: 'raw_material', unit: 'kg', inventoryTracking: 'direct' });
+      const notSellable = await setSold(t.owner, raw.id, true);
+      expect(notSellable.status).toBe(400);
+      expect(notSellable.body.error.code).toBe('NOT_SELLABLE');
+    }, 120_000);
+  }
+});

@@ -175,6 +175,7 @@ const ACTION_LABELS: Record<string, string> = {
   'catalog.product_updated': 'Produit modifié',
   'catalog.product_archived': 'Produit archivé',
   'catalog.product_restored': 'Produit restauré',
+  'catalog.product_availability': 'Disponibilité du jour modifiée',
   'catalog.cost_corrected': 'PMP corrigé',
   'catalog.product_deleted': 'Produit supprimé',
   'catalog.products_imported': 'Produits importés',

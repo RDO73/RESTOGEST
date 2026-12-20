@@ -83,6 +83,8 @@ export const FIELD_LABELS = {
   // Lot C
   category: 'Catégorie',
   stock_rule: 'Si le stock manque',
+  // Lot D
+  availability: 'Disponibilité',
 };
 
 /** Valeurs techniques (statuts, périodes, types) */

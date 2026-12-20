@@ -2762,12 +2762,14 @@ function renderPos() {
               : p.inventory_tracking === 'recipe_on_sale'
                 ? 'Recette'
                 : `${fmtQty(p.current_stock)} ${unitFor(p.current_stock, p.unit)}`;
+          const soldOut = p.is_sold_out_today === true;
           const accentColor = getCategoryAccentColor(p.category_name, p.category_color);
           // Carte = AJOUTER 1 (inchangé). Produit déjà au panier : bouton « − » voisin (un bouton ne peut pas
           // en contenir un autre) qui retire 1 ; à 0 le produit sort du panier et le bouton disparaît.
           return `<div class="product-tile-wrap${inCartQty > 0 && cartEditable ? ' in-cart' : ''}">
-                      <button class="product-tile ${tileCls}" type="button" data-pos-add="${esc(p.id)}" style="border-top:3px solid ${esc(accentColor)};">
+                      <button class="product-tile ${tileCls}${soldOut ? ' is-sold-out' : ''}" type="button" data-pos-add="${esc(p.id)}"${soldOut ? ` disabled aria-disabled="true" title="Épuisé aujourd’hui : revient tout seul à 5 h du matin"` : ''} style="border-top:3px solid ${esc(accentColor)};">
                         ${inCartQty > 0 ? `<span class="product-tile-badge">${esc(fmtQty(inCartQty))}</span>` : ''}
+                        ${soldOut ? '<span class="product-tile-soldout">Épuisé aujourd’hui</span>' : ''}
                         ${p.image_url ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" style="width:100%;height:74px;object-fit:cover;border-radius:6px;margin-bottom:6px;" />` : ''}
                         <span class="product-tile-name">${esc(p.name)}</span>
                         <div>
@@ -3624,6 +3626,10 @@ function bindPos() {
       const prodId = btn.dataset.posAdd;
       const prod = getSellablePosProducts().find((p) => p.id === prodId);
       if (!prod) return;
+      if (prod.is_sold_out_today === true) {
+        showToast(`« ${prod.name} » est épuisé aujourd’hui. Il revient tout seul à 5 h du matin.`, 'error');
+        return;
+      }
       state.posTenderedOverride = null;
 
       if (!state.activeSale || state.activeSale.status !== 'pending') {
@@ -4322,6 +4328,7 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
                   <div>
                     <strong>${esc(p.name)}</strong>
                     <div class="muted-text" style="font-size:11px;">${esc(p.category_name || '—')}</div>
+                    ${p.is_sold_out_today === true ? '<span class="status-pill status-closed catalog-soldout-pill">Épuisé aujourd’hui (jusqu’à 5 h)</span>' : ''}
                   </div>
                 </div>
               </td>
@@ -4329,7 +4336,7 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
               <td data-label="Prix vente" class="mono">${isStockItem(p) ? '<span class="muted-text">— (non vendu)</span>' : esc(fmtMoney(p.selling_price, cur))}</td>
               ${canSeeCosts() ? `<td data-label="PMP" class="mono"><div class="cell-value">${catalogCostCell(p, cur)}</div></td>` : ''}
               <td data-label="Stock" class="mono"><div class="cell-value">${catalogStockCell(p)}</div></td>
-              ${canWrite || canDelete ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
+              ${canWrite || canDelete ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canWrite && !isStockItem(p) ? `<button type="button" class="btn btn-outline btn-sm" data-sold-out="${esc(p.id)}" data-sold-out-next="${p.is_sold_out_today === true ? '0' : '1'}">${p.is_sold_out_today === true ? 'Remettre en vente' : 'Épuisé aujourd’hui'}</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
             </tr>`
           )
           .join('')}
@@ -5235,6 +5242,24 @@ function bindCatalog() {
       if (state.catalogKind !== 'all') state.catalogKind = isStockItem(res?.data || { product_type: document.getElementById('prod-type')?.value }) ? 'stock' : 'sale';
       showToast('Produit ajouté au catalogue', 'success');
       await refreshAllData({ force: true });
+    });
+  });
+
+  // Lot D (D4) : « Épuisé aujourd’hui » / « Remettre en vente » (retour tout seul à 5 h du matin).
+  document.querySelectorAll('[data-sold-out]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        const res = await apiFetch(`/api/catalog/products/${btn.dataset.soldOut}/availability`, {
+          method: 'PUT',
+          body: { soldOut: btn.dataset.soldOutNext === '1' },
+        });
+        showToast(res?.message || 'Disponibilité enregistrée', 'success');
+        await refreshAllData({ force: true });
+      } catch (err) {
+        btn.disabled = false;
+        showToast(err.message, 'error');
+      }
     });
   });
 

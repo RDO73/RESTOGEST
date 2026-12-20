@@ -2,6 +2,7 @@ import { guard } from '../../auth/guard.js';
 import crypto from 'node:crypto';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
+import { soldOutMessage } from '../shared/sold-out.js';
 import { adminPool, type IDbClient } from '../../db/pool.js';
 import {
   ensureDefaultCompanyTablesAndSettings,
@@ -150,7 +151,7 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
         `SELECT id, name, description
          FROM public.categories
          WHERE company_id = $1
-         ORDER BY name ASC`,
+         ORDER BY sort_order ASC, name ASC`,
         [companyId]
       );
 
@@ -162,6 +163,7 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
                 p.inventory_tracking AS stock_deduction_mode,
                 sl.current_quantity AS stock_quantity,
                 p.min_stock_alert AS stock_alert_threshold,
+                (p.sold_out_until IS NOT NULL AND p.sold_out_until > NOW()) AS is_sold_out_today,
                 c.name AS category_name
          FROM public.products p
          LEFT JOIN public.categories c ON c.id = p.category_id AND c.company_id = p.company_id
@@ -170,7 +172,7 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
            AND p.is_active = TRUE
            AND p.product_type IN ('finished_good', 'service')
            AND p.selling_price > 0
-         ORDER BY c.name ASC NULLS LAST, p.name ASC`,
+         ORDER BY c.sort_order ASC NULLS LAST, c.name ASC NULLS LAST, p.name ASC`,
         [companyId]
       );
 
@@ -238,8 +240,9 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
             p.stock_quantity !== null &&
             p.stock_quantity !== undefined &&
             Number(p.stock_quantity) <= 0;
+          const isSoldOutToday = Boolean(p.is_sold_out_today);
           const isOutOfStock = Boolean(customMeta.is_out_of_stock) || isDirectOut;
-          const isAvailable = !meta.isTemporarilyUnavailable && !isOutOfStock;
+          const isAvailable = !meta.isTemporarilyUnavailable && !isOutOfStock && !isSoldOutToday;
 
           const productGroups = [
             ...(groupsByProduct.get(p.id) || []),
@@ -257,6 +260,7 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
             isPopular: meta.isPopular,
             isTemporarilyUnavailable: meta.isTemporarilyUnavailable,
             isOutOfStock,
+            isSoldOutToday,
             isAvailable,
             allergens: meta.allergens,
             prepTimeMinutes: meta.prepTimeMinutes,
@@ -467,7 +471,8 @@ qrPublicRouter.post('/menu/:qrToken/orders', guard.public('commande QR publique,
           `SELECT p.id, p.name, p.selling_price, p.product_type, p.is_active,
                   p.inventory_tracking AS stock_deduction_mode,
                   sl.current_quantity AS stock_quantity,
-                  p.min_stock_alert AS stock_alert_threshold
+                  p.min_stock_alert AS stock_alert_threshold,
+                  (p.sold_out_until IS NOT NULL AND p.sold_out_until > NOW()) AS is_sold_out_today
            FROM public.products p
            LEFT JOIN public.stock_levels sl ON sl.product_id = p.id AND sl.company_id = p.company_id
            WHERE p.id = $1 AND p.company_id = $2`,
@@ -486,6 +491,14 @@ qrPublicRouter.post('/menu/:qrToken/orders', guard.public('commande QR publique,
             errorStatus: 400,
             errorCode: 'PRODUCT_UNAVAILABLE',
             errorMessage: `Le produit "${product.name}" n'est pas disponible à la vente publique.`,
+          };
+        }
+
+        if (product.is_sold_out_today) {
+          return {
+            errorStatus: 400,
+            errorCode: 'PRODUCT_SOLD_OUT',
+            errorMessage: soldOutMessage(product.name),
           };
         }
 
