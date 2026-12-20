@@ -4344,13 +4344,21 @@ function catalogStockCell(p) {
  * on montre le coût par portion de sa fiche (« 12 150 GNF (recette) »), ou « — » si ce coût est
  * incomplet ou sans fiche. Affichage seulement : rien n'est enregistré.
  */
+/**
+ * Lot D (D4) : dans le tableau du catalogue, la monnaie peut passer sous le nombre (« 1 250 000 » puis « GNF »)
+ * au lieu d'élargir le tableau. Le nombre lui-même n'est jamais coupé. Affichage seulement.
+ */
+function catalogMoneyText(text) {
+  return String(text).replace(/\u00A0(?=[^\u00A0]*$)/, ' ');
+}
+
 function catalogCostCell(p, cur) {
-  if (p.inventory_tracking !== 'recipe_on_sale') return esc(fmtCost(p.cost_price, cur));
+  if (p.inventory_tracking !== 'recipe_on_sale') return esc(catalogMoneyText(fmtCost(p.cost_price, cur)));
   const rec = (state.recipes || []).find((r) => r.finished_product_id === p.id && r.is_active !== false);
   if (!rec) return '<span class="muted-text" title="Aucune fiche recette">—</span>';
   const c = recipeCost(rec, new Map(state.products.map((x) => [x.id, x])), cur);
   if (c.status !== 'ok') return `<span class="muted-text" title="${c.status === 'incomplete' ? esc(`Coût incomplet : prix de ${c.missing.join(', ')} à renseigner`) : ''}">—</span>`;
-  return `<span class="nowrap">${esc(fmtCost(c.perPortion, cur))}</span> <span class="muted-text nowrap">(recette)</span>`;
+  return `<span>${esc(catalogMoneyText(fmtCost(c.perPortion, cur)))}</span> <span class="muted-text nowrap">(recette)</span>`;
 }
 
 /** Lot C : restaurer un produit archivé (place reprise dans le quota de la formule). */
@@ -4459,7 +4467,7 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
       <input id="catalog-search" class="input-inline" type="search" placeholder="Rechercher un produit…" aria-label="Rechercher un produit" style="max-width:280px;" />
     </div>
     <div class="table-wrap">
-      <table class="responsive-table" id="catalog-products-table">
+      <table class="responsive-table table-compact" id="catalog-products-table">
         <thead><tr><th>Nom</th><th>Type et suivi</th><th>Prix vente</th>${canSeeCosts() ? '<th>PMP</th>' : ''}<th>Stock</th>${canWrite || canDelete ? '<th></th>' : ''}</tr></thead>
         <tbody>
           ${active.length === 0
@@ -4486,7 +4494,7 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
                 </div>
               </td>
               <td data-label="Type"><span class="status-pill ${isStockItem(p) ? 'status-info' : 'status-neutral'}">${esc(productTypeLabel(p.product_type))}</span><div class="muted-text catalog-tracking">${esc(fmtTrackingLabel(p.inventory_tracking))}</div></td>
-              <td data-label="Prix vente" class="mono">${isStockItem(p) ? '<span class="muted-text">— (non vendu)</span>' : esc(fmtMoney(p.selling_price, cur))}</td>
+              <td data-label="Prix vente" class="mono">${isStockItem(p) ? '<span class="muted-text">— (non vendu)</span>' : esc(catalogMoneyText(fmtMoney(p.selling_price, cur)))}</td>
               ${canSeeCosts() ? `<td data-label="PMP" class="mono"><div class="cell-value">${catalogCostCell(p, cur)}</div></td>` : ''}
               <td data-label="Stock" class="mono"><div class="cell-value">${catalogStockCell(p)}</div></td>
               ${canWrite || canDelete ? `<td data-label="Action" class="row-actions-cell"><div class="row-actions">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canWrite && isSellableCatalogProduct(p) ? `<button type="button" class="btn btn-outline btn-sm" data-avail-toggle="${esc(p.id)}" data-avail-next="${p.is_unavailable === true ? '0' : '1'}">${p.is_unavailable === true ? 'Remettre en vente' : 'Indisponible'}</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</div></td>` : ''}
@@ -4681,7 +4689,7 @@ function renderCatalog() {
     }
 
     ${sub === 'categories'
-      ? `<div class="${canWrite ? 'two-col' : ''}">
+      ? `<div class="${canWrite ? 'two-col catalog-categories-layout' : ''}">
             ${canWrite ? `<div class="card">
               <div class="section-head"><h3>Nouvelle catégorie</h3></div>
               <form id="category-create-form" class="form-stack">
@@ -4701,11 +4709,11 @@ function renderCatalog() {
               <div class="section-head"><h3>Catégories enregistrées</h3></div>
               <p class="muted-text" style="font-size:12px;margin:0 0 8px;">Le type est déduit des produits de la catégorie. Les matières premières n’apparaissent jamais en caisse ni sur le menu QR.${canWrite && state.categories.length > 1 ? ' Les flèches règlent l’ordre d’affichage en caisse et sur le menu QR.' : ''}</p>
               <div class="table-wrap">
-                <table class="responsive-table">
-                  <thead><tr>${canWrite && state.categories.length > 1 ? '<th>Ordre</th>' : ''}<th>Nom</th><th>Type</th><th>Description</th>${canWrite ? '<th>Actions</th>' : ''}</tr></thead>
+                <table class="responsive-table table-compact" id="catalog-categories-table">
+                  <thead><tr>${canWrite && state.categories.length > 1 ? '<th>Ordre</th>' : ''}<th>Nom</th><th>Type</th>${canWrite ? '<th>Actions</th>' : ''}</tr></thead>
                   <tbody>
                     ${state.categories.length === 0
-        ? `<tr><td colspan="${canWrite ? 4 : 3}">${emptyHtml('catalog', 'Aucune catégorie', 'Regroupez vos produits (plats, boissons…) pour les retrouver plus vite en caisse.')}</td></tr>`
+        ? `<tr><td colspan="${canWrite ? 3 : 2}">${emptyHtml('catalog', 'Aucune catégorie', 'Regroupez vos produits (plats, boissons…) pour les retrouver plus vite en caisse.')}</td></tr>`
         : state.categories
           .map(
             (c, i, all) => `<tr>
@@ -4713,9 +4721,8 @@ function renderCatalog() {
                           <button type="button" class="btn btn-outline btn-sm" data-cat-move="${esc(c.id)}" data-cat-dir="-1" aria-label="Monter ${esc(c.name)}" title="Monter" ${i === 0 ? 'disabled' : ''}>↑</button>
                           <button type="button" class="btn btn-outline btn-sm" data-cat-move="${esc(c.id)}" data-cat-dir="1" aria-label="Descendre ${esc(c.name)}" title="Descendre" ${i === all.length - 1 ? 'disabled' : ''}>↓</button>
                         </div></td>` : ''}
-                        <td data-label="Nom"><span class="cat-name"><span class="cat-color-dot" style="background:${esc(getCategoryAccentColor(c.name, c.color))};" aria-hidden="true"></span><strong>${esc(c.name)}</strong></span></td>
+                        <td data-label="Nom"><span class="cat-name"><span class="cat-color-dot" style="background:${esc(getCategoryAccentColor(c.name, c.color))};" aria-hidden="true"></span><strong>${esc(c.name)}</strong></span>${c.description ? `<div class="muted-text cat-desc">${esc(c.description)}</div>` : ''}</td>
                         <td data-label="Type">${categoryKindBadge(c.id)}</td>
-                        <td data-label="Description">${esc(c.description || '—')}</td>
                         ${(canWrite || canDelete) ? `<td data-label="Actions" class="row-actions-cell"><div class="row-actions">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-category="${esc(c.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-danger btn-sm" data-delete-category="${esc(c.id)}" data-cat-name="${esc(c.name)}">Supprimer</button>` : ''}</div></td>` : ''}
                       </tr>`
           )

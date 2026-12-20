@@ -1103,15 +1103,18 @@ tbody tr:hover {
 }
 .unavailable-reminder .link-btn { min-height: 32px; }
 /* Catalogue : le nom, son étiquette et sa quantité restent lisibles en entier. */
-.catalog-name-cell { min-width: 150px; }
+.catalog-name-cell { min-width: 92px; }
+/* Tableaux du catalogue (ordinateur) : marges resserrées pour tout faire tenir dans la carte. */
+.table-compact th, .table-compact td { padding: 10px 7px; }
+.cat-desc { font-size: 11.5px; margin-top: 2px; }
 .catalog-name-text { min-width: 0; }
 .avail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
-.avail-pill { white-space: nowrap; }
-.avail-qty-btn { font-size: 12px; }
+.avail-pill { white-space: normal; line-height: 1.25; text-align: left; }
+.avail-qty-btn { font-size: 12px; white-space: normal; text-align: left; }
 /* Boutons d'une ligne de tableau : empilés dans la cellule, jamais hors de l'écran. */
 .row-actions-cell { width: 1%; }
 .row-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
-.row-actions .btn { white-space: nowrap; }
+.row-actions .btn { white-space: nowrap; padding-left: 8px; padding-right: 8px; }
 /* Catégories : la pastille de couleur reste à côté du nom. */
 .cat-name { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .cat-name .cat-color-dot { flex-shrink: 0; margin-right: 0; }
@@ -2564,15 +2567,51 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 @media (min-width: 769px) {
   #catalog-products-table th, #catalog-products-table td { padding-left: 8px; padding-right: 8px; }
   #catalog-products-table td[data-label="Action"] .btn { padding-left: 10px; padding-right: 10px; }
+  /* Lot D (D4) : montants, suivi et boutons passent à la ligne plutôt que d'élargir le tableau :
+     le nom du produit, son étiquette et ses boutons restent toujours visibles, sans défilement. */
+  #catalog-products-table td { white-space: normal; }
+  #catalog-products-table td.mono { font-size: 12.5px; }
+  #catalog-products-table .catalog-tracking { white-space: normal; }
+  #catalog-products-table td[data-label="Action"] { padding-left: 4px; padding-right: 4px; }
+  #catalog-products-table td[data-label="Action"] .btn { white-space: normal; line-height: 1.2; padding-left: 8px; padding-right: 8px; max-width: 112px; }
 }
 /* Lot B : sur ordinateur, la liste du catalogue a plus de place que le formulaire ; badges et boutons compacts. */
 @media (min-width: 1025px) {
-  .two-col.catalog-products-layout { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  /* Lot D (D4) : un peu plus de place pour la liste (5/8 au lieu de 2/3) : tout le tableau tient dès 1280 px. */
+  .two-col.catalog-products-layout { grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); }
   #catalog-products-table td[data-label="Type"] .status-pill { white-space: normal; line-height: 1.25; }
   #catalog-products-table td[data-label="Action"] { flex-direction: column; align-items: stretch; }
 }
-@media (min-width: 1025px) and (max-width: 1279px) {
-  .two-col.catalog-products-layout { grid-template-columns: 1fr; }
+@media (min-width: 769px) and (max-width: 1279px) {
+  /* Lot D (D4) : tablette comprise (769 à 1024 px), la liste passe sous le formulaire pour tenir en entier. */
+  .two-col.catalog-products-layout,
+  .two-col.catalog-categories-layout { grid-template-columns: 1fr; }
+  #catalog-products-table td[data-label="Type"] .status-pill { white-space: normal; line-height: 1.25; }
+}
+/* Lot D (D4) : petite tablette avec le menu ouvert (769 à 899 px) : pas la place pour toutes les colonnes,
+   les deux tableaux du catalogue s'affichent en fiches, comme sur téléphone (jamais de défilement sur le côté). */
+@media (min-width: 769px) and (max-width: 899px) {
+  #catalog-products-table thead, #catalog-categories-table thead { display: none; }
+  #catalog-products-table, #catalog-products-table tbody, #catalog-products-table tr, #catalog-products-table td,
+  #catalog-categories-table, #catalog-categories-table tbody, #catalog-categories-table tr, #catalog-categories-table td { display: block; width: 100%; }
+  #catalog-products-table tbody tr, #catalog-categories-table tbody tr {
+    border: 1px solid var(--border); border-radius: var(--radius-md); padding: 10px 12px; margin-bottom: 10px; background: #fff;
+  }
+  #catalog-products-table td, #catalog-categories-table td {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 6px 0; border-bottom: 1px dashed var(--border); text-align: right;
+  }
+  #catalog-products-table td:last-child, #catalog-categories-table td:last-child { border-bottom: none; padding-top: 10px; }
+  #catalog-products-table td::before, #catalog-categories-table td::before {
+    content: attr(data-label); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em;
+    color: var(--text-muted); text-align: left; flex-shrink: 0;
+  }
+  #catalog-products-table td[colspan], #catalog-categories-table td[colspan] { display: block; text-align: center; border-bottom: none; }
+  #catalog-products-table td[colspan]::before, #catalog-categories-table td[colspan]::before { display: none; }
+  #catalog-products-table td[data-label="Action"], #catalog-categories-table .row-actions-cell { padding-left: 0; padding-right: 0; }
+  .row-actions { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; }
+  .catalog-name-cell { min-width: 0; }
+  .avail-line { justify-content: flex-end; }
 }
 
 /* Correction A : fenêtre « Réinitialiser la démo » — ce qui est remis à zéro / conservé */
