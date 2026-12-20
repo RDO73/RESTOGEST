@@ -5718,15 +5718,16 @@ function renderInventory() {
               <label>Type de mouvement</label>
               <select id="adj-type" data-field="movementType">
                 <option value="production_in">Entrée production (+)</option>
-                <option value="adjustment">Ajustement inventaire (+/-)</option>
+                <option value="adjustment">Inventaire : quantité comptée</option>
                 <option value="loss">Perte / Casse (-)</option>
               </select>
             </div>
             <div class="field">
-              <label>Quantité delta</label>
-              <input id="adj-qty" data-field="quantityDelta quantity" type="number" step="0.001" required data-nonzero placeholder="Ex: 10 ou -2" />
+              <label for="adj-qty" id="adj-qty-label">Quantité</label>
+              <input id="adj-qty" data-field="quantityDelta quantity" type="number" step="0.001" required data-nonzero placeholder="Ex : 10" />
             </div>
           </div>
+          <p id="adj-count-info" class="muted-text" style="margin:0;font-size:13px;" hidden></p>
           <div class="field">
             <label>Justification obligatoire</label>
             <input id="adj-notes" data-field="notes reason" required minlength="2" placeholder="Ex: Cuisson matin ou perte service" />
@@ -5865,23 +5866,73 @@ function bindInventory() {
     renderRoute();
   });
 
-  document.getElementById('inv-adjust-form')?.addEventListener('submit', async (e) => {
+  // Lot D (D2) : inventaire par « Quantité comptée » ; l'écart est affiché pendant la saisie et
+  // recalculé par le serveur au moment de l'enregistrement.
+  const adjType = document.getElementById('adj-type');
+  const adjQty = document.getElementById('adj-qty');
+  const adjProduct = document.getElementById('adj-product');
+  const stockOf = (productId) => {
+    const lv = (state.levels || []).find((l) => l.product_id === productId);
+    const p = state.products.find((x) => x.id === productId);
+    return { qty: Number(lv ? lv.current_quantity : p?.current_stock || 0), unit: unitLabel(lv?.unit || p?.unit || '') };
+  };
+  const syncAdjForm = () => {
+    if (!adjType || !adjQty) return;
+    const counting = adjType.value === 'adjustment';
+    const label = document.getElementById('adj-qty-label');
+    const info = document.getElementById('adj-count-info');
+    if (label) label.textContent = counting ? 'Quantité comptée' : adjType.value === 'loss' ? 'Quantité perdue' : 'Quantité';
+    adjQty.dataset.field = counting ? 'countedQuantity' : 'quantityDelta quantity';
+    adjQty.min = counting ? '0' : '';
+    if (counting) adjQty.removeAttribute('data-nonzero');
+    else adjQty.setAttribute('data-nonzero', '');
+    adjQty.placeholder = counting ? 'Ce que vous avez compté' : 'Ex : 10';
+    if (!info) return;
+    if (!counting || !adjProduct?.value) {
+      info.hidden = true;
+      return;
+    }
+    const { qty, unit } = stockOf(adjProduct.value);
+    const typed = adjQty.value === '' ? null : parseFloat(adjQty.value);
+    let diff = '';
+    if (typed !== null && Number.isFinite(typed)) {
+      const d = Math.round((typed - qty) * 1000) / 1000;
+      diff = d === 0
+        ? ' · Écart : aucun'
+        : ` · Écart : <strong style="color:${d < 0 ? 'var(--danger)' : '#059669'};">${d > 0 ? '+' : ''}${esc(fmtQty(d))} ${esc(unit)}</strong>`;
+    }
+    info.innerHTML = `En stock selon le logiciel : <strong>${esc(fmtQty(qty))} ${esc(unit)}</strong>${diff}`;
+    info.hidden = false;
+  };
+  adjType?.addEventListener('change', syncAdjForm);
+  adjProduct?.addEventListener('change', syncAdjForm);
+  adjQty?.addEventListener('input', syncAdjForm);
+  syncAdjForm();
+
+  const adjForm = document.getElementById('inv-adjust-form');
+  adjForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try {
-      await apiFetch('/api/inventory/adjustments', {
+    await withFormSubmit(adjForm, async () => {
+      const counting = adjType?.value === 'adjustment';
+      const value = parseFloat(adjQty.value);
+      const res = await apiFetch('/api/inventory/adjustments', {
         method: 'POST',
         body: {
-          productId: document.getElementById('adj-product').value,
-          movementType: document.getElementById('adj-type').value,
-          quantityDelta: parseFloat(document.getElementById('adj-qty').value),
+          productId: adjProduct.value,
+          movementType: adjType.value,
+          ...(counting ? { countedQuantity: value } : { quantityDelta: value }),
           notes: document.getElementById('adj-notes').value,
         },
       });
-      showToast('Mouvement de stock enregistré', 'success');
+      if (counting && res.inventory) {
+        const { unit } = stockOf(adjProduct.value);
+        const d = Number(res.inventory.difference);
+        showToast(d === 0 ? 'Inventaire : le stock était déjà juste, aucun écart.' : `Inventaire enregistré : écart de ${d > 0 ? '+' : ''}${fmtQty(d)} ${unit}.`, 'success');
+      } else {
+        showToast('Mouvement de stock enregistré', 'success');
+      }
       await refreshAllData();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
+    });
   });
 }
 
