@@ -1,5 +1,10 @@
 import { checkCountryPhone } from '../shared/country-phone.js';
-import { createNewCompanyQrSettings } from '../qr/new-company-setup.js';
+import {
+  MAX_TABLES_AT_SIGNUP,
+  createDefaultCompanyTables,
+  createNewCompanyQrSettings,
+  createNewCompanyTables,
+} from '../qr/new-company-setup.js';
 import { guard } from '../../auth/guard.js';
 import { SPACE_LABELS, homeRouteFor, navFor, resolveSpace } from '../../auth/spaces.js';
 import crypto from 'node:crypto';
@@ -74,6 +79,8 @@ const RegisterSchema = z.object({
   cguVersion: z.string().min(1).max(40).optional(),
   cgvVersion: z.string().min(1).max(40).optional(),
   privacyPolicyVersion: z.string().min(1).max(40).optional(),
+  // Lot D (D3) : nombre de tables de la salle, demandé à l'inscription (0 = vente à emporter seulement).
+  tableCount: z.number().int().min(0).max(MAX_TABLES_AT_SIGNUP).optional(),
 });
 
 const LoginSchema = z.object({
@@ -288,6 +295,12 @@ authRouter.post('/register', guard.public('inscription d’un nouvel établissem
     );
     // Lot D (D3) : nouveau restaurant, le menu QR demande d'office le nom et le téléphone du client.
     await createNewCompanyQrSettings(adminPool, company_id, data.companyName.trim());
+    // Sans nombre indiqué (ancien client de l'API), les tables par défaut sont créées comme avant.
+    if (typeof data.tableCount === 'number') {
+      await createNewCompanyTables(adminPool, company_id, data.tableCount);
+    } else {
+      await createDefaultCompanyTables(adminPool, company_id, null);
+    }
 
     // Enregistrement immuable de la preuve d'acceptation des CGU & CGV (horodatage serveur NOW())
     const termsAcceptance = await recordUserTermsAcceptance(adminPool, {
@@ -881,6 +894,7 @@ authRouter.post('/establishments', requireAuth, guard.owner({ readOnly: 'not-app
       companyName: z.string().min(2).max(255),
       businessType: z.enum(['restaurant', 'pastry_shop', 'both']).default('restaurant'),
       countryCode: z.string().min(2).max(10).default('SN'),
+      tableCount: z.number().int().min(0).max(MAX_TABLES_AT_SIGNUP).optional(),
       currency: z.string().min(2).max(10).optional(),
     });
     const data = schema.parse(req.body);
@@ -986,6 +1000,11 @@ authRouter.post('/establishments', requireAuth, guard.owner({ readOnly: 'not-app
           [newCompany.id, resolvedCurrency, resolvedCountryCode]
         );
         await createNewCompanyQrSettings(client, newCompany.id, data.companyName.trim());
+        if (typeof data.tableCount === 'number') {
+          await createNewCompanyTables(client, newCompany.id, data.tableCount);
+        } else {
+          await createDefaultCompanyTables(client, newCompany.id, parentSubState.quotas.maxTables);
+        }
 
         // 3. Héritage direct de l'abonnement ENTREPRISE actif (sans créer d'essai PRO de 14 jours ni de double facturation)
         const inheritedSubRes = await client.query(

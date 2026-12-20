@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { paymentReference } from '../shared/payment-channels.js';
+import { createDefaultCompanyTables } from './new-company-setup.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import { adminPool, type IDbClient } from '../../db/pool.js';
 import { generateTableQrPosterSvg, resolveCustomerQrPublicBaseUrl } from '../../utils/qrcode-svg.js';
@@ -31,25 +32,6 @@ function generateSecureToken(bytes = 24): string {
   return crypto.randomBytes(bytes).toString('hex');
 }
 
-const DEFAULT_TABLES_SEED = [
-  ...Array.from({ length: 12 }, (_, idx) => ({
-    code: `T${String(idx + 1).padStart(2, '0')}`,
-    name: `Table ${String(idx + 1).padStart(2, '0')}`,
-    zone: 'Salle intérieure',
-    seats: idx < 4 ? 2 : idx < 10 ? 4 : 6,
-    tableType: 'table' as const,
-  })),
-  { code: 'TER1', name: 'Terrasse 1', zone: 'Terrasse', seats: 4, tableType: 'table' as const },
-  { code: 'TER2', name: 'Terrasse 2', zone: 'Terrasse', seats: 6, tableType: 'table' as const },
-  { code: 'VIP1', name: 'Salon VIP 1', zone: 'Espace VIP', seats: 6, tableType: 'table' as const },
-  {
-    code: 'EMPORTER',
-    name: 'Comptoir & À Emporter',
-    zone: 'Comptoir',
-    seats: 1,
-    tableType: 'takeaway_qr' as const,
-  },
-];
 
 export async function ensureDefaultCompanyTablesAndSettings(
   client: IDbClient,
@@ -64,7 +46,9 @@ export async function ensureDefaultCompanyTablesAndSettings(
     [companyId]
   );
   const needSettings = settingsCheck.rows.length === 0;
-  const needTables = Number(countRes.rows[0]?.cnt || 0) === 0;
+  // Lot D (D3) : les tables par défaut ne sont créées qu'à la toute première ouverture d'un établissement
+  // jamais configuré. Un restaurant qui a supprimé toutes ses tables ne les voit plus revenir.
+  const needTables = needSettings && Number(countRes.rows[0]?.cnt || 0) === 0;
   if (!needSettings && !needTables) {
     return;
   }
@@ -97,17 +81,7 @@ export async function ensureDefaultCompanyTablesAndSettings(
   }
 
   if (needTables) {
-    const maxTablesToSeed = subState
-      ? Math.min(DEFAULT_TABLES_SEED.length, subState.quotas.maxTables)
-      : DEFAULT_TABLES_SEED.length;
-    for (const t of DEFAULT_TABLES_SEED.slice(0, maxTablesToSeed)) {
-      await client.query(
-        `INSERT INTO public.dining_tables (company_id, code, name, zone, seats, table_type, qr_token, is_active, current_status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE, 'free')
-         ON CONFLICT (company_id, code) DO NOTHING`,
-        [companyId, t.code, t.name, t.zone, t.seats, t.tableType, generateSecureToken(24)]
-      );
-    }
+    await createDefaultCompanyTables(client, companyId, subState ? subState.quotas.maxTables : null);
   }
 }
 

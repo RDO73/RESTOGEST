@@ -1875,7 +1875,8 @@ function renderDashboard() {
       cta: 'Ajouter un produit',
     },
     {
-      done: state.qrTables.length > 0,
+      // Lot D (D3) : cochée seulement quand une vraie table de salle existe (le QR « À emporter » ne compte pas).
+      done: (state.qrTables || []).some((t) => t.is_active && t.table_type === 'table'),
       label: '2. Créer vos tables et QR codes',
       hint: 'Organisez votre salle et imprimez vos QR codes.',
       route: 'tables',
@@ -7522,6 +7523,7 @@ async function init() {
           fullName: document.getElementById('reg-fullname').value,
           email: document.getElementById('reg-email').value,
           whatsappPhone: document.getElementById('reg-whatsapp')?.value?.trim() || null,
+          tableCount: Math.max(0, Math.min(40, parseInt(document.getElementById('reg-tables')?.value || '0', 10) || 0)),
           password: document.getElementById('reg-password').value,
           acceptTerms: true,
           acceptCgu: true,
