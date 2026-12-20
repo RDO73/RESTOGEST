@@ -814,6 +814,7 @@ html, body {
 /* Lot C : Trésorerie, « Dépenses » et « Remboursements » sur deux cartes (5 cartes sur ordinateur). */
 @media (min-width: 1025px) {
   .kpi-grid.kpi-grid-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .kpi-grid.kpi-grid-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 .kpi-card {

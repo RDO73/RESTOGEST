@@ -6493,6 +6493,11 @@ function openExpenseReceipt(expenseId) {
   openModal('Photo du reçu', `<div style="text-align:center;"><img src="/api/cash/expenses/${encodeURIComponent(expenseId)}/receipt" alt="Photo du reçu" style="max-width:100%;max-height:70vh;border-radius:8px;" /></div>`);
 }
 
+/** Lot D (D1) : « Reste après dépenses », envoyé par le serveur au propriétaire seul (caisse ouverte). */
+function hasRemainingCard(cs) {
+  return !!cs && typeof cs.metrics?.remainingAfterExpenses === 'number';
+}
+
 function renderCash() {
   const cur = CURRENCY();
   const cs = state.cashCurrent;
@@ -6515,7 +6520,7 @@ function renderCash() {
             </form>
           </div>${can('expenses:write') ? expenseFormCardHtml(cur, false) : ''}</div>`
         : `<div class="card"><p class="muted-text" style="margin:0;">Aucune session de caisse ouverte actuellement (mode consultation uniquement).</p></div>${can('expenses:write') ? `<div style="margin-top:16px;max-width:640px;">${expenseFormCardHtml(cur, false)}</div>` : ''}`
-      : `<div class="kpi-grid kpi-grid-5">
+      : `<div class="kpi-grid ${hasRemainingCard(cs) ? 'kpi-grid-6' : 'kpi-grid-5'}">
             <div class="card kpi-card">
               <div class="kpi-label">Chiffre d'affaires Net</div>
               <div class="kpi-value">${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(z?.netSales || 0, cur))}</div>
@@ -6531,6 +6536,11 @@ function renderCash() {
               <div class="kpi-value">${esc(fmtMoney(cs.metrics?.totalExpenses || 0, cur))}</div>
               <div class="kpi-foot">Payées par la caisse · Fond initial : ${esc(fmtMoney(cs.openingAmount, cur))}</div>
             </div>
+            ${hasRemainingCard(cs) ? `<div class="card kpi-card" id="kpi-remaining-after-expenses">
+              <div class="kpi-label">Reste après dépenses</div>
+              <div class="kpi-value" style="${Number(cs.metrics.remainingAfterExpenses) < 0 ? 'color:var(--danger);' : ''}">${esc(fmtMoney(cs.metrics.remainingAfterExpenses, cur))}</div>
+              <div class="kpi-foot">Ventes moins dépenses payées par la caisse · Visible par vous seul</div>
+            </div>` : ''}
             <div class="card kpi-card">
               <div class="kpi-label">Remboursements</div>
               <div class="kpi-value">${esc(fmtMoney(cs.metrics?.cashRefunds || 0, cur))}</div>
