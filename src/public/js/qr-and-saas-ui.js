@@ -654,7 +654,7 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
                 <div class="field og-lines-field" data-error-anchor>
                   <div class="og-line og-line-head" aria-hidden="true"><span>Nom</span><span>Prix + (${esc(currencyLabel(cur))})</span><span></span></div>
                   <div id="og-lines">${optionLineHtml(0)}${optionLineHtml(1)}</div>
-                  <p id="og-lines-error" class="field-error hidden" role="alert"></p>
+                  <p id="og-lines-error" class="og-lines-error hidden" role="alert" style="margin:4px 0 0;color:var(--danger);font-size:12.5px;font-weight:600;"></p>
                   <p class="muted-text" style="margin:4px 0 0;font-size:12px;">Prix + : ce que le choix ajoute au prix du plat. Mettez 0 s'il est compris.</p>
                   <button type="button" id="btn-og-add-line" class="btn btn-outline btn-sm" style="align-self:flex-start;margin-top:6px;">Ajouter une ligne</button>
                 </div>
