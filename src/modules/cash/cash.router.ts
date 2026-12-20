@@ -30,6 +30,7 @@ import { resolveSpace } from '../../auth/spaces.js';
 import { formatMoneyText } from '../shared/money.js';
 import { writeAppAudit } from '../shared/app-audit.js';
 import { classifyMobileMoney } from '../shared/payment-channels.js';
+import { ALL_EXPENSE_SOURCES, canSeeReceipts, decodeReceipt, expenseSourcesFor, readCompanyCountry } from '../shared/expense-sources.js';
 
 export const cashRouter = Router();
 
@@ -137,6 +138,31 @@ export async function lockDrawerAndReadCash(
   const computed = await buildZReportForSession(client, locked.rows[0]);
   const cur = await client.query(`SELECT currency FROM public.companies WHERE id = $1`, [companyId]);
   return { available: Number(computed.metrics.theoreticalCashInDrawer) || 0, currency: cur.rows[0]?.currency || 'XOF' };
+}
+
+/** Lot C : refus d'une sortie de caisse trop forte. Chiffres pour le propriétaire seul. */
+export function drawerRefusalMessage(
+  auth: Parameters<typeof canSeeDrawerAmount>[0],
+  available: number,
+  amount: number,
+  currency: string,
+  what: 'dépense' | 'paiement' = 'dépense'
+): string {
+  const label = what === 'paiement' ? 'Ce paiement' : 'Cette dépense';
+  if (canSeeDrawerAmount(auth)) {
+    return `Il y a ${formatMoneyText(Math.max(0, available), currency)} dans la caisse. ${label} de ${formatMoneyText(amount, currency)} ne peut pas être payé${what === 'paiement' ? '' : 'e'} par la caisse.`;
+  }
+  return what === 'paiement'
+    ? 'Il n’y a pas assez d’espèces en caisse pour ce paiement.'
+    : 'Il n’y a pas assez d’espèces en caisse pour cette dépense.';
+}
+
+/** Lot C, étape 2 : une sortie « Caisse » exige une caisse ouverte. */
+export const CASH_CLOSED_MESSAGE = 'La caisse est fermée. Ouvrez la caisse ou choisissez une autre source.';
+
+/** Date du jour (Dakar et Conakry sont à l'heure universelle). */
+export function todayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
 async function buildZReportForSession(client: IDbClient, sessionRow: any) {
@@ -592,7 +618,8 @@ cashRouter.get('/expenses', guard.perm(['expenses:read', 'cash:read', 'reports:r
 
     const expenses = await withTenantContext(req.auth!, async (client) => {
       let query = `
-        SELECT e.*, u.full_name as author_name, cs.status as cash_session_status
+        SELECT e.*, u.full_name as author_name, cs.status as cash_session_status,
+               EXISTS (SELECT 1 FROM public.expense_receipts er WHERE er.expense_id = e.id) AS has_receipt
         FROM public.expenses e
         LEFT JOIN public.users u ON u.id = e.user_id
         LEFT JOIN public.cash_sessions cs ON cs.id = e.cash_session_id
@@ -646,50 +673,96 @@ cashRouter.post('/expenses', guard.perm('expenses:write'), async (req, res, next
   try {
     const schema = z.object({
       cashSessionId: z.string().uuid().optional(),
-      category: z.string().min(1).max(100),
+      category: z.string().trim().min(1, { message: 'Choisissez ou écrivez une catégorie' }).max(100),
       amount: z.number().positive({ message: 'Le montant de la dépense doit être strictement positif' }),
       description: z.string().min(1, { message: 'Une description ou motif de la dépense est requis' }),
+      // Lot C, étape 2 : d'où sort l'argent (liste du pays), date, photo du reçu facultative.
+      source: z.enum(ALL_EXPENSE_SOURCES).optional().default('cash'),
+      expenseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { message: 'Date invalide' }).optional(),
+      receipt: z.object({ mimeType: z.string(), data: z.string() }).nullable().optional(),
     });
     const data = schema.parse(req.body);
 
+    const receipt = decodeReceipt(data.receipt);
+    if (receipt && !receipt.ok) {
+      res.status(400).json({ success: false, error: { code: 'INVALID_RECEIPT', message: receipt.message }, fields: [{ field: 'receipt', message: receipt.message }] });
+      return;
+    }
+    const today = todayIsoDate();
+    if (data.expenseDate && data.expenseDate > today) {
+      const message = 'La date de la dépense ne peut pas être dans le futur.';
+      res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message }, fields: [{ field: 'expenseDate', message }] });
+      return;
+    }
+
     let refused: { available: number; currency: string; sessionId: string } | null = null;
+    let failure: { status: number; code: string; field: string; message: string } | null = null;
     const expense = await withTenantContext(req.auth!, async (client) => {
-      // Déterminer la session de caisse
-      let sessionId = data.cashSessionId;
-      if (!sessionId) {
-        const active = await client.query(
-          `SELECT id FROM public.cash_sessions WHERE company_id = $1 AND status = 'open' LIMIT 1`,
-          [req.auth!.companyId]
-        );
-        if (active.rows.length > 0) {
-          sessionId = active.rows[0].id;
-        }
+      const country = await readCompanyCountry(client, req.auth!.companyId);
+      if (!expenseSourcesFor(country).includes(data.source)) {
+        failure = { status: 400, code: 'INVALID_EXPENSE_SOURCE', field: 'source', message: 'Cette source n’existe pas pour ce pays.' };
+        return null;
       }
 
-      // Lot C : une dépense payée par la caisse ne peut pas dépasser les espèces du tiroir.
-      if (sessionId) {
+      let sessionId: string | null = null;
+      if (data.source === 'cash') {
+        // Déterminer la session de caisse : une sortie « Caisse » exige une caisse ouverte.
+        sessionId = data.cashSessionId || null;
+        if (!sessionId) {
+          const active = await client.query(
+            `SELECT id FROM public.cash_sessions WHERE company_id = $1 AND status = 'open' LIMIT 1`,
+            [req.auth!.companyId]
+          );
+          sessionId = active.rows[0]?.id || null;
+        }
+        if (!sessionId) {
+          failure = { status: 409, code: 'CASH_SESSION_CLOSED', field: 'source', message: CASH_CLOSED_MESSAGE };
+          return null;
+        }
+        // Lot C : une dépense payée par la caisse ne peut pas dépasser les espèces du tiroir.
         const drawer = await lockDrawerAndReadCash(client, req.auth!.companyId, sessionId);
-        if (drawer && data.amount > drawer.available + 1e-9) {
+        if (!drawer) {
+          failure = { status: 409, code: 'CASH_SESSION_CLOSED', field: 'source', message: CASH_CLOSED_MESSAGE };
+          return null;
+        }
+        if (data.amount > drawer.available + 1e-9) {
           refused = { ...drawer, sessionId };
           return null;
         }
       }
 
       const result = await client.query(
-        `INSERT INTO public.expenses (company_id, user_id, cash_session_id, category, amount, description)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        `INSERT INTO public.expenses (company_id, user_id, cash_session_id, category, amount, description, source, expense_date)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::DATE)
          RETURNING *`,
         [
           req.auth!.companyId,
           req.auth!.userId,
-          sessionId || null,
+          sessionId,
           data.category,
           data.amount,
           data.description,
+          data.source,
+          // L'argent de la caisse sort aujourd'hui : la date choisie ne vaut que pour les autres sources.
+          data.source === 'cash' ? today : (data.expenseDate || today),
         ]
       );
-      return result.rows[0];
+      const row = result.rows[0];
+      if (receipt && receipt.ok) {
+        await client.query(
+          `INSERT INTO public.expense_receipts (company_id, expense_id, mime_type, size_bytes, content, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [req.auth!.companyId, row.id, receipt.mimeType, receipt.bytes.length, receipt.bytes, req.auth!.userId]
+        );
+      }
+      return { ...row, has_receipt: !!(receipt && receipt.ok) };
     });
+
+    if (failure) {
+      const f = failure as { status: number; code: string; field: string; message: string };
+      res.status(f.status).json({ success: false, error: { code: f.code, message: f.message }, fields: [{ field: f.field, message: f.message }] });
+      return;
+    }
 
     if (refused) {
       const r = refused as { available: number; currency: string; sessionId: string };
@@ -701,9 +774,7 @@ cashRouter.post('/expenses', guard.perm('expenses:write'), async (req, res, next
         reason: 'Pas assez d’espèces en caisse',
       });
       // Propriétaire seul : les chiffres. Gérant et caissier : aucun montant (comptage à l'aveugle).
-      const message = canSeeDrawerAmount(req.auth)
-        ? `Il y a ${formatMoneyText(Math.max(0, r.available), r.currency)} dans la caisse. Cette dépense de ${formatMoneyText(data.amount, r.currency)} ne peut pas être payée par la caisse.`
-        : 'Il n’y a pas assez d’espèces en caisse pour cette dépense.';
+      const message = drawerRefusalMessage(req.auth, r.available, data.amount, r.currency);
       res.status(400).json({
         success: false,
         error: { code: 'INSUFFICIENT_CASH_IN_DRAWER', message },
@@ -717,6 +788,35 @@ cashRouter.post('/expenses', guard.perm('expenses:write'), async (req, res, next
       message: 'Dépense enregistrée avec succès',
       data: expense,
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Lot C, étape 2 : photo du reçu, pour le propriétaire et le gérant seulement.
+cashRouter.get('/expenses/:id/receipt', guard.perm(['expenses:read', 'cash:read', 'reports:read']), async (req, res, next) => {
+  try {
+    if (!canSeeReceipts(req.auth)) {
+      res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Seuls le propriétaire et le gérant voient la photo du reçu.' } });
+      return;
+    }
+    const parsed = z.string().uuid().safeParse(req.params.id);
+    if (!parsed.success) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Photo introuvable' } });
+      return;
+    }
+    const row = await withTenantContext(req.auth!, async (client) => {
+      const r = await client.query(`SELECT mime_type, content FROM public.expense_receipts WHERE expense_id = $1`, [parsed.data]);
+      return r.rows[0] || null;
+    });
+    if (!row) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Photo introuvable' } });
+      return;
+    }
+    res.setHeader('Content-Type', row.mime_type);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(Buffer.isBuffer(row.content) ? row.content : Buffer.from(row.content));
   } catch (error) {
     next(error);
   }

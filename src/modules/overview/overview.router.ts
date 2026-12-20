@@ -153,7 +153,9 @@ overviewRouter.get('/finance', guard.perm('finance:read', { readOnly: 'not-appli
            WHERE rf.company_id = c.id AND rf.status IN ('completed', 'recorded_accounting_only')
              AND rf.created_at::DATE BETWEEN $2::DATE AND $3::DATE) AS refunds,
          (SELECT COALESCE(SUM(e.amount), 0) FROM public.expenses e
-           WHERE e.company_id = c.id AND e.expense_date BETWEEN $2::DATE AND $3::DATE) AS expenses,
+           WHERE e.company_id = c.id AND e.expense_date BETWEEN $2::DATE AND $3::DATE
+             -- Lot C : un achat payé en espèces est déjà compté dans « achats », pas une 2e fois ici.
+             AND NOT EXISTS (SELECT 1 FROM public.purchase_payments pp WHERE pp.expense_id = e.id)) AS expenses,
          (SELECT COALESCE(SUM(p.total_amount), 0) FROM public.purchases p
            WHERE p.company_id = c.id AND p.status = 'received'
              AND COALESCE(p.received_at, p.purchased_at)::DATE BETWEEN $2::DATE AND $3::DATE) AS purchases
