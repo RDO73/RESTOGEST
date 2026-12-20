@@ -1,4 +1,5 @@
 import { checkCountryPhone } from '../shared/country-phone.js';
+import { createNewCompanyQrSettings } from '../qr/new-company-setup.js';
 import { guard } from '../../auth/guard.js';
 import { SPACE_LABELS, homeRouteFor, navFor, resolveSpace } from '../../auth/spaces.js';
 import crypto from 'node:crypto';
@@ -285,6 +286,8 @@ authRouter.post('/register', guard.public('inscription d’un nouvel établissem
            updated_at = NOW()`,
       [company_id, resolvedCurrency, resolvedCountryCode, normalizedWhatsapp]
     );
+    // Lot D (D3) : nouveau restaurant, le menu QR demande d'office le nom et le téléphone du client.
+    await createNewCompanyQrSettings(adminPool, company_id, data.companyName.trim());
 
     // Enregistrement immuable de la preuve d'acceptation des CGU & CGV (horodatage serveur NOW())
     const termsAcceptance = await recordUserTermsAcceptance(adminPool, {
@@ -982,6 +985,7 @@ authRouter.post('/establishments', requireAuth, guard.owner({ readOnly: 'not-app
            ON CONFLICT (company_id) DO NOTHING`,
           [newCompany.id, resolvedCurrency, resolvedCountryCode]
         );
+        await createNewCompanyQrSettings(client, newCompany.id, data.companyName.trim());
 
         // 3. Héritage direct de l'abonnement ENTREPRISE actif (sans créer d'essai PRO de 14 jours ni de double facturation)
         const inheritedSubRes = await client.query(

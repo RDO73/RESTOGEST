@@ -276,6 +276,7 @@ describe('RESTOGEST V1.2 — Extension Menu Digital QR Code, Caisse/Stocks & Fin
       method: 'POST',
       body: {
         customerName: 'Fatou Ndiaye',
+        customerPhone: '+221775556677',
         items: [
           {
             productId: finishedProductId,
@@ -322,6 +323,7 @@ describe('RESTOGEST V1.2 — Extension Menu Digital QR Code, Caisse/Stocks & Fin
       body: {
         orderType: 'dine_in',
         customerName: 'Fatou Ndiaye',
+        customerPhone: '+221775556677',
         idempotencyKey: idemKey,
         items: [
           {

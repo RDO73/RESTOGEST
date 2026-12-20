@@ -228,30 +228,26 @@ export function printCustomerQrReceipt(order, companyName, currency) {
  * disposant de « Gérer les paramètres » (settings:manage) ; les autres comptes voient le réglage sans pouvoir le changer.
  */
 function renderQrCustomerInfoSettings(qrSettings, canManage) {
-  const nameOn = qrSettings.require_customer_name === true;
-  const phoneOn = qrSettings.require_customer_phone === true;
+  // Lot D (D3) : un seul réglage, « Demander le nom et le téléphone du client » (les deux ensemble).
+  const askOn = qrSettings.require_customer_name === true || qrSettings.require_customer_phone === true;
   if (!canManage) {
     return `
       <div class="qr-customer-info" style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
-        <h4 style="margin:0 0 6px;">Informations demandées au client</h4>
-        <p class="muted-text" style="margin:0;font-size:13px;">Nom : <strong>${nameOn ? 'obligatoire' : 'facultatif'}</strong> · Téléphone : <strong>${phoneOn ? 'obligatoire' : 'facultatif'}</strong>. Réglage modifiable par le propriétaire.</p>
+        <h4 style="margin:0 0 6px;">Nom et téléphone du client</h4>
+        <p class="muted-text" id="qci-readonly" style="margin:0;font-size:13px;">${askOn ? 'Demandés au client avant chaque commande par QR Code.' : 'Pas demandés au client.'} Seul le propriétaire peut changer ce réglage.</p>
       </div>`;
   }
   return `
     <form id="form-qr-customer-info" class="form-stack" style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
       <div>
-        <h4 style="margin:0 0 4px;">Informations demandées au client</h4>
-        <p class="muted-text" style="margin:0;font-size:13px;">Une commande par QR Code sans ces informations est refusée, avec un message sous le champ à compléter.</p>
+        <h4 style="margin:0 0 4px;">Nom et téléphone du client</h4>
+        <p class="muted-text" style="margin:0;font-size:13px;">Si la case est cochée, le client doit écrire son nom et son téléphone avant d'envoyer sa commande par QR Code.</p>
       </div>
       <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-        <input type="checkbox" id="qci-require-name" data-field="requireCustomerName" ${nameOn ? 'checked' : ''} />
-        Nom du client obligatoire
+        <input type="checkbox" id="qci-ask-customer" data-field="requireCustomerName" ${askOn ? 'checked' : ''} />
+        Demander le nom et le téléphone du client
       </label>
-      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-        <input type="checkbox" id="qci-require-phone" data-field="requireCustomerPhone" ${phoneOn ? 'checked' : ''} />
-        Téléphone du client obligatoire
-      </label>
-      <button type="submit" class="btn btn-outline">Enregistrer les informations demandées</button>
+      <button type="submit" class="btn btn-outline">Enregistrer</button>
     </form>`;
 }
 
@@ -931,11 +927,11 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, refre
       await apiFetch('/api/qr/settings/customer-info', {
         method: 'PUT',
         body: {
-          requireCustomerName: document.getElementById('qci-require-name').checked,
-          requireCustomerPhone: document.getElementById('qci-require-phone').checked,
+          requireCustomerName: document.getElementById('qci-ask-customer').checked,
+          requireCustomerPhone: document.getElementById('qci-ask-customer').checked,
         },
       });
-      showToast('Informations demandées au client enregistrées', 'success');
+      showToast(document.getElementById('qci-ask-customer').checked ? 'Le nom et le téléphone seront demandés au client.' : 'Le nom et le téléphone ne seront plus demandés au client.', 'success');
       await refreshAllData();
     } catch (err) {
       if (!err.shownInline) showToast(err.message, 'error');
