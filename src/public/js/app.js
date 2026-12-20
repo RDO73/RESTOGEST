@@ -71,6 +71,7 @@ import { installReadOnlyLock } from './read-only-lock.js';
 import { cashOpeningConfirmThreshold, needsCashOpeningConfirmation } from './cash-opening.js';
 import './password-toggle.js';
 import './form-errors.js';
+import './decimal-inputs.js';
 
 const FLOOR_TABLES = [
   ...Array.from({ length: 12 }, (_, idx) => ({

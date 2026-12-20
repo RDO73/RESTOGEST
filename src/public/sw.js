@@ -23,6 +23,7 @@ const SHELL_ASSETS = [
   '/js/staff-ui.js',
   '/js/password-toggle.js',
   '/js/form-errors.js',
+  '/js/decimal-inputs.js',
   '/js/read-only-lock.js',
   '/js/control-center.js',
   '/js/cash-opening.js',
