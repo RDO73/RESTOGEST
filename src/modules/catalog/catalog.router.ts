@@ -19,7 +19,7 @@ import {
 } from './spreadsheet-import.js';
 import { canSeeCostData, hasPermission, maskCostFields } from '../../auth/permissions.js';
 import { createPlannedIngredients, planRecipeIngredients, type RecipeIngredientInput } from './recipe-ingredients.js';
-import { nextSoldOutReset } from '../shared/sold-out.js';
+import { availabilityColumnsSql, availabilityFields, formatQuantityFr } from '../shared/availability.js';
 
 const PRODUCT_COST_FIELDS = ['cost_price'];
 const COST_NOT_ALLOWED_MESSAGE =
@@ -268,8 +268,8 @@ catalogRouter.get('/products', guard.perm(['catalog:read', 'recipes:read']), asy
                 p.image_url, p.description,
                 COALESCE(sl.current_quantity, 0) as current_stock,
                 c.sort_order AS category_sort_order,
-                p.sold_out_until,
-                (p.sold_out_until IS NOT NULL AND p.sold_out_until > NOW()) AS is_sold_out_today,
+                -- Lot D (D4) : « Indisponible » et quantité disponible (reste calculé d'après les ventes).
+                ${availabilityColumnsSql('p')},
                 -- Lot D (D4) : portions faisables d'un plat « par recette », d'après le stock des ingrédients
                 -- de sa fiche active (même calcul que le catalogue) ; NULL si un ingrédient n'a pas de stock suivi.
                 CASE WHEN p.inventory_tracking = 'recipe_on_sale' THEN (
@@ -295,7 +295,7 @@ catalogRouter.get('/products', guard.perm(['catalog:read', 'recipes:read']), asy
          ${whereSql}
          ORDER BY p.name ASC`
       );
-      return result.rows;
+      return result.rows.map((row: any) => ({ ...row, ...availabilityFields(row) }));
     });
     const showCost = canSeeCostData(req.auth);
     res.json({ success: true, data: showCost ? products : products.map((p: any) => maskCostFields(p, PRODUCT_COST_FIELDS)) });
@@ -523,31 +523,72 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
   }
 });
 
-// Lot D (D4) : « Épuisé aujourd’hui ». Le produit redevient disponible tout seul à la prochaine
-// échéance de 5 h (heure de Dakar et de Conakry, UTC), ou dès qu’on le remet en vente. Ne touche ni au
-// stock, ni aux prix, ni aux ventes déjà faites : la caisse et le menu QR refusent seulement de le vendre.
+// Lot D (D4) : « Indisponible » et « Quantité disponible ». Propriétaire ou gérant (droit catalogue).
+//  - unavailable: true  → « Indisponible » jusqu'à « Remettre en vente » (jamais de retour automatique) ;
+//  - unavailable: false → « Remettre en vente » ; si la quantité disponible était épuisée, elle est effacée
+//    (le produit se vend normalement) ;
+//  - availableQuantity: nombre → le reste repart de ce nombre (ventes comptées à partir de maintenant) ;
+//    null → nombre effacé, vente normale.
+// Ne touche ni au stock, ni aux prix, ni aux ventes déjà faites. Chaque changement va dans l'historique.
 catalogRouter.put('/products/:id/availability', guard.perm('catalog:write'), async (req, res, next) => {
   try {
     const productId = z.string().uuid().parse(req.params.id);
-    const { soldOut } = z.object({ soldOut: z.boolean() }).parse(req.body);
-    const until = soldOut ? nextSoldOutReset() : null;
+    const body = z
+      .object({
+        unavailable: z.boolean().optional(),
+        availableQuantity: z
+          .number({ invalid_type_error: 'Écrivez un nombre, par exemple 15.' })
+          .min(0, { message: 'La quantité disponible ne peut pas être négative.' })
+          .max(1_000_000, { message: 'Quantité disponible trop grande.' })
+          .nullable()
+          .optional(),
+      })
+      .refine((b) => b.unavailable !== undefined || b.availableQuantity !== undefined, {
+        message: 'Rien à changer.',
+      })
+      .parse(req.body);
+    const describe = (r: any) => {
+      const f = availabilityFields(r);
+      const availability = f.is_unavailable_manual
+        ? 'Indisponible'
+        : f.is_unavailable
+          ? 'Indisponible (quantité disponible épuisée)'
+          : 'En vente';
+      return { availability, available_quantity: f.available_remaining };
+    };
     const result = await withTenantContext(req.auth!, async (client) => {
-      const cur = await client.query(
-        `SELECT id, name, product_type, is_active,
-                (sold_out_until IS NOT NULL AND sold_out_until > NOW()) AS was_sold_out
-         FROM public.products WHERE id = $1`,
-        [productId]
-      );
-      if (cur.rows.length === 0) return null;
-      const row = cur.rows[0];
-      if (!['finished_good', 'service'].includes(row.product_type)) return { notSellable: true, name: row.name };
-      const upd = await client.query(
-        `UPDATE public.products SET sold_out_until = $2, updated_at = NOW() WHERE id = $1
-         RETURNING id, name, sold_out_until,
-                   (sold_out_until IS NOT NULL AND sold_out_until > NOW()) AS is_sold_out_today`,
-        [productId, until]
-      );
-      return { row: upd.rows[0], wasSoldOut: Boolean(row.was_sold_out) };
+      const read = async () =>
+        (await client.query(
+          `SELECT p.id, p.name, p.product_type, ${availabilityColumnsSql('p')}
+           FROM public.products p WHERE p.id = $1`,
+          [productId]
+        )).rows[0];
+      const cur = await read();
+      if (!cur) return null;
+      if (!['finished_good', 'service'].includes(cur.product_type)) return { notSellable: true, name: cur.name };
+      const before = describe(cur);
+      const curFields = availabilityFields(cur);
+      const sets: string[] = [];
+      const values: any[] = [productId];
+      if (body.unavailable !== undefined) {
+        values.push(body.unavailable);
+        sets.push(`is_unavailable = $${values.length}`);
+      }
+      if (body.availableQuantity !== undefined) {
+        if (body.availableQuantity === null) {
+          sets.push('available_quantity = NULL', 'available_quantity_set_at = NULL');
+        } else {
+          values.push(Math.round(body.availableQuantity * 1000) / 1000);
+          sets.push(`available_quantity = $${values.length}`, 'available_quantity_set_at = NOW()');
+        }
+      } else if (body.unavailable === false && curFields.available_remaining !== null && curFields.available_remaining <= 0) {
+        // « Remettre en vente » alors que la quantité disponible est épuisée : le nombre est effacé,
+        // le produit se vend normalement.
+        sets.push('available_quantity = NULL', 'available_quantity_set_at = NULL');
+      }
+      await client.query(`UPDATE public.products SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $1`, values);
+      const after = await read();
+      return { name: cur.name, before, after: describe(after), fields: availabilityFields(after) };
     });
     if (!result) {
       res.status(404).json({ success: false, error: 'Produit introuvable' });
@@ -556,21 +597,26 @@ catalogRouter.put('/products/:id/availability', guard.perm('catalog:write'), asy
     if ((result as any).notSellable) {
       res.status(400).json({
         success: false,
-        error: { code: 'NOT_SELLABLE', message: `« ${(result as any).name} » n’est pas un produit vendu : il ne peut pas être mis « Épuisé aujourd’hui ».` },
+        error: { code: 'NOT_SELLABLE', message: `« ${(result as any).name} » n’est pas un produit vendu : il ne peut pas être mis « Indisponible ».` },
       });
       return;
     }
-    const { row, wasSoldOut } = result as any;
-    if (wasSoldOut !== soldOut) {
-      const label = (v: boolean) => (v ? 'Épuisé aujourd’hui' : 'Disponible');
+    const { name, before, after, fields } = result as any;
+    if (before.availability !== after.availability || before.available_quantity !== after.available_quantity) {
       await writeCatalogAudit(req, 'catalog.product_availability', 'products', productId,
-        { name: row.name, availability: label(wasSoldOut) }, { name: row.name, availability: label(soldOut) });
+        { name, ...before }, { name, ...after });
     }
-    res.json({
-      success: true,
-      message: soldOut ? `« ${row.name} » est épuisé aujourd’hui. Il revient tout seul à 5 h du matin.` : `« ${row.name} » est de nouveau en vente.`,
-      data: row,
-    });
+    let message: string;
+    if (fields.is_unavailable) {
+      message = fields.is_unavailable_manual
+        ? `« ${name} » est indisponible. Il revient en vente quand vous cliquez sur « Remettre en vente ».`
+        : `« ${name} » est indisponible : la quantité disponible est à 0.`;
+    } else if (fields.available_remaining !== null) {
+      message = `« ${name} » est en vente : ${formatQuantityFr(fields.available_remaining)} disponibles.`;
+    } else {
+      message = `« ${name} » est en vente.`;
+    }
+    res.json({ success: true, message, data: { id: productId, name, ...fields } });
   } catch (error) {
     next(error);
   }

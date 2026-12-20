@@ -7,9 +7,9 @@ import type { IDbPool } from '../src/db/pool.js';
 import { withFirstLogin } from './helpers/first-login.js';
 
 /**
- * Lot D (D4), Sénégal (FCFA) et Guinée (GNF) : catalogue, « Épuisé aujourd'hui », ingrédients des recettes.
+ * Lot D (D4), Sénégal (FCFA) et Guinée (GNF) : catalogue, « Indisponible », quantité disponible, ingrédients des recettes.
  *
- *  MIG-020      migration additive (ordre des catégories, épuisé jusqu'à 5 h), retour arrière sans perte
+ *  MIG-020      migration additive (ordre des catégories, indisponible, quantité disponible), retour arrière sans perte
  */
 let server: Server;
 let baseUrl: string;
@@ -81,6 +81,14 @@ async function createEmployee(ownerToken: string, rolePreset: string, label: str
   return login.body.data.token as string;
 }
 
+/** Un gérant et un caissier par restaurant, partagés entre les tests (le forfait d'essai limite l'équipe). */
+const sharedStaff: Record<string, string> = {};
+async function sharedEmployee(t: Tenant, rolePreset: 'manager' | 'cashier') {
+  const key = `${t.country}:${rolePreset}`;
+  if (!sharedStaff[key]) sharedStaff[key] = await createEmployee(t.owner, rolePreset, `${rolePreset}-avail-${t.country}`);
+  return sharedStaff[key];
+}
+
 async function product(token: string, body: Record<string, unknown>) {
   const r = await api('/api/catalog/products', {
     method: 'POST',
@@ -125,8 +133,8 @@ afterAll(async () => {
 describe('MIG-020', () => {
   it('additive : colonnes ajoutées, lignes existantes inchangées ; retour arrière puis réapplication sans perte', async () => {
     const dir = path.resolve(__dirname, '../src/schema/migrations');
-    const sql = fs.readFileSync(path.join(dir, '020_catalog_order_and_sold_out.sql'), 'utf8');
-    const rollback = fs.readFileSync(path.join(dir, 'rollback_020_catalog_order_and_sold_out.sql'), 'utf8');
+    const sql = fs.readFileSync(path.join(dir, '020_catalog_order_and_availability.sql'), 'utf8');
+    const rollback = fs.readFileSync(path.join(dir, 'rollback_020_catalog_order_and_availability.sql'), 'utf8');
     expect(sql).not.toMatch(/\b(DROP|DELETE|UPDATE|TRUNCATE)\b/i);
     expect(rollback).toMatch(/DERNIER RECOURS/);
     expect(rollback).toMatch(/PERTE DE DONNÉES/);
@@ -136,130 +144,245 @@ describe('MIG-020', () => {
     await product(t.owner, { name: 'Plat témoin MIG', sellingPrice: 2500 });
     const cols = async () => (await adminPoolRef!.query(
       `SELECT table_name, column_name FROM information_schema.columns
-       WHERE (table_name = 'categories' AND column_name = 'sort_order') OR (table_name = 'products' AND column_name = 'sold_out_until')
-       ORDER BY 1`)).rows.map((r: any) => `${r.table_name}.${r.column_name}`);
-    expect(await cols()).toEqual(['categories.sort_order', 'products.sold_out_until']);
+       WHERE (table_name = 'categories' AND column_name = 'sort_order')
+          OR (table_name = 'products' AND column_name IN ('is_unavailable', 'available_quantity', 'available_quantity_set_at'))
+       ORDER BY 1, 2`)).rows.map((r: any) => `${r.table_name}.${r.column_name}`);
+    expect(await cols()).toEqual(['categories.sort_order', 'products.available_quantity', 'products.available_quantity_set_at', 'products.is_unavailable']);
     const counts = async () => (await adminPoolRef!.query(
       `SELECT (SELECT COUNT(*) FROM public.products)::INT AS p, (SELECT COUNT(*) FROM public.categories)::INT AS c,
               (SELECT COUNT(*) FROM public.sales)::INT AS s, (SELECT COUNT(*) FROM public.audit_logs)::INT AS a`)).rows[0];
     const before = await counts();
-    expect((await adminPoolRef!.query(`SELECT COUNT(*)::INT AS n FROM public.products WHERE sold_out_until IS NOT NULL`)).rows[0].n).toBe(0);
+    expect((await adminPoolRef!.query(`SELECT COUNT(*)::INT AS n FROM public.products WHERE is_unavailable OR available_quantity IS NOT NULL`)).rows[0].n).toBe(0);
     await (adminPoolRef as any).exec(rollback);
     expect(await cols()).toEqual([]);
-    expect((await adminPoolRef!.query(`SELECT 1 FROM public.schema_migrations WHERE filename = '020_catalog_order_and_sold_out.sql'`)).rows).toHaveLength(0);
+    expect((await adminPoolRef!.query(`SELECT 1 FROM public.schema_migrations WHERE filename = '020_catalog_order_and_availability.sql'`)).rows).toHaveLength(0);
     expect(await counts()).toEqual(before);
     await (adminPoolRef as any).exec(sql);
     await (adminPoolRef as any).exec(sql);
     await applyMigrationsRef!(adminPoolRef!);
-    expect((await adminPoolRef!.query(`SELECT 1 FROM public.schema_migrations WHERE filename = '020_catalog_order_and_sold_out.sql'`)).rows).toHaveLength(1);
-    expect(await cols()).toEqual(['categories.sort_order', 'products.sold_out_until']);
+    expect((await adminPoolRef!.query(`SELECT 1 FROM public.schema_migrations WHERE filename = '020_catalog_order_and_availability.sql'`)).rows).toHaveLength(1);
+    expect(await cols()).toEqual(['categories.sort_order', 'products.available_quantity', 'products.available_quantity_set_at', 'products.is_unavailable']);
     expect(await counts()).toEqual(before);
   });
 });
 
-describe('SOLD-OUT : « Épuisé aujourd’hui », disponible tout seul à 5 h', () => {
-  it('échéance : prochain 5 h du matin (UTC = Dakar et Conakry), jamais minuit', async () => {
-    const { nextSoldOutReset } = await import('../src/modules/shared/sold-out.js');
-    expect(nextSoldOutReset(new Date('2026-12-20T14:30:00Z')).toISOString()).toBe('2026-12-21T05:00:00.000Z');
-    expect(nextSoldOutReset(new Date('2026-12-20T23:59:00Z')).toISOString()).toBe('2026-12-21T05:00:00.000Z');
-    // Après minuit, le service de la veille continue : retour le matin même à 5 h
-    expect(nextSoldOutReset(new Date('2026-12-21T01:30:00Z')).toISOString()).toBe('2026-12-21T05:00:00.000Z');
-    expect(nextSoldOutReset(new Date('2026-12-21T05:00:00Z')).toISOString()).toBe('2026-12-22T05:00:00.000Z');
-    expect(nextSoldOutReset(new Date('2026-12-31T20:00:00Z')).toISOString()).toBe('2027-01-01T05:00:00.000Z');
+describe('AVAIL : « Indisponible » à la main, sans aucun retour automatique', () => {
+  it('aucune heure de retour dans la base : seul « Remettre en vente » rend le produit', async () => {
+    const cols = (await adminPoolRef!.query(
+      `SELECT column_name FROM information_schema.columns WHERE table_name = 'products'
+         AND column_name IN ('sold_out_until', 'is_unavailable', 'available_quantity', 'available_quantity_set_at') ORDER BY 1`)).rows.map((r: any) => r.column_name);
+    expect(cols).toEqual(['available_quantity', 'available_quantity_set_at', 'is_unavailable']);
   });
 
   for (const country of ['SN', 'GN'] as const) {
-    it(`${country} : caisse et menu QR refusent le plat épuisé ; droits ; retour en vente ; retour tout seul après l’échéance`, async () => {
+    it(`${country} : caisse et menu QR refusent le produit indisponible ; droits ; historique ; remise en vente à la main`, async () => {
       const t = tenants[country];
       const dish = await product(t.owner, { name: `Thieboudienne ${country}`, sellingPrice: 3000 * t.k });
       const other = await product(t.owner, { name: `Bissap ${country}`, sellingPrice: 500 * t.k, unit: 'verre' });
-      const manager = await createEmployee(t.owner, 'manager', `gerant-sold-${country}`);
-      const cashier = await createEmployee(t.owner, 'cashier', `caissier-sold-${country}`);
-      const setSold = (token: string, id: string, soldOut: boolean) =>
-        api(`/api/catalog/products/${id}/availability`, { method: 'PUT', token, body: { soldOut } });
+      const manager = await sharedEmployee(t, 'manager');
+      const cashier = await sharedEmployee(t, 'cashier');
+      const setAvail = (token: string, id: string, body: Record<string, unknown>) =>
+        api(`/api/catalog/products/${id}/availability`, { method: 'PUT', token, body });
 
-      // Droits : comme la modification du catalogue (le caissier ne peut pas)
-      expect((await setSold(cashier, dish.id, true)).status).toBe(403);
-      const mark = await setSold(manager, dish.id, true);
+      // Droits : comme la modification du catalogue (propriétaire et gérant ; le caissier ne peut pas)
+      expect((await setAvail(cashier, dish.id, { unavailable: true })).status).toBe(403);
+      const mark = await setAvail(manager, dish.id, { unavailable: true });
       expect(mark.status, JSON.stringify(mark.body)).toBe(200);
-      expect(mark.body.message).toMatch(/épuisé aujourd’hui.*5 h du matin/);
-      const until = new Date(mark.body.data.sold_out_until);
-      expect(until.getUTCHours()).toBe(5);
-      expect(until.getTime()).toBeGreaterThan(Date.now());
-      expect(until.getTime() - Date.now()).toBeLessThanOrEqual(24 * 3600 * 1000);
+      expect(mark.body.message).toBe(`« Thieboudienne ${country} » est indisponible. Il revient en vente quand vous cliquez sur « Remettre en vente ».`);
+      expect(mark.body.data).toMatchObject({ is_unavailable: true, is_unavailable_manual: true, available_quantity: null });
+      expect(JSON.stringify(mark.body)).not.toMatch(/5 h|until/);
 
       // Liste des produits : vue par la caisse (caissier compris)
       const list = await api('/api/catalog/products?sellableOnly=true', { token: cashier });
-      const row = list.body.data.find((p: any) => p.id === dish.id);
-      expect(row.is_sold_out_today).toBe(true);
-      expect(list.body.data.find((p: any) => p.id === other.id).is_sold_out_today).toBe(false);
+      expect(list.body.data.find((p: any) => p.id === dish.id).is_unavailable).toBe(true);
+      expect(list.body.data.find((p: any) => p.id === other.id).is_unavailable).toBe(false);
 
-      // Caisse : vente rapide et ajout à une commande refusés, message clair
+      // Caisse : vente rapide et ajout à un ticket refusés, message clair
       const open = await api('/api/cash/sessions/open', { method: 'POST', token: t.owner, body: { openingAmount: 0 } });
       expect([200, 201, 409]).toContain(open.status);
-      const express = (id: string, price: number) => api('/api/sales/express', {
+      const express = (id: string, price: number, quantity = 1) => api('/api/sales/express', {
         method: 'POST', token: cashier,
-        body: { items: [{ productId: id, quantity: 1 }], paymentMethod: 'cash', amount: price, tenderedAmount: price },
+        body: { items: [{ productId: id, quantity }], paymentMethod: 'cash', amount: price * quantity, tenderedAmount: price * quantity },
       });
       const refused = await express(dish.id, 3000 * t.k);
       expect(refused.status).toBe(409);
-      expect(refused.body.error.code).toBe('PRODUCT_SOLD_OUT');
-      expect(refused.body.error.message).toBe(`« Thieboudienne ${country} » est épuisé aujourd’hui. Il revient tout seul à 5 h du matin, ou dès qu’on le remet en vente.`);
+      expect(refused.body.error.code).toBe('PRODUCT_UNAVAILABLE');
+      expect(refused.body.error.message).toBe(`« Thieboudienne ${country} » est indisponible. Il revient en vente quand le propriétaire ou le gérant clique sur « Remettre en vente ».`);
       expect((await express(other.id, 500 * t.k)).status).toBe(201);
-      const sale = await api('/api/sales', { method: 'POST', token: cashier, body: { orderType: 'takeaway' } });
+      const sale = await api('/api/sales', { method: 'POST', token: cashier, body: {} });
       expect(sale.status, JSON.stringify(sale.body)).toBe(201);
       const add = await api(`/api/sales/${sale.body.data.id}/items`, { method: 'POST', token: cashier, body: { productId: dish.id, quantity: 1 } });
       expect(add.status).toBe(409);
-      expect(add.body.error.code).toBe('PRODUCT_SOLD_OUT');
+      expect(add.body.error.code).toBe('PRODUCT_UNAVAILABLE');
 
-      // Menu QR : visible mais « Épuisé aujourd’hui », commande refusée
+      // Menu QR : visible mais « Indisponible », commande refusée
       const tables = await api('/api/qr/tables', { token: t.owner });
       const qrToken = String(tables.body.data.find((x: any) => x.public_menu_path)?.public_menu_path || '').split('/').pop();
       const menu = await api(`/api/public/qr/menu/${qrToken}`);
       expect(menu.status).toBe(200);
-      const findIn = (m: any, id: string) => JSON.stringify(m.body).includes(id) ? (m.body.data.products || []).find((p: any) => p.id === id) : null;
-      const pub = findIn(menu, dish.id);
-      expect(pub).toBeTruthy();
-      expect(pub.isSoldOutToday).toBe(true);
-      expect(pub.isAvailable).toBe(false);
+      const findIn = (m: any, id: string) => (m.body.data.products || []).find((p: any) => p.id === id);
+      expect(findIn(menu, dish.id)).toMatchObject({ isUnavailable: true, isAvailable: false });
       expect(findIn(menu, other.id).isAvailable).toBe(true);
-      const order = (id: string) => api(`/api/public/qr/menu/${qrToken}/orders`, {
-        method: 'POST', body: { orderType: 'dine_in', items: [{ productId: id, quantity: 1 }], customerName: 'Awa', customerPhone: '+221770000000' },
+      const order = (items: Array<{ productId: string; quantity: number }>) => api(`/api/public/qr/menu/${qrToken}/orders`, {
+        method: 'POST', body: { orderType: 'dine_in', items, customerName: 'Awa', customerPhone: '+221770000000' },
       });
-      const qrRefused = await order(dish.id);
-      expect(qrRefused.status).toBe(400);
-      expect(qrRefused.body.error.code).toBe('PRODUCT_SOLD_OUT');
-      expect(qrRefused.body.error.message).toMatch(/épuisé aujourd’hui/);
+      const qrRefused = await order([{ productId: dish.id, quantity: 1 }]);
+      expect(qrRefused.status).toBe(409);
+      expect(qrRefused.body.error.code).toBe('PRODUCT_UNAVAILABLE');
 
-      // Historique : une ligne lisible ; remettre « épuisé » deux fois n'en écrit pas une seconde
-      expect((await setSold(t.owner, dish.id, true)).status).toBe(200);
+      // Jamais de retour automatique : le temps qui passe ne change rien (aucune heure enregistrée)
+      expect((await adminPoolRef!.query(`SELECT is_unavailable FROM public.products WHERE id = $1`, [dish.id])).rows[0].is_unavailable).toBe(true);
+
+      // Historique : une ligne lisible ; remettre « Indisponible » deux fois n'en écrit pas une seconde
+      expect((await setAvail(t.owner, dish.id, { unavailable: true })).status).toBe(200);
       const audit = await adminPoolRef!.query(
-        `SELECT old_values, new_values FROM public.audit_logs WHERE company_id = $1 AND action = 'catalog.product_availability' AND record_id = $2`,
+        `SELECT old_values, new_values FROM public.audit_logs WHERE company_id = $1 AND action = 'catalog.product_availability' AND record_id = $2 ORDER BY created_at`,
         [t.companyId, dish.id]);
       expect(audit.rows).toHaveLength(1);
-      expect(audit.rows[0].new_values.availability).toBe('Épuisé aujourd’hui');
+      expect(audit.rows[0].old_values.availability).toBe('En vente');
+      expect(audit.rows[0].new_values.availability).toBe('Indisponible');
 
-      // Remis en vente à la main
-      const back = await setSold(manager, dish.id, false);
+      // Remis en vente à la main (gérant)
+      const back = await setAvail(manager, dish.id, { unavailable: false });
       expect(back.status).toBe(200);
-      expect(back.body.data.sold_out_until).toBeNull();
+      expect(back.body.message).toBe(`« Thieboudienne ${country} » est en vente.`);
       expect((await express(dish.id, 3000 * t.k)).status).toBe(201);
-      expect((await order(dish.id)).status).toBe(201);
+      expect((await order([{ productId: dish.id, quantity: 1 }])).status).toBe(201);
 
-      // Retour tout seul : une fois l'échéance passée, le plat se vend sans rien toucher
-      expect((await setSold(t.owner, dish.id, true)).status).toBe(200);
-      expect((await express(dish.id, 3000 * t.k)).status).toBe(409);
-      await adminPoolRef!.query(`UPDATE public.products SET sold_out_until = NOW() - INTERVAL '1 minute' WHERE id = $1`, [dish.id]);
-      expect((await api('/api/catalog/products', { token: cashier })).body.data.find((p: any) => p.id === dish.id).is_sold_out_today).toBe(false);
-      expect((await express(dish.id, 3000 * t.k)).status).toBe(201);
-      expect(findIn(await api(`/api/public/qr/menu/${qrToken}`), dish.id).isAvailable).toBe(true);
-
-      // Seuls les produits vendus peuvent être « épuisés aujourd’hui »
+      // Seuls les produits vendus peuvent être « Indisponible »
       const raw = await product(t.owner, { name: `Riz ${country}`, productType: 'raw_material', unit: 'kg', inventoryTracking: 'direct' });
-      const notSellable = await setSold(t.owner, raw.id, true);
+      const notSellable = await setAvail(t.owner, raw.id, { unavailable: true });
       expect(notSellable.status).toBe(400);
       expect(notSellable.body.error.code).toBe('NOT_SELLABLE');
     }, 120_000);
+
+    it(`${country} : quantité disponible : baisse à chaque vente (caisse et menu QR), à 0 indisponible, rendue si on retire ou annule`, async () => {
+      const t = tenants[country];
+      const price = 2500 * t.k;
+      const dish = await product(t.owner, { name: `Yassa ${country}`, sellingPrice: price });
+      const manager = await sharedEmployee(t, 'manager');
+      const cashier = await sharedEmployee(t, 'cashier');
+      const setAvail = (token: string, body: Record<string, unknown>) =>
+        api(`/api/catalog/products/${dish.id}/availability`, { method: 'PUT', token, body });
+      const remaining = async () => {
+        const r = (await api('/api/catalog/products?sellableOnly=true', { token: cashier })).body.data.find((p: any) => p.id === dish.id);
+        return { left: r.available_remaining, unavailable: r.is_unavailable, manual: r.is_unavailable_manual };
+      };
+      const open = await api('/api/cash/sessions/open', { method: 'POST', token: t.owner, body: { openingAmount: 0 } });
+      expect([200, 201, 409]).toContain(open.status);
+      const express = (quantity: number) => api('/api/sales/express', {
+        method: 'POST', token: cashier,
+        body: { items: [{ productId: dish.id, quantity }], paymentMethod: 'cash', amount: price * quantity, tenderedAmount: price * quantity },
+      });
+      const tables = await api('/api/qr/tables', { token: t.owner });
+      const qrToken = String(tables.body.data.find((x: any) => x.public_menu_path)?.public_menu_path || '').split('/').pop();
+      const order = (items: Array<{ productId: string; quantity: number }>) => api(`/api/public/qr/menu/${qrToken}/orders`, {
+        method: 'POST', body: { orderType: 'dine_in', items, customerName: 'Moussa', customerPhone: '+224620000000' },
+      });
+      const menuItem = async () => ((await api(`/api/public/qr/menu/${qrToken}`)).body.data.products || []).find((p: any) => p.id === dish.id);
+
+      // Sans nombre : vente normale
+      expect(await remaining()).toEqual({ left: null, unavailable: false, manual: false });
+      expect((await express(1)).status).toBe(201);
+
+      // Le caissier ne peut pas écrire le nombre ; le gérant oui ; un nombre négatif est refusé
+      expect((await setAvail(cashier, { availableQuantity: 5 })).status).toBe(403);
+      expect((await setAvail(manager, { availableQuantity: -1 })).status).toBe(400);
+      const set = await setAvail(manager, { availableQuantity: 5 });
+      expect(set.status, JSON.stringify(set.body)).toBe(200);
+      expect(set.body.message).toBe(`« Yassa ${country} » est en vente : 5 disponibles.`);
+      expect(await remaining()).toEqual({ left: 5, unavailable: false, manual: false });
+
+      // Caisse : vente rapide de 2 → reste 3
+      expect((await express(2)).status).toBe(201);
+      expect((await remaining()).left).toBe(3);
+
+      // Ticket : ligne de 1 → reste 2 ; passer la ligne à 4 dépasse → refusé ; retirer la ligne rend 1
+      const sale = (await api('/api/sales', { method: 'POST', token: cashier, body: {} })).body.data;
+      const line = await api(`/api/sales/${sale.id}/items`, { method: 'POST', token: cashier, body: { productId: dish.id, quantity: 1 } });
+      expect(line.status).toBe(201);
+      expect((await remaining()).left).toBe(2);
+      const tooMuch = await api(`/api/sales/${sale.id}/items/${line.body.data.id}`, { method: 'PUT', token: cashier, body: { quantity: 4 } });
+      expect(tooMuch.status).toBe(409);
+      expect(tooMuch.body.error.code).toBe('PRODUCT_QUANTITY_EXCEEDED');
+      expect(tooMuch.body.error.message).toBe(`Il ne reste que 2 « Yassa ${country} » : réduisez la quantité.`);
+      expect((await api(`/api/sales/${sale.id}/items/${line.body.data.id}`, { method: 'PUT', token: cashier, body: { quantity: 3 } })).status).toBe(200);
+      expect((await remaining()).left).toBe(0);
+      expect((await api(`/api/sales/${sale.id}/items/${line.body.data.id}`, { method: 'DELETE', token: cashier })).status).toBe(200);
+      expect((await remaining()).left).toBe(3);
+
+      // Ticket annulé : la quantité revient
+      const sale2 = (await api('/api/sales', { method: 'POST', token: cashier, body: {} })).body.data;
+      expect((await api(`/api/sales/${sale2.id}/items`, { method: 'POST', token: cashier, body: { productId: dish.id, quantity: 1 } })).status).toBe(201);
+      expect((await remaining()).left).toBe(2);
+      const cancel = await api(`/api/sales/${sale2.id}/cancel`, { method: 'POST', token: t.owner, body: { reason: 'Client parti' } });
+      expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
+      expect((await remaining()).left).toBe(3);
+
+      // Menu QR : deux lignes du même plat comptent ensemble ; trop demandé → refusé, message clair
+      const twoLines = await order([{ productId: dish.id, quantity: 2 }, { productId: dish.id, quantity: 2 }]);
+      expect(twoLines.status).toBe(409);
+      expect(twoLines.body.error.code).toBe('PRODUCT_QUANTITY_EXCEEDED');
+      expect(twoLines.body.error.message).toBe(`Il ne reste que 3 « Yassa ${country} » : réduisez la quantité.`);
+      expect((await menuItem()).isAvailable).toBe(true);
+      expect(JSON.stringify(await menuItem())).not.toMatch(/remaining|available_quantity/); // le client ne voit pas le nombre
+      const qr1 = await order([{ productId: dish.id, quantity: 1 }]);
+      expect(qr1.status, JSON.stringify(qr1.body)).toBe(201);
+      expect((await remaining()).left).toBe(2);
+
+      // La commande QR acceptée devient un ticket : comptée une seule fois
+      const orders = await api('/api/qr/orders', { token: t.owner });
+      const qrOrder = (orders.body.data.orders || orders.body.data).find((o: any) => o.order_number === qr1.body.data.order_number);
+      expect((await api(`/api/qr/orders/${qrOrder.id}/status`, { method: 'POST', token: t.owner, body: { status: 'accepted' } })).status).toBe(200);
+      expect((await remaining()).left).toBe(2);
+
+      // Dernières portions : à 0, indisponible tout seul (caisse et menu QR), ligne dans l'historique
+      // (une ligne à chaque passage à 0 : ici le ticket de caisse plus haut, puis cette commande QR)
+      const qr2 = await order([{ productId: dish.id, quantity: 2 }]);
+      expect(qr2.status).toBe(201);
+      expect(await remaining()).toEqual({ left: 0, unavailable: true, manual: false });
+      expect((await menuItem()).isAvailable).toBe(false);
+      const exhausted = await express(1);
+      expect(exhausted.status).toBe(409);
+      expect(exhausted.body.error.code).toBe('PRODUCT_UNAVAILABLE');
+      expect(exhausted.body.error.message).toBe(`« Yassa ${country} » est indisponible : la quantité disponible est épuisée.`);
+      const autoLine = await adminPoolRef!.query(
+        `SELECT new_values FROM public.audit_logs WHERE company_id = $1 AND action = 'catalog.product_availability' AND record_id = $2
+           AND new_values->>'availability' = 'Indisponible (quantité disponible épuisée)'`, [t.companyId, dish.id]);
+      expect(autoLine.rows).toHaveLength(2);
+
+      // Commande QR refusée par le restaurant : la quantité revient, le plat se vend de nouveau
+      const qr2Order = ((await api('/api/qr/orders', { token: t.owner })).body.data.orders || (await api('/api/qr/orders', { token: t.owner })).body.data)
+        .find((o: any) => o.order_number === qr2.body.data.order_number);
+      expect((await api(`/api/qr/orders/${qr2Order.id}/status`, { method: 'POST', token: t.owner, body: { status: 'rejected', reason: 'Plus de poisson' } })).status).toBe(200);
+      expect(await remaining()).toEqual({ left: 2, unavailable: false, manual: false });
+
+      // Deux ventes en même temps pour la dernière portion : une seule passe
+      expect((await setAvail(t.owner, { availableQuantity: 1 })).status).toBe(200);
+      const [a, b] = await Promise.all([express(1), express(1)]);
+      expect([a.status, b.status].sort()).toEqual([201, 409]);
+      expect((await remaining()).left).toBe(0);
+
+      // « Remettre en vente » à 0 : le nombre est effacé, vente normale
+      const back = await setAvail(manager, { unavailable: false });
+      expect(back.status).toBe(200);
+      expect(back.body.data).toMatchObject({ is_unavailable: false, available_quantity: null, available_remaining: null });
+      expect((await express(3)).status).toBe(201);
+
+      // Nombre à virgule accepté (0,5 portion de grillade au kilo), puis effacé
+      expect((await setAvail(t.owner, { availableQuantity: 1.5 })).body.data.available_remaining).toBe(1.5);
+      const cleared = await setAvail(t.owner, { availableQuantity: null });
+      expect(cleared.body.data).toMatchObject({ available_quantity: null, is_unavailable: false });
+
+      // Chaque changement écrit à la main est dans l'historique (avec la quantité)
+      const lines = await adminPoolRef!.query(
+        `SELECT new_values FROM public.audit_logs WHERE company_id = $1 AND action = 'catalog.product_availability' AND record_id = $2 ORDER BY created_at`,
+        [t.companyId, dish.id]);
+      const after = lines.rows.map((r: any) => `${r.new_values.availability}|${r.new_values.available_quantity ?? ''}`);
+      expect(after).toContain('En vente|5');
+      expect(after).toContain('En vente|1.5');
+      expect(after[after.length - 1]).toBe('En vente|');
+    }, 180_000);
   }
 });
 

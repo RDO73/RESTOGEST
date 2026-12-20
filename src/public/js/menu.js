@@ -306,7 +306,7 @@
               <div class="prod-info">
                 <div class="prod-badges">
                   ${p.isPopular ? '<span class="badge-popular">★ Populaire</span>' : ''}
-                  ${!p.isAvailable ? `<span class="badge-out">${p.isSoldOutToday ? 'Épuisé aujourd’hui' : 'Épuisé / Indisponible'}</span>` : ''}
+                  ${!p.isAvailable ? `<span class="badge-out">${p.isUnavailable ? 'Indisponible' : 'Épuisé / Indisponible'}</span>` : ''}
                   ${hasOptions ? '<span class="badge-options">Personnalisable</span>' : ''}
                   ${p.prepTimeMinutes ? `<span class="badge-options">⏱ ~${p.prepTimeMinutes} min</span>` : ''}
                 </div>
@@ -331,7 +331,7 @@
                   data-product-id="${escapeHtml(p.id)}"
                   ${!canOrder ? 'disabled' : ''}
                 >
-                  ${!p.isAvailable ? (p.isSoldOutToday ? 'Épuisé' : 'Indisponible') : hasOptions ? 'Choisir' : '+ Ajouter'}
+                  ${!p.isAvailable ? 'Indisponible' : hasOptions ? 'Choisir' : '+ Ajouter'}
                 </button>
               </div>
             </article>

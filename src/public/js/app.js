@@ -2751,8 +2751,11 @@ function renderPos() {
       !state.posFilter.search ||
       p.name.toLowerCase().includes(state.posFilter.search.toLowerCase());
     const matchCat = !state.posFilter.categoryId || p.category_id === state.posFilter.categoryId;
-    return matchSearch && matchCat;
+    // Lot D (D4) : « Voir » du rappel des produits indisponibles.
+    const matchAvail = !state.posFilter.unavailableOnly || p.is_unavailable === true;
+    return matchSearch && matchCat && matchAvail;
   });
+  const posUnavailableCount = posProducts.filter((p) => p.is_unavailable === true).length;
 
   const ctx = getActivePosContext();
   const sale = ctx.sale;
@@ -2792,6 +2795,7 @@ function renderPos() {
       )
       .join('')}
           </div>
+          ${unavailableReminderHtml(posUnavailableCount, 'data-pos-unavailable', Boolean(state.posFilter.unavailableOnly))}
 
           ${filteredProducts.length === 0
       ? emptyHtml('catalog', 'Aucun produit vendable trouvé', 'Seuls les plats, pâtisseries, boissons et services actifs avec prix > 0 s’affichent en caisse.', { jump: 'catalog', label: 'Créer mon premier produit', perm: 'catalog:write' })
@@ -2814,14 +2818,20 @@ function renderPos() {
               : p.inventory_tracking === 'recipe_on_sale'
                 ? (portions === null ? 'Recette' : `${fmtQty(portions)} ${portions > 1 ? 'portions' : 'portion'}`)
                 : `${fmtQty(p.current_stock)} ${unitFor(p.current_stock, p.unit)}`;
-          const soldOut = p.is_sold_out_today === true;
+          // Lot D (D4) : « Indisponible » (barré, non cliquable) ; « Reste N » si une quantité disponible
+          // est saisie (moins ce qui est déjà dans le panier pas encore envoyé).
+          const unavailable = p.is_unavailable === true;
+          const draftMode = !state.activeSale || state.activeSale.status !== 'pending';
+          const remainingShown = p.available_remaining === null || p.available_remaining === undefined
+            ? null
+            : Math.max(0, Number(p.available_remaining) - (draftMode ? inCartQty : 0));
           const accentColor = getCategoryAccentColor(p.category_name, p.category_color);
           // Carte = AJOUTER 1 (inchangé). Produit déjà au panier : bouton « − » voisin (un bouton ne peut pas
           // en contenir un autre) qui retire 1 ; à 0 le produit sort du panier et le bouton disparaît.
           return `<div class="product-tile-wrap${inCartQty > 0 && cartEditable ? ' in-cart' : ''}">
-                      <button class="product-tile ${tileCls}${soldOut ? ' is-sold-out' : ''}" type="button" data-pos-add="${esc(p.id)}"${soldOut ? ` disabled aria-disabled="true" title="Épuisé aujourd’hui : revient tout seul à 5 h du matin"` : ''} style="border-top:3px solid ${esc(accentColor)};">
+                      <button class="product-tile ${tileCls}${unavailable ? ' is-unavailable' : ''}" type="button" data-pos-add="${esc(p.id)}"${unavailable ? ` disabled aria-disabled="true" title="Indisponible : à remettre en vente dans le Catalogue"` : ''} style="border-top:3px solid ${esc(accentColor)};">
                         ${inCartQty > 0 ? `<span class="product-tile-badge">${esc(fmtQty(inCartQty))}</span>` : ''}
-                        ${soldOut ? '<span class="product-tile-soldout">Épuisé aujourd’hui</span>' : ''}
+                        ${unavailable ? '<span class="product-tile-unavailable">Indisponible</span>' : remainingShown !== null ? `<span class="product-tile-avail">Reste ${esc(fmtQty(remainingShown))}</span>` : ''}
                         ${p.image_url ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" style="width:100%;height:74px;object-fit:cover;border-radius:6px;margin-bottom:6px;" />` : ''}
                         <span class="product-tile-name">${esc(p.name)}</span>
                         <div>
@@ -3507,6 +3517,10 @@ function bindPos() {
       renderRoute();
     });
   });
+  document.querySelector('[data-pos-unavailable]')?.addEventListener('click', () => {
+    state.posFilter.unavailableOnly = !state.posFilter.unavailableOnly;
+    renderRoute();
+  });
 
   document.getElementById('btn-mobile-jump-ticket')?.addEventListener('click', () => {
     document.getElementById('pos-ticket-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3678,9 +3692,17 @@ function bindPos() {
       const prodId = btn.dataset.posAdd;
       const prod = getSellablePosProducts().find((p) => p.id === prodId);
       if (!prod) return;
-      if (prod.is_sold_out_today === true) {
-        showToast(`« ${prod.name} » est épuisé aujourd’hui. Il revient tout seul à 5 h du matin.`, 'error');
+      if (prod.is_unavailable === true) {
+        showToast(`« ${prod.name} » est indisponible. Il revient en vente quand le propriétaire ou le gérant clique sur « Remettre en vente ».`, 'error');
         return;
+      }
+      if (prod.available_remaining !== null && prod.available_remaining !== undefined) {
+        const draft = !state.activeSale || state.activeSale.status !== 'pending';
+        const inDraft = draft ? Number((state.draftCart.items || []).find((it) => it.product_id === prodId)?.quantity || 0) : 0;
+        if (inDraft + 1 > Number(prod.available_remaining) + 1e-9) {
+          showToast(`Il ne reste que ${fmtQty(prod.available_remaining)} « ${prod.name} ».`, 'error');
+          return;
+        }
       }
       state.posTenderedOverride = null;
 
@@ -4231,6 +4253,80 @@ function bindPos() {
 
 // ---------------- 3. CATALOGUE & RECETTES ----------------
 // Lot B : liste du catalogue séparée « À vendre » / « Matières premières », recherche, colonne Type.
+// Lot D (D4) : « Indisponible » et « Quantité disponible ».
+function isSellableCatalogProduct(p) {
+  return Boolean(p) && p.is_active !== false && ['finished_good', 'service'].includes(p.product_type);
+}
+
+/** Petite ligne de rappel « 2 produits indisponibles · Voir » (caisse et catalogue). */
+function unavailableReminderHtml(count, attr, showingOnly) {
+  if (!count && !showingOnly) return '';
+  const text = count === 0 ? 'Aucun produit indisponible' : `${count} ${count > 1 ? 'produits indisponibles' : 'produit indisponible'}`;
+  return `<div class="unavailable-reminder" role="status">
+    <span>${esc(text)}</span>
+    <button type="button" class="link-btn" ${attr}>${showingOnly ? 'Tout afficher' : 'Voir'}</button>
+  </div>`;
+}
+
+/** Étiquette sous le nom du produit : « Indisponible », « Indisponible · quantité à 0 » ou « 12 disponibles ». */
+function availabilityPillHtml(p) {
+  if (!isSellableCatalogProduct(p)) return '';
+  if (p.is_unavailable === true) {
+    return `<span class="status-pill status-closed avail-pill">${p.is_unavailable_manual ? 'Indisponible' : 'Indisponible · quantité à 0'}</span>`;
+  }
+  if (p.available_remaining !== null && p.available_remaining !== undefined) {
+    const n = Number(p.available_remaining);
+    return `<span class="status-pill status-info avail-pill">${esc(fmtQty(n))} ${n > 1 ? 'disponibles' : 'disponible'}</span>`;
+  }
+  return '';
+}
+
+/** Fenêtre « Quantité disponible » : écrire, changer ou effacer le nombre (propriétaire ou gérant). */
+function openAvailableQuantityModal(productId) {
+  const prod = (state.products || []).find((p) => p.id === productId);
+  if (!prod) return;
+  const hasQty = prod.available_quantity !== null && prod.available_quantity !== undefined;
+  const left = hasQty ? Number(prod.available_remaining || 0) : null;
+  openModal(
+    `Quantité disponible : ${prod.name}`,
+    `<form id="avail-qty-form" class="form-stack">
+      <p class="muted-text" style="margin:0;">Facultatif. Écrivez combien vous en avez, par exemple 15 plats préparés ce matin. Le nombre baisse à chaque vente, à la caisse et sur le menu QR. À 0, le produit passe tout seul en « Indisponible ».</p>
+      ${hasQty ? `<p style="margin:0;">Il en reste : <strong class="mono">${esc(fmtQty(left))}</strong></p>` : ''}
+      <div class="field">
+        <label for="avail-qty-input">Quantité disponible</label>
+        <input id="avail-qty-input" data-field="availableQuantity" type="number" step="0.001" min="0" required
+          data-required-message="Écrivez un nombre, par exemple 15." placeholder="Ex : 15" value="${hasQty ? esc(left) : ''}" />
+      </div>
+      <div class="modal-actions-row">
+        <button type="submit" class="btn btn-primary">Enregistrer</button>
+        ${hasQty ? '<button type="button" id="btn-avail-qty-clear" class="btn btn-outline">Effacer le nombre</button>' : ''}
+      </div>
+      ${hasQty ? '<p class="muted-text" style="margin:0;font-size:12px;">« Effacer le nombre » : le produit se vend normalement, sans limite.</p>' : ''}
+    </form>`
+  );
+  const send = async (availableQuantity) => {
+    const res = await apiFetch(`/api/catalog/products/${prod.id}/availability`, { method: 'PUT', body: { availableQuantity } });
+    closeModal();
+    showToast(res?.message || 'Quantité disponible enregistrée.', 'success');
+    await refreshAllData({ force: true });
+  };
+  const form = document.getElementById('avail-qty-form');
+  form?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    await withFormSubmit(form, () => send(Number(document.getElementById('avail-qty-input').value)));
+  });
+  document.getElementById('btn-avail-qty-clear')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try {
+      await send(null);
+    } catch (err) {
+      btn.disabled = false;
+      showToast(err.message, 'error');
+    }
+  });
+}
+
 function catalogStockCell(p) {
   if (p.inventory_tracking === 'none') return '—';
   if (p.inventory_tracking === 'recipe_on_sale') {
@@ -4339,7 +4435,10 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
     stock: active.filter(isStockItem).length,
     all: active.length,
   };
-  const shown = active.filter((p) => (kind === 'all' ? true : kind === 'stock' ? isStockItem(p) : !isStockItem(p)));
+  const unavailableOnly = Boolean(state.catalogUnavailableOnly);
+  const unavailableCount = active.filter((p) => isSellableCatalogProduct(p) && p.is_unavailable === true).length;
+  const shown = active.filter((p) => (kind === 'all' ? true : kind === 'stock' ? isStockItem(p) : !isStockItem(p)))
+    .filter((p) => !unavailableOnly || p.is_unavailable === true);
   const cols = 4 + (canSeeCosts() ? 1 : 0) + (canWrite || canDelete ? 1 : 0);
   const tab = (k, label) => `<button type="button" class="subtab ${kind === k ? 'active' : ''}" data-cat-kind="${k}" aria-pressed="${kind === k}">${label} (${counts[k]})</button>`;
   return `<div class="card">
@@ -4354,6 +4453,7 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
     <div class="subtabs catalog-kind-tabs" role="group" aria-label="Type de produits">
       ${tab('sale', 'À vendre')}${tab('stock', 'Matières premières')}${tab('all', 'Tout')}
     </div>
+    ${unavailableReminderHtml(unavailableCount, 'data-catalog-unavailable', unavailableOnly)}
     <div class="toolbar" style="margin:8px 0;">
       <input id="catalog-search" class="input-inline" type="search" placeholder="Rechercher un produit…" aria-label="Rechercher un produit" style="max-width:280px;" />
     </div>
@@ -4380,7 +4480,7 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
                   <div>
                     <strong>${esc(p.name)}</strong>
                     <div class="muted-text" style="font-size:11px;">${esc(p.category_name || '—')}</div>
-                    ${p.is_sold_out_today === true ? '<span class="status-pill status-closed catalog-soldout-pill">Épuisé aujourd’hui (jusqu’à 5 h)</span>' : ''}
+                    ${isSellableCatalogProduct(p) && (availabilityPillHtml(p) || canWrite) ? `<div class="avail-line">${availabilityPillHtml(p)}${canWrite ? `<button type="button" class="link-btn avail-qty-btn" data-avail-qty="${esc(p.id)}">${p.available_quantity !== null && p.available_quantity !== undefined ? 'Changer la quantité' : '+ Quantité disponible'}</button>` : ''}</div>` : ''}
                   </div>
                 </div>
               </td>
@@ -4388,7 +4488,7 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
               <td data-label="Prix vente" class="mono">${isStockItem(p) ? '<span class="muted-text">— (non vendu)</span>' : esc(fmtMoney(p.selling_price, cur))}</td>
               ${canSeeCosts() ? `<td data-label="PMP" class="mono"><div class="cell-value">${catalogCostCell(p, cur)}</div></td>` : ''}
               <td data-label="Stock" class="mono"><div class="cell-value">${catalogStockCell(p)}</div></td>
-              ${canWrite || canDelete ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canWrite && !isStockItem(p) ? `<button type="button" class="btn btn-outline btn-sm" data-sold-out="${esc(p.id)}" data-sold-out-next="${p.is_sold_out_today === true ? '0' : '1'}">${p.is_sold_out_today === true ? 'Remettre en vente' : 'Épuisé aujourd’hui'}</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
+              ${canWrite || canDelete ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canWrite && isSellableCatalogProduct(p) ? `<button type="button" class="btn btn-outline btn-sm" data-avail-toggle="${esc(p.id)}" data-avail-next="${p.is_unavailable === true ? '0' : '1'}">${p.is_unavailable === true ? 'Remettre en vente' : 'Indisponible'}</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
             </tr>`
           )
           .join('')}
@@ -5531,14 +5631,22 @@ function bindCatalog() {
     });
   });
 
-  // Lot D (D4) : « Épuisé aujourd’hui » / « Remettre en vente » (retour tout seul à 5 h du matin).
-  document.querySelectorAll('[data-sold-out]').forEach((btn) => {
+  // Lot D (D4) : « Indisponible » / « Remettre en vente » (jamais de retour automatique).
+  document.querySelector('[data-catalog-unavailable]')?.addEventListener('click', () => {
+    state.catalogUnavailableOnly = !state.catalogUnavailableOnly;
+    if (state.catalogUnavailableOnly && state.catalogKind === 'stock') state.catalogKind = 'sale';
+    renderRoute();
+  });
+  document.querySelectorAll('[data-avail-qty]').forEach((btn) => {
+    btn.addEventListener('click', () => openAvailableQuantityModal(btn.dataset.availQty));
+  });
+  document.querySelectorAll('[data-avail-toggle]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       btn.disabled = true;
       try {
-        const res = await apiFetch(`/api/catalog/products/${btn.dataset.soldOut}/availability`, {
+        const res = await apiFetch(`/api/catalog/products/${btn.dataset.availToggle}/availability`, {
           method: 'PUT',
-          body: { soldOut: btn.dataset.soldOutNext === '1' },
+          body: { unavailable: btn.dataset.availNext === '1' },
         });
         showToast(res?.message || 'Disponibilité enregistrée', 'success');
         await refreshAllData({ force: true });

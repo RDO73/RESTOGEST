@@ -1069,12 +1069,44 @@ tbody tr:hover {
   transform: translateY(-1px);
 }
 .product-tile:active { transform: scale(0.98); }
-/* Lot D (D4) : plat « Épuisé aujourd’hui » : grisé, non cliquable, bandeau rouge lisible sur téléphone. */
-.product-tile.is-sold-out { cursor: not-allowed; background: #f8fafc; }
-.product-tile.is-sold-out:hover { transform: none; box-shadow: none; border-color: var(--border); }
-.product-tile.is-sold-out .product-tile-name,
-.product-tile.is-sold-out .product-tile-price { text-decoration: line-through; color: var(--text-muted); }
-.product-tile-soldout {
+/* Lot D (D4) : plat « Indisponible » : grisé, barré, non cliquable, bandeau rouge lisible sur téléphone. */
+.product-tile.is-unavailable { cursor: not-allowed; background: #f8fafc; }
+.product-tile.is-unavailable:hover { transform: none; box-shadow: none; border-color: var(--border); }
+.product-tile.is-unavailable .product-tile-name,
+.product-tile.is-unavailable .product-tile-price { text-decoration: line-through; color: var(--text-muted); }
+/* « Reste 12 » : quantité disponible saisie par le restaurateur. */
+.product-tile-avail {
+  align-self: flex-start;
+  background: var(--info-bg, #eff6ff);
+  color: var(--info, #1d4ed8);
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+/* Rappel « 2 produits indisponibles · Voir » (caisse et catalogue). */
+.unavailable-reminder {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 600;
+}
+.unavailable-reminder .link-btn { min-height: 32px; }
+.avail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
+.avail-pill { white-space: nowrap; }
+.avail-qty-btn { font-size: 12px; }
+.modal-actions-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.product-tile-unavailable {
   align-self: flex-start;
   background: var(--danger-bg);
   color: var(--danger);

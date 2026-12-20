@@ -2,7 +2,8 @@ import { guard } from '../../auth/guard.js';
 import crypto from 'node:crypto';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
-import { soldOutMessage } from '../shared/sold-out.js';
+import { assertProductSellable, availabilityColumnsSql, isProductUnavailable } from '../shared/availability.js';
+import { auditQuantityExhausted } from '../catalog/catalog-audit.js';
 import { adminPool, type IDbClient } from '../../db/pool.js';
 import {
   ensureDefaultCompanyTablesAndSettings,
@@ -163,7 +164,7 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
                 p.inventory_tracking AS stock_deduction_mode,
                 sl.current_quantity AS stock_quantity,
                 p.min_stock_alert AS stock_alert_threshold,
-                (p.sold_out_until IS NOT NULL AND p.sold_out_until > NOW()) AS is_sold_out_today,
+                ${availabilityColumnsSql('p')},
                 c.name AS category_name
          FROM public.products p
          LEFT JOIN public.categories c ON c.id = p.category_id AND c.company_id = p.company_id
@@ -240,9 +241,11 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
             p.stock_quantity !== null &&
             p.stock_quantity !== undefined &&
             Number(p.stock_quantity) <= 0;
-          const isSoldOutToday = Boolean(p.is_sold_out_today);
+          // Lot D (D4) : « Indisponible » (à la main, ou quantité disponible épuisée). Le nombre restant
+          // n'est jamais montré au client.
+          const isUnavailable = isProductUnavailable(p);
           const isOutOfStock = Boolean(customMeta.is_out_of_stock) || isDirectOut;
-          const isAvailable = !meta.isTemporarilyUnavailable && !isOutOfStock && !isSoldOutToday;
+          const isAvailable = !meta.isTemporarilyUnavailable && !isOutOfStock && !isUnavailable;
 
           const productGroups = [
             ...(groupsByProduct.get(p.id) || []),
@@ -260,7 +263,7 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
             isPopular: meta.isPopular,
             isTemporarilyUnavailable: meta.isTemporarilyUnavailable,
             isOutOfStock,
-            isSoldOutToday,
+            isUnavailable,
             isAvailable,
             allergens: meta.allergens,
             prepTimeMinutes: meta.prepTimeMinutes,
@@ -355,6 +358,7 @@ qrPublicRouter.post('/menu/:qrToken/orders', guard.public('commande QR publique,
   try {
     const qrToken = String(req.params.qrToken || '').trim();
     const parsed = submitQrOrderSchema.parse(req.body);
+    const exhaustedProducts = new Map<string, string>();
 
     const result = await withPublicTransaction(async (client) => {
       const tableRes = await client.query(
@@ -448,6 +452,7 @@ qrPublicRouter.post('/menu/:qrToken/orders', guard.public('commande QR publique,
           : {};
 
       let calculatedSubtotal = 0;
+      const askedByProduct = new Map<string, number>();
       const resolvedItems: Array<{
         productId: string;
         productName: string;
@@ -471,8 +476,7 @@ qrPublicRouter.post('/menu/:qrToken/orders', guard.public('commande QR publique,
           `SELECT p.id, p.name, p.selling_price, p.product_type, p.is_active,
                   p.inventory_tracking AS stock_deduction_mode,
                   sl.current_quantity AS stock_quantity,
-                  p.min_stock_alert AS stock_alert_threshold,
-                  (p.sold_out_until IS NOT NULL AND p.sold_out_until > NOW()) AS is_sold_out_today
+                  p.min_stock_alert AS stock_alert_threshold
            FROM public.products p
            LEFT JOIN public.stock_levels sl ON sl.product_id = p.id AND sl.company_id = p.company_id
            WHERE p.id = $1 AND p.company_id = $2`,
@@ -494,12 +498,19 @@ qrPublicRouter.post('/menu/:qrToken/orders', guard.public('commande QR publique,
           };
         }
 
-        if (product.is_sold_out_today) {
-          return {
-            errorStatus: 400,
-            errorCode: 'PRODUCT_SOLD_OUT',
-            errorMessage: soldOutMessage(product.name),
-          };
+        // Lot D (D4) : « Indisponible » / quantité disponible. Plusieurs lignes du même plat (options
+        // différentes) comptent ensemble ; verrou par produit contre deux commandes simultanées.
+        const askedTotal = (askedByProduct.get(product.id) || 0) + reqItem.quantity;
+        askedByProduct.set(product.id, askedTotal);
+        try {
+          const left = await assertProductSellable(client, companyId, product.id, askedTotal);
+          if (left === 0) exhaustedProducts.set(product.id, product.name);
+          else exhaustedProducts.delete(product.id);
+        } catch (availErr: any) {
+          if (availErr?.code === 'PRODUCT_UNAVAILABLE' || availErr?.code === 'PRODUCT_QUANTITY_EXCEEDED') {
+            return { errorStatus: 409, errorCode: availErr.code, errorMessage: availErr.message };
+          }
+          throw availErr;
         }
 
         const customMeta = rawMetaMap[product.id] || {};
@@ -745,6 +756,7 @@ qrPublicRouter.post('/menu/:qrToken/orders', guard.public('commande QR publique,
       return {
         idempotentReplay: false,
         order: createdOrder,
+        companyId,
       };
     });
 
@@ -760,6 +772,10 @@ qrPublicRouter.post('/menu/:qrToken/orders', guard.public('commande QR publique,
         ...(qrField ? { fields: [{ field: qrField, message: result.errorMessage }] } : {}),
       });
       return;
+    }
+
+    if (exhaustedProducts.size > 0 && (result as any).companyId) {
+      await auditQuantityExhausted((result as any).companyId, null, [...exhaustedProducts].map(([id, name]) => ({ id, name })));
     }
 
     res.status(result.idempotentReplay ? 200 : 201).json({

@@ -85,6 +85,7 @@ export const FIELD_LABELS = {
   stock_rule: 'Si le stock manque',
   // Lot D
   availability: 'Disponibilité',
+  available_quantity: 'Quantité disponible',
   order: 'Ordre',
   color: 'Couleur',
 };
