@@ -632,21 +632,17 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
                     <input id="og-name" data-field="name" required placeholder="Ex. Cuisson, Suppléments, Taille" />
                   </div>
                 </div>
-                <div class="field-row">
-                  <div class="field">
-                    <label for="og-type">Le client peut prendre</label>
-                    <select id="og-type">
-                      <option value="single">Un seul choix</option>
-                      <option value="multiple">Plusieurs choix</option>
-                    </select>
-                  </div>
-                  <div class="field" style="justify-content:center;">
-                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:18px;">
-                      <input type="checkbox" id="og-required" />
-                      Le client doit choisir
-                    </label>
-                  </div>
+                <div class="field">
+                  <label for="og-type">Le client peut prendre</label>
+                  <select id="og-type">
+                    <option value="single">Un seul choix</option>
+                    <option value="multiple">Plusieurs choix</option>
+                  </select>
                 </div>
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                  <input type="checkbox" id="og-required" />
+                  Le client doit choisir
+                </label>
                 <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
                   <input type="checkbox" id="og-custom-text" />
                   Le client peut écrire un message (ex. texte sur un gâteau)

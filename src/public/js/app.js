@@ -202,7 +202,7 @@ const ROUTE_META = {
   audit: { title: 'Historique des actions', sub: 'Qui a fait quoi, quand et où : filtres et export' },
   account: { title: 'Mon compte', sub: 'Profil et mot de passe' },
   dashboard: { title: 'Tableau de bord', sub: 'Indicateurs clés et alertes en temps réel' },
-  tables: { title: 'Tables & QR Codes', sub: 'Plan de salle, QR Codes par table, menu digital et options produits' },
+  tables: { title: 'Tables & QR Codes', sub: 'Plan de salle, QR code de chaque table, menu QR et options' },
   'qr-orders': { title: 'Commandes QR & Cuisine', sub: 'Réception en direct, écran cuisine (KDS), encaissement et statistiques' },
   pos: { title: 'Caisse & POS', sub: 'Prise de commande, livraison WhatsApp et encaissement' },
   catalog: { title: 'Catalogue & Recettes', sub: 'Catégories, articles et fiches recettes anti-coulage' },
