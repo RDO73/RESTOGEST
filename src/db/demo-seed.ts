@@ -239,7 +239,7 @@ export async function ensureDemoEnvironment(tokenHash?: string): Promise<void> {
       if (tokenHash) {
         await adminPool.query(
           `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at)
-           VALUES ($1, $2, $3, NOW() + INTERVAL '7 days')
+           VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours')
            ON CONFLICT DO NOTHING`,
           [DEMO_USER_ID, DEMO_TENANT_ID, tokenHash]
         );
@@ -292,7 +292,7 @@ export async function ensureDemoEnvironment(tokenHash?: string): Promise<void> {
 
       await client.query(
         `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at)
-         VALUES ($1, $2, $3, NOW() + INTERVAL '7 days')
+         VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours')
          ON CONFLICT DO NOTHING`,
         [DEMO_USER_ID, DEMO_TENANT_ID, effectiveTokenHash]
       );
@@ -471,7 +471,7 @@ export async function ensureDemoEnvironment(tokenHash?: string): Promise<void> {
       if (tokenHash) {
         await adminPool.query(
           `INSERT INTO public.user_sessions (user_id, company_id, token_hash, expires_at)
-           VALUES ($1, $2, $3, NOW() + INTERVAL '7 days')
+           VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours')
            ON CONFLICT DO NOTHING`,
           [DEMO_USER_ID, DEMO_TENANT_ID, tokenHash]
         );

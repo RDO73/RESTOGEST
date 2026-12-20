@@ -571,7 +571,7 @@ function logoutAllHtml(state) {
   if (!isOwner(state) || state.isDemo) return '';
   return `<div class="card" style="margin-top:16px;" id="logout-all-card">
       <div class="section-head"><h3>Appareils connectés</h3></div>
-      <p class="muted-text" style="font-size:13px;margin-bottom:12px;">Un téléphone perdu ou une caisse prêtée ? Fermez toutes les connexions de l’établissement, la vôtre comprise.</p>
+      <p class="muted-text" style="font-size:13px;margin-bottom:12px;">Un téléphone perdu ou une caisse prêtée ? Fermez toutes les connexions de vos restaurants, la vôtre comprise.</p>
       <button type="button" class="btn btn-outline" id="btn-logout-all">Déconnecter tous les appareils</button>
     </div>`;
 }

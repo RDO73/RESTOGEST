@@ -39,6 +39,7 @@ import {
   setSessionCookie,
 } from '../../auth/jwt.js';
 import { requireAuth } from '../../middlewares/auth-middleware.js';
+import { ownerCompaniesInCurrentOrg } from '../../auth/org-scope.js';
 import { restaurantSessionDevice } from '../../admin/device.js';
 import {
   checkLoginRateLimit,
@@ -1095,8 +1096,9 @@ authRouter.post('/logout', requireAuth, guard.auth('déconnexion', { allowDuring
   }
 });
 
-// « Déconnecter tous les appareils » (propriétaire, réglages du compte) : toutes les connexions de
-// l'établissement sont fermées, la sienne comprise ; chacun devra se reconnecter (téléphones et caisses).
+// « Déconnecter tous les appareils » (propriétaire, réglages du compte) : toutes les connexions de TOUS
+// ses restaurants sont fermées d'un seul clic, la sienne comprise (téléphone volé : pas restaurant par
+// restaurant). Chacun devra se reconnecter (téléphones et caisses).
 authRouter.post('/logout-all', requireAuth, guard.owner({ readOnly: 'allow', message: 'Seul le propriétaire peut déconnecter tous les appareils.' }), async (req, res, next) => {
   try {
     await ensureDatabaseReady();
@@ -1105,6 +1107,9 @@ authRouter.post('/logout-all', requireAuth, guard.owner({ readOnly: 'allow', mes
       res.status(403).json({ success: false, error: 'Action indisponible sur la démo.' });
       return;
     }
+    // Restaurants du propriétaire (même organisation), lus avant d'ouvrir la transaction.
+    const ownedIds = (await ownerCompaniesInCurrentOrg(auth.userId, auth.companyId)).map((c) => c.id);
+    const scope = ownedIds.includes(auth.companyId) ? ownedIds : [auth.companyId, ...ownedIds];
     const client = await adminPool.connect();
     let revoked: string[] = [];
     try {
@@ -1117,15 +1122,18 @@ authRouter.post('/logout-all', requireAuth, guard.owner({ readOnly: 'allow', mes
       });
       const upd = await client.query(
         `UPDATE public.user_sessions SET revoked_at = NOW()
-          WHERE company_id = $1 AND revoked_at IS NULL
+          WHERE company_id = ANY($1::UUID[]) AND revoked_at IS NULL
           RETURNING token_hash`,
-        [auth.companyId]
+        [scope]
       );
       revoked = upd.rows.map((r: { token_hash: string }) => r.token_hash);
-      await client.query(
-        `SELECT public.app_audit_write($1::UUID, 'auth.all_devices_logged_out', 'user_sessions', $2::UUID, NULL, $3::jsonb)`,
-        [auth.companyId, auth.userId, JSON.stringify({ count: revoked.length })]
-      );
+      // Une ligne d'historique dans chaque restaurant concerné.
+      for (const companyId of scope) {
+        await client.query(
+          `SELECT public.app_audit_write($1::UUID, 'auth.all_devices_logged_out', 'user_sessions', $2::UUID, NULL, $3::jsonb)`,
+          [companyId, auth.userId, JSON.stringify({ count: revoked.length, establishments: scope.length })]
+        );
+      }
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK').catch(() => {});

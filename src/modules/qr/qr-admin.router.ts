@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth } from '../../middlewares/auth-middleware.js';
+import { paymentReference } from '../shared/payment-channels.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import { adminPool, type IDbClient } from '../../db/pool.js';
 import { generateTableQrPosterSvg, resolveCustomerQrPublicBaseUrl } from '../../utils/qrcode-svg.js';
@@ -1164,7 +1165,7 @@ qrAdminRouter.post('/orders/:id/pay', guard.perm(['pos:pay', 'cash:write']), asy
     const orderId = req.params.id;
     const schema = z.object({
       amount: z.number().positive().optional(),
-      paymentMethod: z.enum(['cash', 'card', 'mobile_money', 'wave', 'orange_money', 'transfer', 'check', 'other']),
+      paymentMethod: z.enum(['cash', 'card', 'mobile_money', 'wave', 'orange_money', 'free_money', 'mtn_momo', 'transfer', 'check', 'other']),
       reference: z.string().max(100).optional().nullable(),
     });
     const data = schema.parse(req.body);
@@ -1210,7 +1211,7 @@ qrAdminRouter.post('/orders/:id/pay', guard.perm(['pos:pay', 'cash:write']), asy
       }
 
       const norm = normalizeDbPaymentMethod(data.paymentMethod);
-      const effectiveRef = data.reference || norm.inferredReference || null;
+      const effectiveRef = paymentReference(norm.inferredReference, data.reference);
       const rawAmount = data.amount ?? lockedSale.totals.remainingDue;
       const split = computeTenderedAndChange({
         paymentMethod: norm.paymentMethod,

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { IDbClient } from '../../db/pool.js';
+import { MOBILE_MONEY_REFERENCE } from '../shared/payment-channels.js';
 
 export type PaymentMethodCode =
   | 'cash'
@@ -12,7 +13,9 @@ export type PaymentMethodCode =
 export type UiPaymentMethodCode =
   | PaymentMethodCode
   | 'wave'
-  | 'orange_money';
+  | 'orange_money'
+  | 'free_money'
+  | 'mtn_momo';
 
 export interface SaleTotalsSummary {
   subtotal: number;
@@ -66,11 +69,9 @@ export function normalizeDbPaymentMethod(rawMethod: string): {
   inferredReference: string | null;
 } {
   const m = String(rawMethod || '').trim().toLowerCase();
-  if (m === 'wave') {
-    return { paymentMethod: 'mobile_money', inferredReference: 'Wave' };
-  }
-  if (m === 'orange_money') {
-    return { paymentMethod: 'mobile_money', inferredReference: 'Orange Money' };
+  // Moyens mobiles nommés (Wave, Orange Money, Free Money, MTN MoMo) : « mobile_money » + nom en référence.
+  if (MOBILE_MONEY_REFERENCE[m]) {
+    return { paymentMethod: 'mobile_money', inferredReference: MOBILE_MONEY_REFERENCE[m] };
   }
   if (
     m === 'cash' ||
