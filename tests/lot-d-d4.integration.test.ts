@@ -437,3 +437,170 @@ describe('IMPORT-FR : import du catalogue avec mots français et modèle à tél
     }, 120_000);
   }
 });
+
+describe('ING-NAME : reconnaissance des noms d’ingrédients (même règle à l’écran)', () => {
+  it('faute de frappe, accent, pluriel : proche ; produits différents : non', async () => {
+    const m = await import('../src/modules/catalog/recipe-ingredients.js');
+    const h = await import('../src/public/js/catalog-helpers.js');
+    const cases: Array<[string, string, boolean]> = [
+      ['Ognon', 'Oignon', true], ['Oignons', 'Oignon', true], ['oigonn', 'Oignon', true], ['Tomates', 'Tomate', true],
+      ['Pate', 'Pâte', true], ['Farina', 'Farine', true], ['Carottes', 'Carotte', true],
+      ['Poulet', 'Poivre', false], ['Sel', 'Sucre', false], ['Lait', 'Laitue', false], ['Thon', 'Thym', false],
+      ['Riz', 'Rhum', false], ['Menthe', 'Mangue', false], ['Pomme', 'Pomme de terre', false], ['Ail', 'Sel', false],
+      ['Poivre noir', 'Poivre vert', false],
+    ];
+    for (const [a, b, expected] of cases) {
+      expect(m.isSimilarIngredientName(a, b), `${a} / ${b}`).toBe(expected);
+      expect((h as any).isSimilarIngredientName(a, b), `écran : ${a} / ${b}`).toBe(expected);
+    }
+    expect(m.ingredientExactKey('  OIGNON   rouge ')).toBe(m.ingredientExactKey('oignon rouge'));
+    expect((h as any).ingredientExactKey('  OIGNON   rouge ')).toBe(m.ingredientExactKey('oignon rouge'));
+    expect(m.cleanIngredientName('  Tomate   cerise ')).toBe('Tomate cerise');
+  });
+});
+
+describe('ING-TEXT : ingrédients des fiches recettes écrits en texte, toujours rattachés à un article du stock', () => {
+  for (const country of ['SN', 'GN'] as const) {
+    it(`${country} : nom connu repris, faute proposée, unité exigée, nouvel ingrédient à 0 en stock, coût incomplet puis exact après achat ; droits`, async () => {
+      const t = tenants[country];
+      const raw = async (name: string, cost = 0) => product(t.owner, { name, productType: 'raw_material', unit: 'kg', inventoryTracking: 'direct', costPrice: cost });
+      const oignon = await raw(`Oignon ${country}`, 600 * t.k);
+      const dish = await product(t.owner, { name: `Salade ${country}`, sellingPrice: 2000 * t.k, inventoryTracking: 'recipe_on_sale' });
+      const dish2 = await product(t.owner, { name: `Sauce ${country}`, sellingPrice: 1500 * t.k, inventoryTracking: 'recipe_on_sale' });
+      const countProducts = async () => (await adminPoolRef!.query(`SELECT COUNT(*)::INT AS n FROM public.products WHERE company_id = $1`, [t.companyId])).rows[0].n;
+      const countRecipes = async () => (await adminPoolRef!.query(`SELECT COUNT(*)::INT AS n FROM public.recipes WHERE company_id = $1`, [t.companyId])).rows[0].n;
+      const post = (token: string, ingredients: any[], finishedProductId = dish.id) =>
+        api('/api/catalog/recipes', { method: 'POST', token, body: { finishedProductId, name: 'Fiche', outputQuantity: 2, ingredients } });
+      const p0 = await countProducts();
+      const r0 = await countRecipes();
+
+      // 1. Faute de frappe : « Vouliez-vous dire … ? », rien n'est créé (ni article, ni fiche)
+      const typo = await post(t.owner, [{ newIngredient: { name: `Ognon ${country}`, unit: 'kg' }, quantityRequired: 0.5 }]);
+      expect(typo.status).toBe(409);
+      expect(typo.body.error.code).toBe('INGREDIENT_SIMILAR');
+      expect(typo.body.error.message).toBe(`Vouliez-vous dire « Oignon ${country} » ?`);
+      expect(typo.body.error.details.suggestion).toMatchObject({ id: oignon.id, name: `Oignon ${country}`, unit: 'kg' });
+      expect(await countProducts()).toBe(p0);
+      expect(await countRecipes()).toBe(r0);
+
+      // 2. Nouveau nom sans unité : refusé, rien n'est créé
+      const noUnit = await post(t.owner, [{ newIngredient: { name: `Tomate ${country}` }, quantityRequired: 1 }]);
+      expect(noUnit.status).toBe(400);
+      expect(noUnit.body.error.code).toBe('INGREDIENT_UNIT_REQUIRED');
+      expect(noUnit.body.fields[0]).toEqual({ field: 'ingredients.0.unit', message: `Choisissez l’unité de « Tomate ${country} » (kg, g, L, pièce…).` });
+      expect(await countProducts()).toBe(p0);
+
+      // 3. Même ingrédient écrit deux fois : une seule ligne par article (règle existante), rien n'est créé
+      const twice = await post(t.owner, [
+        { newIngredient: { name: `Tomate  ${country}`, unit: 'kg' }, quantityRequired: 1 },
+        { newIngredient: { name: `tomate ${country}`, unit: 'kg' }, quantityRequired: 0.25 },
+      ]);
+      expect(twice.status).toBe(409);
+      expect(twice.body.error.code).toBe('RECIPE_INGREDIENT_DUPLICATE');
+      expect(twice.body.fields[0].field).toBe('ingredients.1.name');
+      expect(await countProducts()).toBe(p0);
+      // Nom connu (majuscules, espaces en trop) + nouvel ingrédient sans prix
+      const ok = await post(t.owner, [
+        { newIngredient: { name: `  OIGNON   ${country.toLowerCase()} ` }, quantityRequired: 0.5 },
+        { newIngredient: { name: `Tomate  ${country}`, unit: 'kg' }, quantityRequired: 1 },
+      ]);
+      expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+      expect(ok.body.createdIngredients).toHaveLength(1);
+      expect(ok.body.createdIngredients[0]).toMatchObject({ name: `Tomate ${country}`, unit: 'kg' });
+      const tomateId = ok.body.createdIngredients[0].id;
+      expect(ok.body.data.ingredients.map((l: any) => l.ingredientId)).toEqual([oignon.id, tomateId]);
+      expect(await countProducts()).toBe(p0 + 1);
+      const tomate = (await adminPoolRef!.query(`SELECT product_type, inventory_tracking, cost_price, selling_price, is_active FROM public.products WHERE id = $1`, [tomateId])).rows[0];
+      expect(tomate).toMatchObject({ product_type: 'raw_material', inventory_tracking: 'direct', is_active: true });
+      expect(Number(tomate.cost_price)).toBe(0);
+      expect(Number(tomate.selling_price)).toBe(0);
+      // Dans Stocks à 0, et dans l'historique « Produit créé »
+      const levels = (await api('/api/inventory/levels', { token: t.owner })).body.data;
+      const lv = (Array.isArray(levels) ? levels : levels.items || levels.rows || []).find((x: any) => x.product_id === tomateId);
+      expect(lv, JSON.stringify(levels).slice(0, 300)).toBeTruthy();
+      expect(Number(lv.current_quantity)).toBe(0);
+      const aud = await adminPoolRef!.query(`SELECT 1 FROM public.audit_logs WHERE company_id = $1 AND action = 'catalog.product_created' AND record_id = $2`, [t.companyId, tomateId]);
+      expect(aud.rows).toHaveLength(1);
+
+      // 4. Coût : prix de la tomate inconnu → 0 (l'écran affiche « Coût incomplet ») ; exact après la 1re réception
+      const recipeOf = async () => (await api('/api/catalog/recipes', { token: t.owner })).body.data.find((r: any) => r.id === ok.body.data.id);
+      expect(Number((await recipeOf()).ingredients.find((i: any) => i.ingredientId === tomateId).costPrice)).toBe(0);
+      const pur = await api('/api/purchases', { method: 'POST', token: t.owner, body: { reference: `ACH-ING-${country}-${Date.now()}`, withoutSupplier: true } });
+      expect(pur.status).toBe(201);
+      expect((await api(`/api/purchases/${pur.body.data.id}/items`, { method: 'POST', token: t.owner, body: { productId: tomateId, quantity: 10, unitCost: 800 * t.k } })).status).toBe(201);
+      expect((await api(`/api/purchases/${pur.body.data.id}/receive`, { method: 'POST', token: t.owner })).status).toBe(200);
+      expect(Number((await recipeOf()).ingredients.find((i: any) => i.ingredientId === tomateId).costPrice)).toBe(800 * t.k);
+      const lv2 = (await api('/api/inventory/levels', { token: t.owner })).body.data;
+      expect(Number((Array.isArray(lv2) ? lv2 : lv2.items || lv2.rows || []).find((x: any) => x.product_id === tomateId).current_quantity)).toBe(10);
+
+      // 5. « Non, c'est un autre produit » après la question : création confirmée
+      const confirmed = await post(t.owner, [{ newIngredient: { name: `Ognon ${country}`, unit: 'kg', confirmedNew: true }, quantityRequired: 1 }], dish2.id);
+      expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(201);
+      expect(confirmed.body.createdIngredients[0].name).toBe(`Ognon ${country}`);
+
+      // 6. Nom d'un produit à vendre, ou d'un article archivé : refus clair
+      const soda = await product(t.owner, { name: `Soda ${country}`, sellingPrice: 500 * t.k, unit: 'canette', inventoryTracking: 'direct' });
+      const sold = await post(t.owner, [{ newIngredient: { name: soda.name, unit: 'canette' }, quantityRequired: 1 }], dish2.id);
+      expect(sold.status).toBe(409);
+      expect(sold.body.error.code).toBe('INGREDIENT_IS_SOLD_PRODUCT');
+      const old = await raw(`Gingembre ${country}`);
+      expect((await api(`/api/catalog/products/${old.id}`, { method: 'PUT', token: t.owner, body: { isActive: false } })).status).toBe(200);
+      const arch = await post(t.owner, [{ newIngredient: { name: `gingembre ${country}`, unit: 'kg' }, quantityRequired: 1 }], dish2.id);
+      expect(arch.status).toBe(409);
+      expect(arch.body.error.code).toBe('ARCHIVED_PRODUCT_EXISTS');
+
+      // 7. Modifier la recette : même fonctionnement
+      const put = await api(`/api/catalog/recipes/${ok.body.data.id}`, {
+        method: 'PUT', token: t.owner,
+        body: { ingredients: [{ ingredientId: oignon.id, quantityRequired: 0.5 }, { newIngredient: { name: `Citron ${country}`, unit: 'pièce' }, quantityRequired: 2 }] },
+      });
+      expect(put.status, JSON.stringify(put.body)).toBe(200);
+      expect(put.body.createdIngredients[0]).toMatchObject({ name: `Citron ${country}`, unit: 'pièce' });
+      expect(put.body.data.ingredients[0].ingredientId).toBe(oignon.id);
+      const putTypo = await api(`/api/catalog/recipes/${ok.body.data.id}`, {
+        method: 'PUT', token: t.owner, body: { ingredients: [{ newIngredient: { name: `Citrons ${country}`, unit: 'pièce' }, quantityRequired: 2 }] },
+      });
+      expect(putTypo.status).toBe(409);
+      expect(putTypo.body.error.message).toBe(`Vouliez-vous dire « Citron ${country} » ?`);
+      expect((await recipeOf()).ingredients).toHaveLength(2); // refus : rien n'a bougé
+
+      // 8. Droits : le gérant crée sans prix ; un prix d'achat lui est refusé (il ne voit pas les coûts)
+      const manager = await createEmployee(t.owner, 'manager', `gerant-ing-${country}`);
+      const dish3 = await product(t.owner, { name: `Jus ${country}`, sellingPrice: 700 * t.k, inventoryTracking: 'recipe_on_sale' });
+      const mCost = await post(manager, [{ newIngredient: { name: `Hibiscus ${country}`, unit: 'kg', costPrice: 2000 * t.k }, quantityRequired: 0.1 }], dish3.id);
+      expect(mCost.status).toBe(403);
+      expect(mCost.body.error.code).toBe('COST_NOT_ALLOWED');
+      const mOk = await post(manager, [{ newIngredient: { name: `Hibiscus ${country}`, unit: 'kg' }, quantityRequired: 0.1 }], dish3.id);
+      expect(mOk.status, JSON.stringify(mOk.body)).toBe(201);
+      // Le propriétaire peut donner le prix tout de suite
+      const dish4 = await product(t.owner, { name: `Thé ${country}`, sellingPrice: 300 * t.k, inventoryTracking: 'recipe_on_sale' });
+      const oCost = await post(t.owner, [{ newIngredient: { name: `Menthe ${country}`, unit: 'botte', costPrice: 250 * t.k }, quantityRequired: 0.2 }], dish4.id);
+      expect(oCost.status).toBe(201);
+      expect(Number((await adminPoolRef!.query(`SELECT cost_price FROM public.products WHERE id = $1`, [oCost.body.createdIngredients[0].id])).rows[0].cost_price)).toBe(250 * t.k);
+      // Le caissier n'a pas accès aux recettes (inchangé)
+      const cashier = await createEmployee(t.owner, 'cashier', `caissier-ing-${country}`);
+      expect((await post(cashier, [{ newIngredient: { name: `Sucre ${country}`, unit: 'kg' }, quantityRequired: 1 }], dish4.id)).status).toBe(403);
+      // Recettes seulement (sans droit de créer des produits) : un nom existant oui, un nouvel article non
+      seq += 1;
+      const em = `lotd4.recettes.${country}.${Date.now()}.${seq}@teranga.sn`;
+      expect((await api('/api/staff', { method: 'POST', token: t.owner, body: { fullName: 'Chef recettes', email: em, password: PASSWORD, roleName: `Chef ${country}`, permissions: { 'recipes:read': true, 'recipes:write': true } } })).status).toBe(201);
+      const chef = (await api('/api/auth/login', { method: 'POST', body: { email: em, password: PASSWORD } })).body.data.token;
+      const dish5 = await product(t.owner, { name: `Soupe ${country}`, sellingPrice: 900 * t.k, inventoryTracking: 'recipe_on_sale' });
+      const chefNew = await post(chef, [{ newIngredient: { name: `Navet ${country}`, unit: 'kg' }, quantityRequired: 1 }], dish5.id);
+      expect(chefNew.status).toBe(403);
+      expect(chefNew.body.error.code).toBe('INGREDIENT_CREATE_NOT_ALLOWED');
+      expect((await post(chef, [{ newIngredient: { name: `oignon ${country}` }, quantityRequired: 1 }], dish5.id)).status).toBe(201);
+    }, 180_000);
+  }
+
+  it('fiches existantes : ingrédients choisis par article toujours acceptés, coûts inchangés', async () => {
+    const t = tenants.SN;
+    const a = await product(t.owner, { name: 'Riz ancien', productType: 'raw_material', unit: 'kg', inventoryTracking: 'direct', costPrice: 500 });
+    const d = await product(t.owner, { name: 'Riz au gras ancien', sellingPrice: 2500, inventoryTracking: 'recipe_on_sale' });
+    const r = await api('/api/catalog/recipes', { method: 'POST', token: t.owner, body: { finishedProductId: d.id, name: 'Ancienne', outputQuantity: 1, ingredients: [{ ingredientId: a.id, quantityRequired: 0.3 }] } });
+    expect(r.status).toBe(201);
+    expect(r.body.createdIngredients).toEqual([]);
+    const both = await api('/api/catalog/recipes', { method: 'POST', token: t.owner, body: { finishedProductId: d.id, name: 'Mauvaise', ingredients: [{ ingredientId: a.id, newIngredient: { name: 'X', unit: 'kg' }, quantityRequired: 1 }] } });
+    expect(both.status).toBe(400);
+  });
+});

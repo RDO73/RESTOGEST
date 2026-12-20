@@ -172,3 +172,86 @@ export function normalizeSearch(text) {
     .toLowerCase()
     .trim();
 }
+
+// ---------------------------------------------------------------------------------------------
+// Lot D (D4) : ingrédients des fiches recettes écrits en texte. Même règle que le serveur
+// (src/modules/catalog/recipe-ingredients.ts) : nom connu = sans majuscules ni espaces en trop ;
+// nom proche (faute de frappe, accent, pluriel) = « Vouliez-vous dire … ? ».
+// ---------------------------------------------------------------------------------------------
+export function cleanIngredientName(name) {
+  return String(name || '').replace(/\s+/g, ' ').trim();
+}
+export function ingredientExactKey(name) {
+  return cleanIngredientName(name).toLocaleLowerCase('fr');
+}
+export function ingredientLooseKey(name) {
+  return ingredientExactKey(name)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function editDistance(a, b) {
+  const n = a.length;
+  const m = b.length;
+  if (!n) return m;
+  if (!m) return n;
+  const d = Array.from({ length: n + 1 }, (_, i) => Array.from({ length: m + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+  for (let i = 1; i <= n; i += 1) {
+    for (let j = 1; j <= m; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  }
+  return d[n][m];
+}
+function singularKey(loose) {
+  return loose
+    .split(' ')
+    .map((w) => (w.length > 3 && /[sx]$/.test(w) ? w.slice(0, -1) : w))
+    .join(' ');
+}
+export function isSimilarIngredientName(typed, existing) {
+  const a = ingredientLooseKey(typed);
+  const b = ingredientLooseKey(existing);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const sa = singularKey(a);
+  const sb = singularKey(b);
+  if (sa === sb) return true;
+  const len = Math.min(sa.length, sb.length);
+  if (len < 3) return false;
+  const max = len <= 4 ? 1 : 2;
+  return editDistance(sa, sb) <= max;
+}
+/** Article le plus proche d'un nom écrit (le moins de différences), ou null. */
+export function findSimilarIngredient(typed, candidates) {
+  const a = singularKey(ingredientLooseKey(typed));
+  let best = null;
+  let bestScore = Infinity;
+  for (const c of candidates || []) {
+    if (!isSimilarIngredientName(typed, c.name)) continue;
+    const score = editDistance(a, singularKey(ingredientLooseKey(c.name)));
+    if (score < bestScore) {
+      best = c;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+/** Suggestions pendant la frappe : noms qui commencent par le texte, puis qui le contiennent (sans accents). */
+export function ingredientSuggestions(typed, candidates, limit = 6) {
+  const q = ingredientLooseKey(typed);
+  if (!q) return [];
+  const starts = [];
+  const contains = [];
+  for (const c of candidates || []) {
+    const k = ingredientLooseKey(c.name);
+    if (k.startsWith(q) || k.split(' ').some((w) => w.startsWith(q))) starts.push(c);
+    else if (k.includes(q)) contains.push(c);
+  }
+  const byName = (x, y) => String(x.name).localeCompare(String(y.name), 'fr');
+  return [...starts.sort(byName), ...contains.sort(byName)].slice(0, limit);
+}

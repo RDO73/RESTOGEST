@@ -17,7 +17,8 @@ import {
   buildCatalogTemplateXlsx,
   parseCatalogSpreadsheet,
 } from './spreadsheet-import.js';
-import { canSeeCostData, maskCostFields } from '../../auth/permissions.js';
+import { canSeeCostData, hasPermission, maskCostFields } from '../../auth/permissions.js';
+import { createPlannedIngredients, planRecipeIngredients, type RecipeIngredientInput } from './recipe-ingredients.js';
 import { nextSoldOutReset } from '../shared/sold-out.js';
 
 const PRODUCT_COST_FIELDS = ['cost_price'];
@@ -792,6 +793,59 @@ async function recipeAuditView(client: { query: (sql: string, params: unknown[])
   };
 }
 
+// Lot D (D4) : une ligne d'ingrédient est soit un article existant (ingredientId), soit un nom écrit
+// (newIngredient) : reconnu, proposé (« Vouliez-vous dire… ? ») ou créé en matière première.
+const recipeIngredientItemSchema = z
+  .object({
+    ingredientId: z.string().uuid().optional(),
+    newIngredient: z
+      .object({
+        name: z.string().max(200),
+        unit: z.string().max(40).nullable().optional(),
+        costPrice: z.number().min(0).nullable().optional(),
+        confirmedNew: z.boolean().optional(),
+      })
+      .optional(),
+    quantityRequired: z.number().positive(),
+  })
+  .refine((i) => Boolean(i.ingredientId) !== Boolean(i.newIngredient), { message: 'Choisissez ou écrivez un ingrédient.' });
+
+/**
+ * Fiche qui peut créer des ingrédients : dans le verrou du quota produits, on vérifie d'abord les noms
+ * (lecture seule, refus « Vouliez-vous dire… ? » avant toute écriture), puis le quota pour le nombre
+ * d'articles à créer, et seulement ensuite fn() enregistre tout dans une seule transaction.
+ * Le quota est lu hors de la transaction (comme pour « Nouveau produit ») : jamais deux connexions
+ * imbriquées.
+ */
+function withIngredientQuota<T>(
+  req: any,
+  items: Array<{ newIngredient?: unknown }>,
+  dishIdOf: (client: any) => Promise<string | null>,
+  fn: () => Promise<T>
+): Promise<T> {
+  if (!items.some((i) => i.newIngredient)) return fn();
+  return withCompanyQuotaLock(`products:${req.auth!.companyId}`, async () => {
+    const plan = await withTenantContext(req.auth!, async (client) =>
+      planRecipeIngredients(client, items as RecipeIngredientInput[], {
+        canCreate: hasPermission(req.auth!.permissions as any, 'catalog:write', req.auth!.role),
+        canSetCost: canSeeCostData(req.auth),
+        dishId: await dishIdOf(client),
+      })
+    );
+    if (plan.toCreate.length > 0) {
+      await enforceSubscriptionQuota(adminPool, req.auth!.companyId, 'products', { incrementBy: plan.toCreate.length });
+    }
+    return fn();
+  });
+}
+
+/** Journal des ingrédients créés depuis une fiche recette (même ligne que « Produit créé »). */
+async function auditCreatedIngredients(req: any, created: any[]): Promise<void> {
+  for (const p of created) {
+    await writeCatalogAudit(req, 'catalog.product_created', 'products', String(p.id), null, productSnapshot(p));
+  }
+}
+
 catalogRouter.post('/recipes', guard.perm('recipes:write'), async (req, res, next) => {
   try {
     const schema = z.object({
@@ -799,16 +853,20 @@ catalogRouter.post('/recipes', guard.perm('recipes:write'), async (req, res, nex
       name: z.string().min(1).max(255),
       outputQuantity: z.number().positive().default(1),
       instructions: z.string().optional(),
-      ingredients: z.array(
-        z.object({
-          ingredientId: z.string().uuid(),
-          quantityRequired: z.number().positive(),
-        })
-      ).min(1),
+      ingredients: z.array(recipeIngredientItemSchema).min(1),
     });
     const data = schema.parse(req.body);
+    const ingredientOpts = {
+      canCreate: hasPermission(req.auth!.permissions as any, 'catalog:write', req.auth!.role),
+      canSetCost: canSeeCostData(req.auth),
+      dishId: data.finishedProductId,
+    };
 
-    const recipe = await withTenantContext(req.auth!, async (client) => {
+    const recipe = await withIngredientQuota(req, data.ingredients, async () => data.finishedProductId, () => withTenantContext(req.auth!, async (client) => {
+      // 0. Lot D (D4) : ingrédients écrits → articles existants ou nouveaux (stock à 0), tout ou rien.
+      const plan = await planRecipeIngredients(client, data.ingredients as RecipeIngredientInput[], ingredientOpts);
+      const { lines, created } = await createPlannedIngredients(client, req.auth!.companyId, plan);
+
       // 1. Création de la recette
       const recRes = await client.query(
         `INSERT INTO public.recipes (company_id, finished_product_id, name, output_quantity, instructions)
@@ -819,7 +877,7 @@ catalogRouter.post('/recipes', guard.perm('recipes:write'), async (req, res, nex
       const createdRecipe = recRes.rows[0];
 
       // 2. Insertion des ingrédients (sécurisé par le trigger anti-cycle trg_recipe_ingredients_cycle)
-      for (const ing of data.ingredients) {
+      for (const ing of lines) {
         await client.query(
           `INSERT INTO public.recipe_ingredients (company_id, recipe_id, ingredient_id, quantity_required)
            VALUES ($1, $2, $3, $4)`,
@@ -827,12 +885,17 @@ catalogRouter.post('/recipes', guard.perm('recipes:write'), async (req, res, nex
         );
       }
 
-      return { ...createdRecipe, __view: await recipeAuditView(client, createdRecipe.id) };
-    });
+      return { ...createdRecipe, __view: await recipeAuditView(client, createdRecipe.id), __created: created, __lines: lines };
+    }));
 
-    const { __view: createdView, ...createdRow } = recipe as any;
+    const { __view: createdView, __created: createdIngredients, __lines: savedLines, ...createdRow } = recipe as any;
+    await auditCreatedIngredients(req, createdIngredients);
     await writeCatalogAudit(req, 'catalog.recipe_created', 'recipes', String(createdRow.id), null, createdView);
-    res.status(201).json({ success: true, data: createdRow });
+    res.status(201).json({
+      success: true,
+      data: { ...createdRow, ingredients: savedLines },
+      createdIngredients: createdIngredients.map((p: any) => ({ id: p.id, name: p.name, unit: p.unit })),
+    });
   } catch (error) {
     next(error);
   }
@@ -847,23 +910,30 @@ catalogRouter.put('/recipes/:id', guard.perm('recipes:write'), async (req, res, 
       outputQuantity: z.number().positive().optional(),
       instructions: z.string().max(1000).nullable().optional(),
       isActive: z.boolean().optional(),
-      ingredients: z
-        .array(
-          z.object({
-            ingredientId: z.string().uuid(),
-            quantityRequired: z.number().positive(),
-          })
-        )
-        .min(1)
-        .optional(),
+      ingredients: z.array(recipeIngredientItemSchema).min(1).optional(),
     });
     const data = schema.parse(req.body);
 
-    const updated = await withTenantContext(req.auth!, async (client) => {
+    const updated = await withIngredientQuota(req, data.ingredients || [], async (client: any) => {
+      if (data.finishedProductId) return data.finishedProductId;
+      const r = await client.query(`SELECT finished_product_id FROM public.recipes WHERE id = $1`, [recipeId]);
+      return r.rows[0]?.finished_product_id ?? null;
+    }, () => withTenantContext(req.auth!, async (client) => {
       const curRes = await client.query(`SELECT * FROM public.recipes WHERE id = $1`, [recipeId]);
       if (curRes.rows.length === 0) return null;
       const cur = curRes.rows[0];
       const viewBefore = await recipeAuditView(client, recipeId);
+      // Lot D (D4) : ingrédients écrits → articles existants ou nouveaux (stock à 0), tout ou rien.
+      let lines: Array<{ ingredientId: string; quantityRequired: number }> | null = null;
+      let created: any[] = [];
+      if (data.ingredients) {
+        const plan = await planRecipeIngredients(client, data.ingredients as RecipeIngredientInput[], {
+          canCreate: hasPermission(req.auth!.permissions as any, 'catalog:write', req.auth!.role),
+          canSetCost: canSeeCostData(req.auth),
+          dishId: data.finishedProductId ?? cur.finished_product_id,
+        });
+        ({ lines, created } = await createPlannedIngredients(client, req.auth!.companyId, plan));
+      }
 
       const recRes = await client.query(
         `UPDATE public.recipes
@@ -884,9 +954,9 @@ catalogRouter.put('/recipes/:id', guard.perm('recipes:write'), async (req, res, 
         ]
       );
 
-      if (data.ingredients) {
+      if (lines) {
         await client.query(`DELETE FROM public.recipe_ingredients WHERE recipe_id = $1`, [recipeId]);
-        for (const ing of data.ingredients) {
+        for (const ing of lines) {
           await client.query(
             `INSERT INTO public.recipe_ingredients (company_id, recipe_id, ingredient_id, quantity_required)
              VALUES ($1, $2, $3, $4)`,
@@ -895,21 +965,27 @@ catalogRouter.put('/recipes/:id', guard.perm('recipes:write'), async (req, res, 
         }
       }
 
-      return { ...recRes.rows[0], __before: viewBefore, __after: await recipeAuditView(client, recipeId) };
-    });
+      return { ...recRes.rows[0], __before: viewBefore, __after: await recipeAuditView(client, recipeId), __created: created, __lines: lines };
+    }));
 
     if (!updated) {
       res.status(404).json({ success: false, error: 'Fiche recette introuvable' });
       return;
     }
-    const { __before: recBefore, __after: recAfter, ...recipeRow } = updated as any;
+    const { __before: recBefore, __after: recAfter, __created: createdIngredients, __lines: savedLines, ...recipeRow } = updated as any;
+    await auditCreatedIngredients(req, createdIngredients || []);
     const recDiff = changedFields(recBefore || {}, recAfter || {}, ['dish', 'name', 'output_quantity', 'ingredients', 'steps', 'is_active']);
     if (recDiff) {
       await writeCatalogAudit(req, 'catalog.recipe_updated', 'recipes', recipeId,
         { dish: recBefore?.dish, ...recDiff.before }, { dish: recAfter?.dish, ...recDiff.after });
     }
 
-    res.json({ success: true, message: 'Fiche recette mise à jour', data: recipeRow });
+    res.json({
+      success: true,
+      message: 'Fiche recette mise à jour',
+      data: savedLines ? { ...recipeRow, ingredients: savedLines } : recipeRow,
+      createdIngredients: (createdIngredients || []).map((p: any) => ({ id: p.id, name: p.name, unit: p.unit })),
+    });
   } catch (error) {
     next(error);
   }

@@ -92,6 +92,7 @@ export function errorHandler(
         ...(err.requiresReacceptance ? { requiresReacceptance: true } : {}),
         ...(err.currentRequiredCguVersion ? { currentRequiredCguVersion: err.currentRequiredCguVersion } : {}),
         ...(err.currentRequiredCgvVersion ? { currentRequiredCgvVersion: err.currentRequiredCgvVersion } : {}),
+        ...(err.details && typeof err.details === 'object' ? { details: err.details } : {}),
       },
       message: err.message,
       code: err.code || 'APPLICATION_RULE_ERROR',
