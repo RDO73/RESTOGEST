@@ -1,3 +1,4 @@
+import { unitFor } from '../shared/units.js';
 import { guard } from '../../auth/guard.js';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -68,7 +69,7 @@ async function enrichInsufficientStockError(auth: any, error: any): Promise<any>
       const qtyLabel = Number.isInteger(qtyNum) ? String(qtyNum) : qtyNum.toFixed(2);
       return createHttpError(
         422,
-        `Stock insuffisant pour « ${row.name} » (disponible : ${qtyLabel} ${row.unit || 'unité'}).`,
+        `Stock insuffisant pour « ${row.name} » (disponible : ${qtyLabel} ${unitFor(qtyNum, row.unit)}).`,
         'INSUFFICIENT_STOCK'
       );
     }

@@ -46,6 +46,27 @@ export function unitLabel(unit) {
   return u;
 }
 
+/**
+ * Lot D (D3) : unité accordée à la quantité, comme l'écrit un restaurateur (« 24 bouteilles », « 1 bouteille »,
+ * « 1,5 bouteille »). Les unités courtes (kg, g, L, cl, ml) ne changent jamais.
+ */
+const UNIT_PLURALS = {
+  pièce: 'pièces', portion: 'portions', plat: 'plats', sac: 'sacs', bouteille: 'bouteilles', canette: 'canettes',
+  sachet: 'sachets', boîte: 'boîtes', tasse: 'tasses', verre: 'verres', bol: 'bols',
+};
+const SHORT_UNITS = new Set(['kg', 'g', 'mg', 'l', 'dl', 'cl', 'ml']);
+export function unitFor(qty, unit) {
+  const u = unitLabel(unit);
+  const n = Math.abs(Number(qty));
+  if (!Number.isFinite(n) || n < 2) return u;
+  const key = u.toLowerCase();
+  if (SHORT_UNITS.has(key)) return u;
+  if (UNIT_PLURALS[key]) return UNIT_PLURALS[key];
+  // Unité libre écrite en toutes lettres (« carton », « pot ») : on ajoute un « s » ; abréviations inchangées.
+  if (/^[a-zàâäéèêëîïôöùûüç]{3,}$/i.test(u) && /[aeiouyàâäéèêëîïôöùûü]/i.test(u) && !/[sxz]$/i.test(u)) return `${u}s`;
+  return u;
+}
+
 /** Options HTML de la liste des unités ; une unité déjà enregistrée hors liste est conservée. */
 export function unitOptionsHtml(selected, esc = (s) => String(s)) {
   const current = unitLabel(selected || DEFAULT_UNIT);
