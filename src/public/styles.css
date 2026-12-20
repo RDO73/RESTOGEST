@@ -1102,9 +1102,25 @@ tbody tr:hover {
   font-weight: 600;
 }
 .unavailable-reminder .link-btn { min-height: 32px; }
+/* Catalogue : le nom, son étiquette et sa quantité restent lisibles en entier. */
+.catalog-name-cell { min-width: 150px; }
+.catalog-name-text { min-width: 0; }
 .avail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
 .avail-pill { white-space: nowrap; }
 .avail-qty-btn { font-size: 12px; }
+/* Boutons d'une ligne de tableau : empilés dans la cellule, jamais hors de l'écran. */
+.row-actions-cell { width: 1%; }
+.row-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.row-actions .btn { white-space: nowrap; }
+/* Catégories : la pastille de couleur reste à côté du nom. */
+.cat-name { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.cat-name .cat-color-dot { flex-shrink: 0; margin-right: 0; }
+@media (max-width: 768px) {
+  .row-actions-cell { width: 100%; }
+  .row-actions { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; }
+  .catalog-name-cell { min-width: 0; }
+  .avail-line { justify-content: flex-end; }
+}
 .modal-actions-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .product-tile-unavailable {
   align-self: flex-start;

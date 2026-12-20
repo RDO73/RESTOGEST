@@ -4474,10 +4474,10 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
         : shown
           .map(
             (p) => `<tr data-search="${esc(normalizeSearch(`${p.name} ${p.category_name || ''} ${productTypeLabel(p.product_type)}`))}">
-              <td data-label="Produit">
+              <td data-label="Produit" class="catalog-name-cell">
                 <div style="display:flex;align-items:center;gap:8px;">
                   ${p.image_url ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" style="width:36px;height:36px;border-radius:6px;object-fit:cover;flex-shrink:0;" />` : ''}
-                  <div>
+                  <div class="catalog-name-text">
                     <strong>${esc(p.name)}</strong>
                     <div class="muted-text" style="font-size:11px;">${esc(p.category_name || '—')}</div>
                     ${isSellableCatalogProduct(p) && (availabilityPillHtml(p) || canWrite) ? `<div class="avail-line">${availabilityPillHtml(p)}${canWrite ? `<button type="button" class="link-btn avail-qty-btn" data-avail-qty="${esc(p.id)}">${p.available_quantity !== null && p.available_quantity !== undefined ? 'Changer la quantité' : '+ Quantité disponible'}</button>` : ''}</div>` : ''}
@@ -4488,7 +4488,7 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
               <td data-label="Prix vente" class="mono">${isStockItem(p) ? '<span class="muted-text">— (non vendu)</span>' : esc(fmtMoney(p.selling_price, cur))}</td>
               ${canSeeCosts() ? `<td data-label="PMP" class="mono"><div class="cell-value">${catalogCostCell(p, cur)}</div></td>` : ''}
               <td data-label="Stock" class="mono"><div class="cell-value">${catalogStockCell(p)}</div></td>
-              ${canWrite || canDelete ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canWrite && isSellableCatalogProduct(p) ? `<button type="button" class="btn btn-outline btn-sm" data-avail-toggle="${esc(p.id)}" data-avail-next="${p.is_unavailable === true ? '0' : '1'}">${p.is_unavailable === true ? 'Remettre en vente' : 'Indisponible'}</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
+              ${canWrite || canDelete ? `<td data-label="Action" class="row-actions-cell"><div class="row-actions">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canWrite && isSellableCatalogProduct(p) ? `<button type="button" class="btn btn-outline btn-sm" data-avail-toggle="${esc(p.id)}" data-avail-next="${p.is_unavailable === true ? '0' : '1'}">${p.is_unavailable === true ? 'Remettre en vente' : 'Indisponible'}</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</div></td>` : ''}
             </tr>`
           )
           .join('')}
@@ -4712,10 +4712,10 @@ function renderCatalog() {
                           <button type="button" class="btn btn-outline btn-sm" data-cat-move="${esc(c.id)}" data-cat-dir="-1" aria-label="Monter ${esc(c.name)}" title="Monter" ${i === 0 ? 'disabled' : ''}>↑</button>
                           <button type="button" class="btn btn-outline btn-sm" data-cat-move="${esc(c.id)}" data-cat-dir="1" aria-label="Descendre ${esc(c.name)}" title="Descendre" ${i === all.length - 1 ? 'disabled' : ''}>↓</button>
                         </div></td>` : ''}
-                        <td data-label="Nom"><span class="cat-color-dot" style="background:${esc(getCategoryAccentColor(c.name, c.color))};" aria-hidden="true"></span><strong>${esc(c.name)}</strong></td>
+                        <td data-label="Nom"><span class="cat-name"><span class="cat-color-dot" style="background:${esc(getCategoryAccentColor(c.name, c.color))};" aria-hidden="true"></span><strong>${esc(c.name)}</strong></span></td>
                         <td data-label="Type">${categoryKindBadge(c.id)}</td>
                         <td data-label="Description">${esc(c.description || '—')}</td>
-                        ${(canWrite || canDelete) ? `<td data-label="Actions" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-category="${esc(c.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-danger btn-sm" data-delete-category="${esc(c.id)}" data-cat-name="${esc(c.name)}">Supprimer</button>` : ''}</td>` : ''}
+                        ${(canWrite || canDelete) ? `<td data-label="Actions" class="row-actions-cell"><div class="row-actions">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-category="${esc(c.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-danger btn-sm" data-delete-category="${esc(c.id)}" data-cat-name="${esc(c.name)}">Supprimer</button>` : ''}</div></td>` : ''}
                       </tr>`
           )
           .join('')
