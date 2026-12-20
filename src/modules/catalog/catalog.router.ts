@@ -73,7 +73,8 @@ catalogRouter.post('/categories', guard.perm('catalog:write'), async (req, res, 
     const schema = z.object({
       name: z.string().trim().min(1).max(100),
       description: z.string().max(400).optional().nullable(),
-      color: z.string().max(20).optional().nullable(),
+      // Lot D (D4) : couleur choisie dans la palette (#RRGGBB) ; vide = couleur automatique
+      color: z.string().trim().regex(/^(#[0-9a-fA-F]{6})?$/, 'Couleur invalide.').optional().nullable(),
     });
     const data = schema.parse(req.body);
 
@@ -81,9 +82,13 @@ catalogRouter.post('/categories', guard.perm('catalog:write'), async (req, res, 
       const twin = await findCategoryNamed(client, data.name, null);
       if (twin) return { twin };
       const result = await client.query(
-        `INSERT INTO public.categories (company_id, name, description, color)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id, name, description, color, created_at`,
+        // Lot D (D4) : tant que le restaurant n'a pas rangé ses catégories, ordre alphabétique (0) ;
+        // ensuite, une nouvelle catégorie se place à la fin.
+        `INSERT INTO public.categories (company_id, name, description, color, sort_order)
+         VALUES ($1, $2, $3, $4,
+                 (SELECT CASE WHEN COALESCE(MAX(sort_order), 0) > 0 THEN MAX(sort_order) + 1 ELSE 0 END
+                  FROM public.categories WHERE company_id = $1))
+         RETURNING id, name, description, color, sort_order, created_at`,
         [req.auth!.companyId, data.name, data.description || null, data.color || null]
       );
       return result.rows[0];
@@ -100,13 +105,48 @@ catalogRouter.post('/categories', guard.perm('catalog:write'), async (req, res, 
   }
 });
 
+// Lot D (D4) : ordre d'affichage des catégories (caisse, menu QR, catalogue). La liste reçue doit
+// contenir exactement les catégories du restaurant ; l'ordre est enregistré 1, 2, 3…
+catalogRouter.put('/categories/order', guard.perm('catalog:write'), async (req, res, next) => {
+  try {
+    const { ids } = z.object({ ids: z.array(z.string().uuid()).min(1).max(500) }).parse(req.body);
+    const result = await withTenantContext(req.auth!, async (client) => {
+      const cur = await client.query(`SELECT id, name, sort_order FROM public.categories ORDER BY sort_order ASC, name ASC`);
+      const known = new Set(cur.rows.map((r: any) => String(r.id)));
+      const sent = new Set(ids);
+      if (sent.size !== ids.length || sent.size !== known.size || ids.some((id) => !known.has(id))) return { mismatch: true };
+      const nameOf = new Map(cur.rows.map((r: any) => [String(r.id), String(r.name)]));
+      for (let i = 0; i < ids.length; i += 1) {
+        await client.query(`UPDATE public.categories SET sort_order = $2 WHERE id = $1`, [ids[i], i + 1]);
+      }
+      return {
+        before: cur.rows.map((r: any) => String(r.name)).join(', '),
+        after: ids.map((id) => nameOf.get(id)).join(', '),
+      };
+    });
+    if ((result as any).mismatch) {
+      res.status(409).json({
+        success: false,
+        error: { code: 'CATEGORY_LIST_CHANGED', message: 'La liste des catégories a changé entre-temps. Rechargez la page puis recommencez.' },
+      });
+      return;
+    }
+    const { before, after } = result as { before: string; after: string };
+    if (before !== after) await writeCatalogAudit(req, 'catalog.categories_reordered', 'categories', null, { order: before }, { order: after });
+    res.json({ success: true, message: 'Ordre des catégories enregistré' });
+  } catch (error) {
+    next(error);
+  }
+});
+
 catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, res, next) => {
   try {
     const categoryId = z.string().uuid().parse(req.params.id);
     const schema = z.object({
       name: z.string().trim().min(1).max(100).optional(),
       description: z.string().max(400).optional().nullable(),
-      color: z.string().max(20).optional().nullable(),
+      // Lot D (D4) : couleur choisie dans la palette (#RRGGBB) ; vide = couleur automatique
+      color: z.string().trim().regex(/^(#[0-9a-fA-F]{6})?$/, 'Couleur invalide.').optional().nullable(),
     });
     const data = schema.parse(req.body);
 
@@ -125,7 +165,7 @@ catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, re
         `UPDATE public.categories
          SET name = $2, description = $3, color = $4
          WHERE id = $1
-         RETURNING id, name, description, color, created_at`,
+         RETURNING id, name, description, color, sort_order, created_at`,
         [
           categoryId,
           data.name !== undefined ? data.name : cur.name,
@@ -133,7 +173,7 @@ catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, re
           data.color !== undefined ? data.color : cur.color,
         ]
       );
-      return { ...result.rows[0], __prev: { name: cur.name, description: cur.description } };
+      return { ...result.rows[0], __prev: { name: cur.name, description: cur.description, color: cur.color } };
     });
 
     if (!updated) {
@@ -145,7 +185,7 @@ catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, re
       return;
     }
     const { __prev: prevCat, ...categoryRow } = updated as any;
-    const catDiff = changedFields(prevCat || {}, categoryRow, ['name', 'description']);
+    const catDiff = changedFields(prevCat || {}, categoryRow, ['name', 'description', 'color']);
     if (catDiff) await writeCatalogAudit(req, 'catalog.category_updated', 'categories', categoryId, catDiff.before, catDiff.after);
 
     res.json({ success: true, message: 'Catégorie mise à jour', data: categoryRow });

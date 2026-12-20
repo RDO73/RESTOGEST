@@ -2569,4 +2569,19 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 @media (max-width: 420px) {
   .og-line { grid-template-columns: minmax(0, 1fr) 84px auto; }
 }
+/* Lot D (D4) : couleur et ordre des catégories */
+.color-swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.color-swatch { position: relative; cursor: pointer; display: inline-flex; }
+.field .color-swatch input { position: absolute; opacity: 0; width: 1px; height: 1px; padding: 0; margin: 0; border: 0; min-height: 0; }
+.field-label-text { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.color-swatch span {
+  width: 32px; height: 32px; border-radius: 999px; border: 2px solid #fff;
+  box-shadow: 0 0 0 1px var(--border-strong); display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700; color: var(--text-muted); background: #fff;
+}
+.field .color-swatch input:checked + span { box-shadow: 0 0 0 3px var(--text-main); }
+.field .color-swatch input:focus-visible + span { outline: 3px solid var(--primary); outline-offset: 2px; }
+.cat-color-dot { display: inline-block; width: 10px; height: 10px; border-radius: 999px; margin-right: 8px; vertical-align: middle; }
+.cat-order-btns { display: flex; gap: 4px; }
+.cat-order-btns .btn { min-width: 40px; min-height: 36px; }
 .catalog-soldout-pill { display: inline-block; margin-top: 4px; font-size: 11px; }

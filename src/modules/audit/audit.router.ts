@@ -170,6 +170,7 @@ const ACTION_LABELS: Record<string, string> = {
   'sessions.revoked_all': 'Déconnexion de toutes les sessions',
   'catalog.category_created': 'Catégorie créée',
   'catalog.category_updated': 'Catégorie modifiée',
+  'catalog.categories_reordered': 'Ordre des catégories modifié',
   'catalog.category_deleted': 'Catégorie supprimée',
   'catalog.product_created': 'Produit créé',
   'catalog.product_updated': 'Produit modifié',

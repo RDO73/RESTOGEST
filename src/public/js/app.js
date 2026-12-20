@@ -1630,6 +1630,25 @@ const CATEGORY_ACCENT_PALETTE = [
   '#4f46e5',
 ];
 
+// Lot D (D4) : choix de la couleur d'une catégorie (bordure des tuiles de caisse). « Auto » = couleur
+// calculée d'après le nom, comme avant.
+const CATEGORY_COLOR_NAMES = ['Orange', 'Bleu', 'Vert', 'Violet', 'Ambre', 'Rose', 'Turquoise', 'Indigo'];
+function categoryColorPickerHtml(name, selected) {
+  const sel = String(selected || '').toLowerCase();
+  const opt = (value, label, color) => `<label class="color-swatch${color ? '' : ' is-auto'}" title="${esc(label)}">
+      <input type="radio" name="${esc(name)}" value="${esc(value)}" ${sel === value.toLowerCase() ? 'checked' : ''} aria-label="${esc(label)}" />
+      <span${color ? ` style="background:${esc(color)};"` : ''}>${color ? '' : 'Auto'}</span>
+    </label>`;
+  return `<div class="field"><span class="field-label-text">Couleur</span>
+    <div class="color-swatches" role="radiogroup" aria-label="Couleur de la catégorie">
+      ${opt('', 'Automatique', '')}${CATEGORY_ACCENT_PALETTE.map((c, i) => opt(c, CATEGORY_COLOR_NAMES[i] || c, c)).join('')}
+    </div></div>`;
+}
+function pickedCategoryColor(name) {
+  const v = document.querySelector(`input[name="${name}"]:checked`)?.value || '';
+  return v || null;
+}
+
 function getCategoryAccentColor(categoryName, explicitColor) {
   if (explicitColor && /^#[0-9a-fA-F]{6}$/.test(String(explicitColor).trim())) {
     return String(explicitColor).trim();
@@ -4547,22 +4566,27 @@ function renderCatalog() {
                   <label>Description</label>
                   <input id="cat-desc" data-field="description" placeholder="Optionnel" />
                 </div>
+                ${categoryColorPickerHtml('cat-color', '')}
                 <button type="submit" class="btn btn-primary">Créer la catégorie</button>
               </form>
             </div>` : ''}
             <div class="card">
               <div class="section-head"><h3>Catégories enregistrées</h3></div>
-              <p class="muted-text" style="font-size:12px;margin:0 0 8px;">Le type est déduit des produits de la catégorie. Les matières premières n’apparaissent jamais en caisse ni sur le menu QR.</p>
+              <p class="muted-text" style="font-size:12px;margin:0 0 8px;">Le type est déduit des produits de la catégorie. Les matières premières n’apparaissent jamais en caisse ni sur le menu QR.${canWrite && state.categories.length > 1 ? ' Les flèches règlent l’ordre d’affichage en caisse et sur le menu QR.' : ''}</p>
               <div class="table-wrap">
                 <table class="responsive-table">
-                  <thead><tr><th>Nom</th><th>Type</th><th>Description</th>${canWrite ? '<th>Actions</th>' : ''}</tr></thead>
+                  <thead><tr>${canWrite && state.categories.length > 1 ? '<th>Ordre</th>' : ''}<th>Nom</th><th>Type</th><th>Description</th>${canWrite ? '<th>Actions</th>' : ''}</tr></thead>
                   <tbody>
                     ${state.categories.length === 0
         ? `<tr><td colspan="${canWrite ? 4 : 3}">${emptyHtml('catalog', 'Aucune catégorie', 'Regroupez vos produits (plats, boissons…) pour les retrouver plus vite en caisse.')}</td></tr>`
         : state.categories
           .map(
-            (c) => `<tr>
-                        <td data-label="Nom"><strong>${esc(c.name)}</strong></td>
+            (c, i, all) => `<tr>
+                        ${canWrite && all.length > 1 ? `<td data-label="Ordre"><div class="cat-order-btns">
+                          <button type="button" class="btn btn-outline btn-sm" data-cat-move="${esc(c.id)}" data-cat-dir="-1" aria-label="Monter ${esc(c.name)}" title="Monter" ${i === 0 ? 'disabled' : ''}>↑</button>
+                          <button type="button" class="btn btn-outline btn-sm" data-cat-move="${esc(c.id)}" data-cat-dir="1" aria-label="Descendre ${esc(c.name)}" title="Descendre" ${i === all.length - 1 ? 'disabled' : ''}>↓</button>
+                        </div></td>` : ''}
+                        <td data-label="Nom"><span class="cat-color-dot" style="background:${esc(getCategoryAccentColor(c.name, c.color))};" aria-hidden="true"></span><strong>${esc(c.name)}</strong></td>
                         <td data-label="Type">${categoryKindBadge(c.id)}</td>
                         <td data-label="Description">${esc(c.description || '—')}</td>
                         ${(canWrite || canDelete) ? `<td data-label="Actions" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-category="${esc(c.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-danger btn-sm" data-delete-category="${esc(c.id)}" data-cat-name="${esc(c.name)}">Supprimer</button>` : ''}</td>` : ''}
@@ -5173,6 +5197,7 @@ function bindCatalog() {
         body: {
           name: document.getElementById('cat-name').value,
           description: document.getElementById('cat-desc').value || undefined,
+          color: pickedCategoryColor('cat-color'),
         },
       });
       showToast('Catégorie créée', 'success');
@@ -5423,6 +5448,25 @@ function bindCatalog() {
     });
   });
 
+  // Lot D (D4) : monter / descendre une catégorie ; tout l'ordre est enregistré d'un coup.
+  document.querySelectorAll('[data-cat-move]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const ids = state.categories.map((c) => c.id);
+      const from = ids.indexOf(btn.dataset.catMove);
+      const to = from + Number(btn.dataset.catDir);
+      if (from < 0 || to < 0 || to >= ids.length) return;
+      [ids[from], ids[to]] = [ids[to], ids[from]];
+      document.querySelectorAll('[data-cat-move]').forEach((b) => { b.disabled = true; });
+      try {
+        await apiFetch('/api/catalog/categories/order', { method: 'PUT', body: { ids } });
+        showToast('Ordre des catégories enregistré', 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      await refreshAllData({ force: true });
+    });
+  });
+
   document.querySelectorAll('[data-edit-category]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const cat = state.categories.find((c) => c.id === btn.dataset.editCategory);
@@ -5432,6 +5476,7 @@ function bindCatalog() {
         `<form id="cat-edit-form" class="form-stack">
           <div class="field"><label>Nom</label><input id="ce-name" data-field="name" required value="${esc(cat.name)}" /></div>
           <div class="field"><label>Description</label><input id="ce-desc" data-field="description" value="${esc(cat.description || '')}" placeholder="Optionnel" /></div>
+          ${categoryColorPickerHtml('ce-color', cat.color || '')}
           <div style="display:flex;gap:8px;justify-content:flex-end;">
             <button type="button" id="btn-ce-cancel" class="btn btn-outline">Annuler</button>
             <button type="submit" class="btn btn-primary">Enregistrer</button>
@@ -5448,6 +5493,7 @@ function bindCatalog() {
             body: {
               name: document.getElementById('ce-name').value.trim(),
               description: document.getElementById('ce-desc').value.trim() || null,
+              color: pickedCategoryColor('ce-color'),
             },
           });
           closeModal();

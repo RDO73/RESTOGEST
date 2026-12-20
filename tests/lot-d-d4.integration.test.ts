@@ -310,3 +310,67 @@ describe('POS-PORTIONS : la caisse montre les portions faisables d’un plat par
     }, 120_000);
   }
 });
+
+describe('CAT-ORDER : ordre d’affichage et couleur des catégories', () => {
+  for (const country of ['SN', 'GN'] as const) {
+    it(`${country} : ordre enregistré, suivi par la caisse et le menu QR ; nouvelle catégorie à la fin ; couleur ; droits`, async () => {
+      const t = tenants[country];
+      const before = (await api('/api/catalog/categories', { token: t.owner })).body.data.map((c: any) => c.id);
+      const mk = async (name: string, color?: string | null) => {
+        const r = await api('/api/catalog/categories', { method: 'POST', token: t.owner, body: { name, ...(color !== undefined ? { color } : {}) } });
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        return r.body.data;
+      };
+      // Avant tout rangement : ordre alphabétique, comme aujourd'hui
+      const boissons = await mk(`Boissons ${country}`, '#0284c7');
+      const plats = await mk(`Plats ${country}`);
+      const desserts = await mk(`Desserts ${country}`);
+      expect(boissons.color).toBe('#0284c7');
+      expect([boissons.sort_order, plats.sort_order, desserts.sort_order]).toEqual([0, 0, 0]);
+      const names = async (token = t.owner) => (await api('/api/catalog/categories', { token })).body.data.map((c: any) => c.name).filter((n: string) => n.endsWith(country));
+      expect(await names()).toEqual([`Boissons ${country}`, `Desserts ${country}`, `Plats ${country}`]);
+
+      // Couleur : palette seulement
+      expect((await api('/api/catalog/categories', { method: 'POST', token: t.owner, body: { name: `Mauvaise ${country}`, color: 'red;background:url(x)' } })).status).toBe(400);
+      const recolor = await api(`/api/catalog/categories/${plats.id}`, { method: 'PUT', token: t.owner, body: { color: '#059669' } });
+      expect(recolor.status).toBe(200);
+      expect(recolor.body.data.color).toBe('#059669');
+      const uncolor = await api(`/api/catalog/categories/${plats.id}`, { method: 'PUT', token: t.owner, body: { color: null } });
+      expect(uncolor.body.data.color).toBeNull();
+
+      // Droits : comme la modification du catalogue
+      const cashier = await createEmployee(t.owner, 'cashier', `caissier-cat-${country}`);
+      const manager = await createEmployee(t.owner, 'manager', `gerant-cat-${country}`);
+      const order = [...before, plats.id, desserts.id, boissons.id];
+      expect((await api('/api/catalog/categories/order', { method: 'PUT', token: cashier, body: { ids: order } })).status).toBe(403);
+      // Liste incomplète ou en double : refus, rien n'est changé
+      const partial = await api('/api/catalog/categories/order', { method: 'PUT', token: manager, body: { ids: [plats.id, desserts.id] } });
+      expect(partial.status).toBe(409);
+      expect(partial.body.error.code).toBe('CATEGORY_LIST_CHANGED');
+      expect((await api('/api/catalog/categories/order', { method: 'PUT', token: manager, body: { ids: [...order.slice(0, -1), plats.id] } })).status).toBe(409);
+      expect(await names()).toEqual([`Boissons ${country}`, `Desserts ${country}`, `Plats ${country}`]);
+
+      const ok = await api('/api/catalog/categories/order', { method: 'PUT', token: manager, body: { ids: order } });
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+      expect(await names(cashier)).toEqual([`Plats ${country}`, `Desserts ${country}`, `Boissons ${country}`]);
+      const audit = await adminPoolRef!.query(
+        `SELECT new_values FROM public.audit_logs WHERE company_id = $1 AND action = 'catalog.categories_reordered' ORDER BY created_at DESC LIMIT 1`, [t.companyId]);
+      expect(audit.rows[0].new_values.order).toContain(`Plats ${country}, Desserts ${country}, Boissons ${country}`);
+
+      // Nouvelle catégorie après rangement : à la fin
+      const entrees = await mk(`Entrées ${country}`);
+      expect(await names()).toEqual([`Plats ${country}`, `Desserts ${country}`, `Boissons ${country}`, `Entrées ${country}`]);
+
+      // Menu QR : les rubriques suivent le même ordre
+      for (const [cat, name] of [[plats, 'Yassa'], [desserts, 'Thiakry'], [boissons, 'Bissap'], [entrees, 'Pastels']] as const) {
+        await product(t.owner, { name: `${name} cat ${country}`, sellingPrice: 1000 * t.k, categoryId: cat.id });
+      }
+      const tables = await api('/api/qr/tables', { token: t.owner });
+      const qrToken = String(tables.body.data.find((x: any) => x.public_menu_path)?.public_menu_path || '').split('/').pop();
+      const menu = await api(`/api/public/qr/menu/${qrToken}`);
+      expect(menu.status).toBe(200);
+      expect(menu.body.data.categories.map((c: any) => c.name).filter((n: string) => n.endsWith(country)))
+        .toEqual([`Plats ${country}`, `Desserts ${country}`, `Boissons ${country}`, `Entrées ${country}`]);
+    }, 120_000);
+  }
+});

@@ -85,6 +85,8 @@ export const FIELD_LABELS = {
   stock_rule: 'Si le stock manque',
   // Lot D
   availability: 'Disponibilité',
+  order: 'Ordre',
+  color: 'Couleur',
 };
 
 /** Valeurs techniques (statuts, périodes, types) */
