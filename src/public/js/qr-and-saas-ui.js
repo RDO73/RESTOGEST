@@ -675,7 +675,7 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
                               </div>
                               <div class="muted-text" style="font-size:12px;margin-top:4px;">
                                 ${(g.values || [])
-                .map((v) => `${esc(v.label)} (${Number(v.price_delta) > 0 ? '+ ' + fmtMoney(v.price_delta, cur) : 'compris'})`)
+                .map((v) => { const delta = Number(v.priceDelta ?? v.price_delta ?? 0); return `${esc(v.label)} (${delta > 0 ? '+ ' + fmtMoney(delta, cur) : 'compris'})`; })
                 .join(' • ')}
                               </div>
                             </div>
