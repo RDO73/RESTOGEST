@@ -8,6 +8,9 @@ import { skeletonHtml, reducedByDevice, reducedByUser, setReduceMotion } from '.
 // -------------------------------------------------------------
 // État local du module
 // -------------------------------------------------------------
+/** Accord simple : « 1 ticket », « 2 tickets ». */
+const pl = (n, one, many) => `${n} ${Number(n) > 1 ? many : one}`;
+
 function freshState(companyKey, tab = 'equipe') {
   return {
     overview: null,
@@ -138,7 +141,7 @@ export function renderOverview(state) {
         <div class="card kpi-card">
           <div class="kpi-label">Chiffre d’affaires du jour${totals.length > 1 ? ` (${esc(currencyLabel(cur))})` : ''}</div>
           <div class="kpi-value">${fmtMoney(t.todayRevenue, cur)}</div>
-          <div class="kpi-foot">${esc(t.todayTickets)} ticket(s) · ${establishments.length} établissement(s)</div>
+          <div class="kpi-foot">${esc(pl(t.todayTickets, 'ticket', 'tickets'))} · ${pl(establishments.length, 'établissement', 'établissements')}</div>
         </div>
         <div class="card kpi-card">
           <div class="kpi-label">30 derniers jours${totals.length > 1 ? ` (${esc(currencyLabel(cur))})` : ''}</div>
@@ -150,7 +153,7 @@ export function renderOverview(state) {
       <div class="card kpi-card">
         <div class="kpi-label">Équipe active</div>
         <div class="kpi-value">${establishments.reduce((a, e) => a + e.activeStaff, 0)}</div>
-        <div class="kpi-foot">${establishments.reduce((a, e) => a + e.openCashSessions, 0)} caisse(s) ouverte(s)</div>
+        <div class="kpi-foot">${pl(establishments.reduce((a, e) => a + e.openCashSessions, 0), 'caisse ouverte', 'caisses ouvertes')}</div>
       </div>
     </div>
 
@@ -261,7 +264,7 @@ export function renderFinance(state) {
       <div class="card" style="margin-bottom:12px;">
         <div class="section-head"><h3>${esc(r.name)}</h3></div>
         <div class="kpi-grid cc-kpis">
-          <div class="kpi-card"><div class="kpi-label">Chiffre d’affaires</div><div class="kpi-value">${fmtMoney(r.revenue, r.currency)}</div><div class="kpi-foot">${esc(r.tickets)} ticket(s) · panier moyen ${fmtMoney(r.averageBasket, r.currency)}</div></div>
+          <div class="kpi-card"><div class="kpi-label">Chiffre d’affaires</div><div class="kpi-value">${fmtMoney(r.revenue, r.currency)}</div><div class="kpi-foot">${esc(pl(r.tickets, 'ticket', 'tickets'))} · panier moyen ${fmtMoney(r.averageBasket, r.currency)}</div></div>
           <div class="kpi-card"><div class="kpi-label">Remboursements</div><div class="kpi-value">${fmtMoney(r.refunds, r.currency)}</div></div>
           <div class="kpi-card"><div class="kpi-label">Dépenses</div><div class="kpi-value">${fmtMoney(r.expenses, r.currency)}</div></div>
           <div class="kpi-card"><div class="kpi-label">Achats réceptionnés</div><div class="kpi-value">${fmtMoney(r.purchases, r.currency)}</div></div>

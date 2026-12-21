@@ -382,7 +382,7 @@ export function renderStaffModule(state) {
       <div class="card kpi-card">
         <div class="kpi-label">Membres de l'équipe</div>
         <div class="kpi-value">${staff.length}</div>
-        <div class="kpi-foot">${staff.filter((m) => m.isActive).length} actif(s) • ${staff.filter((m) => !m.isActive).length} suspendu(s)</div>
+        <div class="kpi-foot">${staff.filter((m) => m.isActive).length} ${staff.filter((m) => m.isActive).length > 1 ? 'actifs' : 'actif'} • ${staff.filter((m) => !m.isActive).length} ${staff.filter((m) => !m.isActive).length > 1 ? 'suspendus' : 'suspendu'}</div>
       </div>
       <div class="card kpi-card">
         <div class="kpi-label">Contrôle granulaire</div>
@@ -496,7 +496,7 @@ export function renderStaffModule(state) {
                         const isSelf = m.id === state.user?.id;
                         const permCount = m.permissions?.all
                           ? `Accès complet (${permDefs.length}/${permDefs.length})`
-                          : `${Object.values(m.permissions || {}).filter(Boolean).length} / ${permDefs.length} autorisation(s)`;
+                          : `${Object.values(m.permissions || {}).filter(Boolean).length} / ${permDefs.length} autorisations`;
                         return `<tr>
                           <td data-label="Employé">
                             <strong>${esc(m.fullName)}</strong> ${isSelf ? '<span class="status-pill status-info">Vous</span>' : ''}

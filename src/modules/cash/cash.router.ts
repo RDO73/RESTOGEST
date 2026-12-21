@@ -587,7 +587,7 @@ cashRouter.post('/sessions/:id/close', guard.perm('cash:write', { readOnly: 'all
       if (pendingCount > 0) {
         throw createHttpError(
           409,
-          `Impossible de clôturer la caisse : ${pendingCount} paiement(s) restent rattachés à des tickets en attente non finalisés (${pendingPayRes.rows[0]?.invoices || ''}). Finalisez ou retirez ces paiements avant de clôturer.`,
+          `Impossible de clôturer la caisse : ${pendingCount > 1 ? `${pendingCount} paiements restent rattachés` : '1 paiement reste rattaché'} à des tickets en attente non finalisés (${pendingPayRes.rows[0]?.invoices || ''}). Finalisez ou retirez ces paiements avant de clôturer.`,
           'PENDING_SALE_PAYMENTS'
         );
       }

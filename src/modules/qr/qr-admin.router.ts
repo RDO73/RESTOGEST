@@ -324,7 +324,7 @@ qrAdminRouter.post('/tables/batch', guard.perm('tables:write'), async (req, res,
       });
     });
 
-    res.status(201).json({ success: true, data: created, message: `${created.length} table(s) ajoutée(s)` });
+    res.status(201).json({ success: true, data: created, message: `${created.length} ${created.length > 1 ? 'tables ajoutées' : 'table ajoutée'}` });
   } catch (error) {
     next(error);
   }
@@ -535,7 +535,7 @@ qrAdminRouter.delete('/tables/:id', guard.perm('tables:write'), async (req, res,
         success: false,
         error: {
           code: 'TABLE_HAS_HISTORY',
-          message: `Suppression refusée : ${result.count} commande(s) sont rattachées à l'historique de cette table. Désactivez la table pour conserver l'intégrité de l'historique.`,
+          message: `Suppression refusée : ${Number(result.count) > 1 ? `${result.count} commandes sont rattachées` : '1 commande est rattachée'} à l'historique de cette table. Désactivez la table pour conserver l'intégrité de l'historique.`,
         },
       });
       return;

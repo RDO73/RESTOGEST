@@ -1927,7 +1927,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
           }
               </div>
               <div class="muted-text" style="font-size:12px;margin-bottom:10px;">
-                Jusqu'à <strong>${Number(plan.max_users) >= 999 ? 'Illimité' : (plan.max_users || 10)}</strong> utilisateurs • <strong>${Number(plan.max_tables) >= 999 ? 'Illimité' : (plan.max_tables || 50)}</strong> tables QR • <strong>${Number(plan.max_products) >= 9999 ? 'Illimité' : (plan.max_products || 500)}</strong> produits • <strong>${plan.max_locations || 1}</strong> site(s)
+                Jusqu'à <strong>${Number(plan.max_users) >= 999 ? 'Illimité' : (plan.max_users || 10)}</strong> utilisateurs • <strong>${Number(plan.max_tables) >= 999 ? 'Illimité' : (plan.max_tables || 50)}</strong> tables QR • <strong>${Number(plan.max_products) >= 9999 ? 'Illimité' : (plan.max_products || 500)}</strong> produits • <strong>${plan.max_locations || 1}</strong> ${Number(plan.max_locations || 1) > 1 ? 'sites' : 'site'}
               </div>
               ${(() => {
                 const overages = describePlanOverages(usage, plan);

@@ -1772,7 +1772,7 @@ function renderSvgTrendChart(series, cur, opts = {}) {
         .map((c, idx) => {
           const showDot = pts.length <= 10 || Number(c.revenue || 0) > 0;
           const showLbl = idx % labelStep === 0 || idx === coords.length - 1;
-          return `${showDot ? `<circle cx="${c.x}" cy="${c.y}" r="${pts.length <= 10 ? 3.5 : 2.6}" fill="#fff" stroke="${accent}" stroke-width="2"><title>${esc(c.label)} : ${esc(fmtMoney(c.revenue, cur))} (${c.tickets} ticket(s))</title></circle>` : ''}
+          return `${showDot ? `<circle cx="${c.x}" cy="${c.y}" r="${pts.length <= 10 ? 3.5 : 2.6}" fill="#fff" stroke="${accent}" stroke-width="2"><title>${esc(c.label)} : ${esc(fmtMoney(c.revenue, cur))} (${plural(Number(c.tickets) || 0, 'ticket', 'tickets')})</title></circle>` : ''}
             ${showLbl ? `<text x="${c.x}" y="${height - 6}" text-anchor="middle" fill="#64748b" font-size="10" font-family="inherit">${esc(c.label)}</text>` : ''}`;
         })
         .join('')}
@@ -1887,9 +1887,9 @@ function renderDashboard() {
   if (dm?.serviceBreakdown) {
     const sb = dm.serviceBreakdown;
     serviceBars = [
-      { label: 'Sur place', sub: `${sb.dine_in?.count || 0} ticket(s)`, value: sb.dine_in?.revenue === null ? null : Number(sb.dine_in?.revenue || 0), barValue: sb.dine_in?.revenue === null ? sb.dine_in?.count || 0 : undefined, color: '#ea580c' },
-      { label: 'À emporter', sub: `${sb.takeaway?.count || 0} ticket(s)`, value: sb.takeaway?.revenue === null ? null : Number(sb.takeaway?.revenue || 0), barValue: sb.takeaway?.revenue === null ? sb.takeaway?.count || 0 : undefined, color: '#0284c7' },
-      { label: 'Livraison', sub: `${sb.delivery?.count || 0} ticket(s)`, value: sb.delivery?.revenue === null ? null : Number(sb.delivery?.revenue || 0), barValue: sb.delivery?.revenue === null ? sb.delivery?.count || 0 : undefined, color: '#059669' },
+      { label: 'Sur place', sub: plural(Number(sb.dine_in?.count || 0), 'ticket', 'tickets'), value: sb.dine_in?.revenue === null ? null : Number(sb.dine_in?.revenue || 0), barValue: sb.dine_in?.revenue === null ? sb.dine_in?.count || 0 : undefined, color: '#ea580c' },
+      { label: 'À emporter', sub: plural(Number(sb.takeaway?.count || 0), 'ticket', 'tickets'), value: sb.takeaway?.revenue === null ? null : Number(sb.takeaway?.revenue || 0), barValue: sb.takeaway?.revenue === null ? sb.takeaway?.count || 0 : undefined, color: '#0284c7' },
+      { label: 'Livraison', sub: plural(Number(sb.delivery?.count || 0), 'ticket', 'tickets'), value: sb.delivery?.revenue === null ? null : Number(sb.delivery?.revenue || 0), barValue: sb.delivery?.revenue === null ? sb.delivery?.count || 0 : undefined, color: '#059669' },
     ].filter((r) => (r.value === null ? r.barValue > 0 : r.value > 0));
   } else {
     const serviceTotals = { dine_in: { total: 0, count: 0 }, takeaway: { total: 0, count: 0 }, delivery: { total: 0, count: 0 } };
@@ -1900,9 +1900,9 @@ function renderDashboard() {
       serviceTotals[key].count += 1;
     }
     serviceBars = [
-      { label: 'Sur place', sub: `${serviceTotals.dine_in.count} ticket(s)`, value: serviceTotals.dine_in.total, color: '#ea580c' },
-      { label: 'À emporter', sub: `${serviceTotals.takeaway.count} ticket(s)`, value: serviceTotals.takeaway.total, color: '#0284c7' },
-      { label: 'Livraison', sub: `${serviceTotals.delivery.count} ticket(s)`, value: serviceTotals.delivery.total, color: '#059669' },
+      { label: 'Sur place', sub: plural(Number(serviceTotals.dine_in.count), 'ticket', 'tickets'), value: serviceTotals.dine_in.total, color: '#ea580c' },
+      { label: 'À emporter', sub: plural(Number(serviceTotals.takeaway.count), 'ticket', 'tickets'), value: serviceTotals.takeaway.total, color: '#0284c7' },
+      { label: 'Livraison', sub: plural(Number(serviceTotals.delivery.count), 'ticket', 'tickets'), value: serviceTotals.delivery.total, color: '#059669' },
     ].filter((r) => r.value > 0);
   }
 
@@ -2049,7 +2049,7 @@ function renderDashboard() {
           </span>
         </div>
         <div class="kpi-value" ${onEnter('data-count')}>${state.alerts.length}</div>
-        <div class="kpi-foot">${state.invSummary?.out_of_stock_count || 0} rupture(s) critique(s)</div>
+        <div class="kpi-foot">${Number(state.invSummary?.out_of_stock_count || 0) > 0 ? plural(Number(state.invSummary.out_of_stock_count), 'rupture critique', 'ruptures critiques') : 'Aucune rupture'}</div>
       </div>
     </div>
 
@@ -5468,8 +5468,8 @@ function openStarterPacksModal() {
         await refreshAllData();
         showToast(
           failures.length > 0
-            ? `Pack appliqué : ${createdCount} ajouté(s), ${failures.length} erreur(s)`
-            : `Pack « ${pack.name} » ajouté : ${createdCount} produit(s) (${skippedCount} déjà présent(s))`,
+            ? `Pack appliqué : ${plural(createdCount, 'produit ajouté', 'produits ajoutés')}, ${plural(failures.length, 'erreur', 'erreurs')}`
+            : `Pack « ${pack.name} » ajouté : ${plural(createdCount, 'produit', 'produits')}${skippedCount ? ` (${plural(skippedCount, 'déjà présent', 'déjà présents')})` : ''}`,
           failures.length > 0 ? 'warning' : 'success'
         );
       } catch (err) {
@@ -7263,7 +7263,7 @@ function renderCash() {
             <div class="card kpi-card">
               <div class="kpi-label">Chiffre d'affaires Net</div>
               <div class="kpi-value">${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(z?.netSales || 0, cur))}</div>
-              <div class="kpi-foot">${z?.ticketsCount || 0} ticket(s) validé(s)</div>
+              <div class="kpi-foot">${plural(Number(z?.ticketsCount || 0), 'ticket validé', 'tickets validés')}</div>
             </div>
             <div class="card kpi-card">
               <div class="kpi-label">Total Encaissé</div>
