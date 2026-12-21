@@ -2445,8 +2445,9 @@ function fmtMovementTypeLabel(type) {
     loss: 'Perte / Casse',
     adjustment: 'Ajustement stock',
     production_in: 'Entrée production',
+    sale_reversal: "Retour d'annulation",
   };
-  return map[type] || type || '—';
+  return map[type] || (type ? 'Autre mouvement' : '—');
 }
 
 function fmtSourceTypeLabel(source) {
@@ -2455,8 +2456,9 @@ function fmtSourceTypeLabel(source) {
     purchase: 'Achat fournisseur',
     manual: 'Ajustement manuel',
     cancel: 'Annulation',
+    sale_cancellation: 'Annulation de vente',
   };
-  return map[source] || source || '—';
+  return map[source] || '—';
 }
 
 /**

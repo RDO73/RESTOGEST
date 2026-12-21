@@ -3,6 +3,11 @@ import { renderIllustratedEmptyState } from './illustrations.js';
 import { setPasswordVisibility } from './password-toggle.js';
 
 // Catalogue intégré de secours (garantit que la matrice des 14 domaines s'affiche toujours, même avant réponse réseau)
+/** Lot D (D5) : nom d'un droit en français (« catalog:write » → « Créer et modifier produits & catégories »). */
+export function permissionLabel(key) {
+  return FALLBACK_PERMISSIONS.find((p) => p.key === key)?.label || null;
+}
+
 const FALLBACK_PERMISSIONS = [
   { key: 'dashboard:read', label: 'Consulter le tableau de bord', group: '1. Tableau de bord' },
   { key: 'reports:read', label: 'Consulter les rapports & statistiques', group: '2. Rapports & statistiques' },

@@ -3,6 +3,7 @@
 // n'affiche que ce que l'API renvoie (portée, groupes, établissements).
 import { apiFetch, currencyLabel, esc, fmtDate, fmtMoney, fmtQty, roleLabel, showToast } from './api.js';
 import { fieldLabel, valueLabel } from './labels.js';
+import { permissionLabel } from './staff-ui.js';
 import { skeletonHtml, reducedByDevice, reducedByUser, setReduceMotion } from './motion.js';
 
 // -------------------------------------------------------------
@@ -360,8 +361,16 @@ function fmtDetail(obj) {
       let val = v;
       if ((typeof v === 'number' || (typeof v === 'string' && NUMERIC.test(v))) && MONEY_KEY.test(k) && !/pct|rate/i.test(k)) val = fmtMoney(v, detailCurrency);
       else if ((typeof v === 'number' || (typeof v === 'string' && NUMERIC.test(v))) && QTY_KEY.test(k)) val = fmtQty(v);
-      else if (Array.isArray(v)) val = (/role/i.test(k) ? v.map((x) => roleLabel(x)) : v).join(', ');
-      else if (v && typeof v === 'object') val = Object.keys(v).filter((x) => v[x] === true).join(', ') || JSON.stringify(v);
+      else if (Array.isArray(v)) val = (/role/i.test(k) ? v.map((x) => roleLabel(x)) : v.map((x) => (typeof x === 'string' ? permissionLabel(x) || valueLabel(x) : x))).join(', ');
+      else if (v && typeof v === 'object') {
+        // Lot D (D5) : jamais de données brutes : droits par leur nom, autres réglages « Nom : valeur ».
+        const entries = Object.entries(v);
+        if (entries.length && entries.every(([, x]) => typeof x === 'boolean')) {
+          val = entries.filter(([, x]) => x).map(([x]) => permissionLabel(x) || fieldLabel(x)).join(', ') || 'aucun';
+        } else {
+          val = entries.map(([x, y]) => `${fieldLabel(x)} : ${y === true ? 'oui' : y === false ? 'non' : y && typeof y === 'object' ? '…' : valueLabel(y)}`).join(', ') || '—';
+        }
+      }
       else if (/^role(_?code)?$/i.test(k) && ROLE_CODE_LABELS[v]) val = ROLE_CODE_LABELS[v];
       else if (/role_?name/i.test(k) && typeof v === 'string') val = roleLabel(v);
       else if (typeof v === 'string') val = valueLabel(v);

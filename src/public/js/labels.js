@@ -88,6 +88,71 @@ export const FIELD_LABELS = {
   available_quantity: 'Quantité disponible',
   order: 'Ordre',
   color: 'Couleur',
+  // Lot D (D5) : tous les champs qui peuvent apparaître dans l'Historique, en français simple
+  cancel_reason: "Motif d'annulation",
+  cancelled_at: 'Annulé le',
+  cancelled_by: 'Annulé par',
+  suspension_reason: 'Motif de la suspension',
+  rejection_reason: 'Motif du refus',
+  failure_reason: "Motif de l'échec",
+  refund_reason: 'Motif du remboursement',
+  revoked_reason: 'Motif du retrait',
+  quota_override_reason: 'Motif de la dérogation',
+  note: 'Note',
+  state: 'État',
+  source: 'Origine',
+  method: 'Moyen de paiement',
+  roles: 'Postes',
+  limits: 'Limites',
+  overrides: 'Droits personnalisés',
+  permission_overrides: 'Droits personnalisés',
+  total: 'Total',
+  price: 'Prix',
+  paid_amount: 'Montant payé',
+  gross_amount: 'Montant brut',
+  remaining_amount: 'Reste à payer',
+  expected_amount: 'Montant attendu',
+  actual_amount: 'Montant compté',
+  session_amount: 'Montant de la caisse',
+  subtotal_amount: 'Sous-total',
+  items_subtotal: 'Sous-total des articles',
+  discount: 'Remise',
+  discount_pct: 'Remise (%)',
+  discount_override: 'Remise accordée',
+  discount_over_cap: 'Remise au-delà du plafond',
+  cap: 'Plafond',
+  cap_pct: 'Plafond (%)',
+  price_delta: 'Supplément',
+  price_delta_snapshot: 'Supplément',
+  base_unit_price: 'Prix de base',
+  options_unit_price: 'Prix des options',
+  options_total: 'Total des options',
+  monthly_price: 'Prix mensuel',
+  quarterly_price: 'Prix trimestriel',
+  semiannual_price: 'Prix semestriel',
+  yearly_price: 'Prix annuel',
+  local_price: 'Prix local',
+  reference_price: 'Prix de référence',
+  subscription_price_snapshot: "Prix de l'abonnement",
+  last_payment_amount: 'Dernier paiement',
+  setup_fee_amount: 'Frais de mise en service',
+  provider_fee_amount: "Frais de l'opérateur",
+  net_expected_amount: 'Montant net attendu',
+  net_settled_amount: 'Montant net versé',
+  delivery_fee: 'Frais de livraison',
+  delivery_fee_amount: 'Frais de livraison',
+  refund_method: 'Moyen de remboursement',
+  is_unavailable: 'Indisponible',
+  sort_order: 'Ordre',
+  inventory_valuation: 'Valeur du stock',
+  customer_name: 'Nom du client',
+  customer_phone: 'Téléphone du client',
+  order_number: 'Numéro de commande',
+  receipt_number: 'Numéro de reçu',
+  change_due: 'Monnaie rendue',
+  total_tax: 'Total des taxes',
+  order_type: 'Type de commande',
+  table_code: 'Table',
 };
 
 /** Valeurs techniques (statuts, périodes, types) */
@@ -141,17 +206,77 @@ export const VALUE_LABELS = {
   // Portée
   establishment: 'Établissement',
   organization: 'Organisation',
+  // Lot D (D5) : commandes QR, tables, paiements d'abonnement, mouvements de stock, origine
+  accepted: 'Acceptée',
+  preparing: 'En préparation',
+  ready: 'Prête',
+  served: 'Servie',
+  bill_requested: 'Addition demandée',
+  paid: 'Payée',
+  unpaid: 'Non payée',
+  partial: 'Payée en partie',
+  occupied: 'Occupée',
+  inactive: 'Inactif',
+  failed: 'Échoué',
+  initiated: 'Commencé',
+  settled: 'Versé',
+  in_transit: 'En cours de versement',
+  processing_gateway: 'En cours de traitement',
+  recorded_accounting_only: 'Enregistré',
+  resolved: 'Résolu',
+  sale_reversal: "Retour d'annulation",
+  sale_cancellation: 'Annulation de vente',
+  dine_in: 'Sur place',
+  takeaway: 'À emporter',
+  delivery: 'Livraison',
+  pastry_shop: 'Pâtisserie',
+  trigger: 'Automatique',
+  system: 'Automatique',
+  other: 'Autre',
 };
 
-/** Nom de champ en français ; à défaut, la clé rendue lisible (« some_key » → « Some key »), jamais brute. */
+/** Lot D (D5) : mots anglais d'un nom de champ inconnu, traduits un à un (jamais d'anglais à l'écran). */
+const FIELD_WORDS = {
+  cancel: 'annulation', cancelled: 'annulé', canceled: 'annulé', reason: 'motif', price: 'prix', amount: 'montant',
+  total: 'total', subtotal: 'sous-total', discount: 'remise', paid: 'payé', unpaid: 'non payé', due: 'dû', balance: 'solde',
+  cost: 'coût', unit: 'unité', quantity: 'quantité', qty: 'quantité', count: 'nombre', name: 'nom', status: 'statut',
+  state: 'état', date: 'date', at: 'le', by: 'par', is: '', has: 'avec', max: 'maximum', min: 'minimum', pct: '(%)',
+  percent: '(%)', rate: 'taux', fee: 'frais', fees: 'frais', delivery: 'livraison', tax: 'taxe', net: 'net', gross: 'brut',
+  expected: 'attendu', actual: 'compté', opening: 'ouverture', closing: 'clôture', difference: 'écart', method: 'moyen',
+  payment: 'paiement', refund: 'remboursement', refunded: 'remboursé', note: 'note', notes: 'notes', type: 'type',
+  source: 'origine', reference: 'référence', active: 'actif', primary: 'principal', role: 'poste', roles: 'postes',
+  table: 'table', seats: 'places', zone: 'zone', order: 'commande', orders: 'commandes', customer: 'client', phone: 'téléphone',
+  email: 'e-mail', address: 'adresse', product: 'produit', products: 'produits', category: 'catégorie', stock: 'stock',
+  alert: 'alerte', rule: 'règle', supplier: 'fournisseur', purchase: 'achat', sale: 'vente', sales: 'ventes', ticket: 'ticket',
+  invoice: 'ticket', number: 'numéro', code: 'code', plan: 'formule', period: 'période', billing: 'facturation', currency: 'devise',
+  country: 'pays', local: 'local', base: 'de base', options: 'options', option: 'option', snapshot: '', override: 'dérogation',
+  overrides: 'dérogations', permissions: 'droits', permission: 'droit', limits: 'limites', cap: 'plafond', setup: 'mise en service',
+  provider: 'opérateur', settled: 'versé', last: 'dernier', remaining: 'reste', session: 'session', cash: 'espèces',
+  available: 'disponible', unavailable: 'indisponible', sort: 'ordre', color: 'couleur', description: 'description',
+  rejection: 'refus', failure: 'échec', suspension: 'suspension', revoked: 'retiré', quota: 'quota', items: 'articles',
+  item: 'article', label: 'nom', value: 'valeur', values: 'valeurs', group: 'groupe', required: 'obligatoire',
+  temporary: 'provisoire', was: '', self: 'soi', scope: 'portée', expires: 'expire', expired: 'expiré', start: 'début',
+  end: 'fin', starts: 'début', ends: 'fin', created: 'créé', updated: 'modifié', deleted: 'supprimé', user: 'utilisateur',
+  full: 'complet', first: 'premier', photo: 'photo', image: 'photo', url: 'lien', output: 'portions', dish: 'plat',
+  steps: 'étapes', ingredients: 'ingrédients', tracking: 'suivi', inventory: 'stock', valuation: 'valeur', delta: 'écart',
+  change: 'monnaie', tendered: 'reçu', sellable: 'à vendre', visible: 'visible', menu: 'menu', qr: 'QR', pin: 'PIN',
+};
+
+/** Nom de champ en français ; à défaut, ses mots traduits un à un (« cancel_reason » → « Motif annulation »), jamais en anglais. */
 export function fieldLabel(key) {
   if (FIELD_LABELS[key]) return FIELD_LABELS[key];
-  const words = String(key ?? '')
-    .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .replace(/_/g, ' ')
-    .trim()
+  const snake = String(key ?? '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .toLowerCase();
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : '';
+  if (FIELD_LABELS[snake]) return FIELD_LABELS[snake];
+  const parts = snake.split(/[_\s]+/).filter(Boolean);
+  // Ordre français : « cancel reason » → « motif annulation » (le mot principal anglais est à la fin).
+  const words = parts.map((w) => (Object.prototype.hasOwnProperty.call(FIELD_WORDS, w) ? FIELD_WORDS[w] : w)).filter(Boolean);
+  if (words.length > 1 && /^(motif|prix|montant|total|nombre|date|statut|frais|remise)$/.test(words[words.length - 1])) {
+    words.unshift(words.pop());
+  }
+  const text = words.join(' ').trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
 }
 
 /** Valeur technique en français (statut, période…), sinon la valeur telle quelle. */
