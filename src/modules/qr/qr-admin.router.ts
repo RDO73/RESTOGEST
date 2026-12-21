@@ -192,10 +192,23 @@ qrAdminRouter.get('/tables', guard.perm(['tables:read', 'qr_orders:read', 'catal
                   WHERE qo.status IN ('received', 'accepted', 'preparing', 'ready')
                     AND qo.closed_at IS NULL
                 )::INT AS active_orders_count,
+                -- Lot D (D5) : une commande déjà payée (elle-même ou son ticket validé en caisse)
+                -- ne compte plus dans le montant en cours ; la table attend seulement d'être libérée.
                 COALESCE(SUM(qo.total_amount) FILTER (
                   WHERE qo.status NOT IN ('rejected', 'cancelled')
                     AND qo.closed_at IS NULL
+                    AND NOT (qo.payment_status = 'paid' OR COALESCE(ls.status, '') = 'completed')
                 ), 0) AS session_amount,
+                COUNT(qo.id) FILTER (
+                  WHERE qo.status NOT IN ('rejected', 'cancelled')
+                    AND qo.closed_at IS NULL
+                    AND (qo.payment_status = 'paid' OR COALESCE(ls.status, '') = 'completed')
+                )::INT AS paid_open_orders_count,
+                COALESCE(SUM(qo.total_amount) FILTER (
+                  WHERE qo.status NOT IN ('rejected', 'cancelled')
+                    AND qo.closed_at IS NULL
+                    AND (qo.payment_status = 'paid' OR COALESCE(ls.status, '') = 'completed')
+                ), 0) AS paid_open_amount,
                 MAX(qo.created_at) AS last_order_at,
                 (
                   SELECT qo2.order_number
@@ -213,6 +226,7 @@ qrAdminRouter.get('/tables', guard.perm(['tables:read', 'qr_orders:read', 'catal
                 ) AS pending_requests_count
          FROM public.dining_tables dt
          LEFT JOIN public.qr_orders qo ON qo.table_id = dt.id AND qo.company_id = dt.company_id
+         LEFT JOIN public.sales ls ON ls.id = qo.linked_sale_id AND ls.company_id = qo.company_id
          WHERE dt.company_id = $1
          GROUP BY dt.id
          ORDER BY dt.table_type ASC, dt.code ASC`,
@@ -482,7 +496,15 @@ qrAdminRouter.post('/tables/:id/close-session', guard.perm(['tables:write', 'pos
         `UPDATE public.qr_orders
          SET closed_at = NOW()
          WHERE table_id = $1 AND company_id = $2 AND closed_at IS NULL
-           AND status IN ('served', 'rejected', 'cancelled')`,
+           AND (
+             status IN ('served', 'rejected', 'cancelled')
+             -- Lot D (D5) : une commande payée (elle-même ou son ticket validé en caisse) part avec la table
+             OR payment_status = 'paid'
+             OR EXISTS (
+               SELECT 1 FROM public.sales s
+               WHERE s.id = qr_orders.linked_sale_id AND s.company_id = qr_orders.company_id AND s.status = 'completed'
+             )
+           )`,
         [tableId, req.auth!.companyId]
       );
 

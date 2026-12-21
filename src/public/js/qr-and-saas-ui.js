@@ -322,7 +322,7 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
             <div class="card kpi-card">
               <div class="kpi-label">Montant en cours</div>
               <div class="kpi-value">${esc(fmtMoney(totalSessionAmount, cur))}</div>
-              <div class="kpi-foot">Commandes en cours sur les tables</div>
+              <div class="kpi-foot">Commandes pas encore payées</div>
             </div>
             <div class="card kpi-card">
               <div class="kpi-label">QR codes à imprimer</div>
@@ -358,10 +358,16 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
           const pendingReq = Number(t.pending_requests_count || 0);
           const sessionAmt = Number(t.session_amount || 0);
           const isOccupied = t.current_status !== 'free' || activeOrders > 0 || sessionAmt > 0;
-          const isBill = t.current_status === 'bill_requested';
+          // Lot D (D5) : toutes les commandes de la table sont payées (QR ou ticket validé en caisse) :
+          // la table attend seulement d'être libérée.
+          const paidOpen = Number(t.paid_open_orders_count || 0);
+          const isPaidToFree = t.is_active && paidOpen > 0 && sessionAmt === 0;
+          const isBill = t.current_status === 'bill_requested' && !isPaidToFree;
           const cardCls = !t.is_active
             ? 'is-closed'
-            : isBill
+            : isPaidToFree
+              ? 'is-paid'
+              : isBill
               ? 'is-bill'
               : isOccupied
                 ? 'is-occupied'
@@ -378,7 +384,7 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
             bill_requested: 'Addition demandée',
             closed: 'Clôturée',
           };
-          const statusLabel = !t.is_active ? 'Désactivée' : statusMap[t.current_status] || t.current_status;
+          const statusLabel = !t.is_active ? 'Désactivée' : isPaidToFree ? 'Payée, à libérer' : statusMap[t.current_status] || 'Occupée';
           const menuUrl = `${window.location.origin}/menu/${t.qr_token}`;
 
           return `
@@ -389,7 +395,7 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
                             <div class="table-card-title">${esc(t.name)} <span class="mono" style="font-size:11px;opacity:0.75;">(${esc(t.code)})</span></div>
                             <div class="table-card-zone">${esc(t.zone)} · ${t.seats} ${Number(t.seats) > 1 ? 'places' : 'place'}${t.table_type === 'takeaway_qr' ? ' · À emporter' : ''}</div>
                           </div>
-                          <span class="status-pill ${!t.is_active ? 'status-closed' : isOccupied ? 'status-pending' : 'status-open'}">${esc(statusLabel)}</span>
+                          <span class="status-pill ${!t.is_active ? 'status-closed' : isPaidToFree ? 'status-paid-free' : isOccupied ? 'status-pending' : 'status-open'}">${esc(statusLabel)}</span>
                         </div>
 
                         ${pendingReq > 0
@@ -402,7 +408,7 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
                         <div style="margin-top:10px;">
                           <div class="table-card-amount">${esc(fmtMoney(sessionAmt, cur))}</div>
                           <div class="muted-text" style="font-size:11px;">
-                            ${activeOrders === 0 ? 'Aucune commande en cours' : activeOrders > 1 ? `${activeOrders} commandes en cours` : '1 commande en cours'}${t.last_order_number ? ` · Dernière : ${esc(t.last_order_number)}` : ''}
+                            ${isPaidToFree ? `Déjà payé : ${esc(fmtMoney(Number(t.paid_open_amount || 0), cur))}` : activeOrders === 0 ? 'Aucune commande en cours' : activeOrders > 1 ? `${activeOrders} commandes en cours` : '1 commande en cours'}${t.last_order_number ? ` · Dernière : ${esc(t.last_order_number)}` : ''}
                           </div>
                         </div>
                       </div>

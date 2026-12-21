@@ -1429,6 +1429,12 @@ tbody tr:hover {
   border-top: 4px solid var(--info);
   background: linear-gradient(180deg, #ffffff 0%, #f0f9ff 100%);
 }
+/* Lot D (D5) : table payée qui attend d'être libérée */
+.table-card.is-paid {
+  border-top: 4px solid var(--success);
+  background: linear-gradient(180deg, #ffffff 0%, #ecfdf5 100%);
+}
+.status-pill.status-paid-free { background: var(--success-bg); color: var(--success); }
 
 .table-card-head {
   display: flex;
