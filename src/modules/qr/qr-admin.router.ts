@@ -1155,7 +1155,7 @@ qrAdminRouter.post('/orders/:id/status', guard.perm('qr_orders:write'), async (r
       const order = ordRes.rows[0];
 
       if (order.status === 'rejected' || order.status === 'cancelled') {
-        throw createHttpError(409, `Cette commande est déjà au statut ${order.status}`, 'INVALID_ORDER_STATUS');
+        throw createHttpError(409, `Cette commande est déjà ${order.status === 'rejected' ? 'refusée' : 'annulée'}.`, 'INVALID_ORDER_STATUS');
       }
 
       let linkedSaleId: string | null = order.linked_sale_id;
@@ -1180,7 +1180,7 @@ qrAdminRouter.post('/orders/:id/status', guard.perm('qr_orders:write'), async (r
         if (sCheck.rows[0]?.status && sCheck.rows[0].status !== 'cancelled') {
           await client.query(`SELECT public.cancel_sale($1::UUID, $2::TEXT)`, [
             linkedSaleId,
-            data.reason || `Commande QR ${data.status}`,
+            data.reason || (data.status === 'rejected' ? 'Commande QR refusée' : 'Commande QR annulée'),
           ]);
           if (sCheck.rows[0].status === 'completed') {
             nextPaymentStatus = 'refunded';
