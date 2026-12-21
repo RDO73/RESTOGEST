@@ -1,3 +1,6 @@
+import { assertProductSellable } from '../shared/availability.js';
+import { auditQuantityExhausted } from '../catalog/catalog-audit.js';
+import { auditActorOf } from '../../db/audit-context.js';
 import { unitFor } from '../shared/units.js';
 import { guard } from '../../auth/guard.js';
 import { Router } from 'express';
@@ -826,6 +829,7 @@ salesRouter.post('/express', guard.perm(['pos:pay', 'cash:write']), async (req, 
     }
 
     const idemKey = data.idempotencyKey || null;
+    const exhausted = new Map<string, string>();
 
     const result = await withTenantContext(req.auth!, async (client) => {
       if (idemKey) {
@@ -907,6 +911,9 @@ salesRouter.post('/express', guard.perm(['pos:pay', 'cash:write']), async (req, 
             'INVALID_POS_PRODUCT_TYPE'
           );
         }
+        // Lot D (D4) : « Indisponible » / quantité disponible (verrou par produit, reste recalculé).
+        const left = await assertProductSellable(client, req.auth!.companyId, item.productId, item.quantity);
+        if (left === 0) exhausted.set(item.productId, prod.name);
         const unitPrice = resolveLineUnitPrice(req.auth, prod, item.unitPrice);
         const subtotal = roundMoney(item.quantity * unitPrice);
         await client.query(
@@ -925,6 +932,9 @@ salesRouter.post('/express', guard.perm(['pos:pay', 'cash:write']), async (req, 
       });
       return { ...completed, idempotentReplay: false };
     });
+    if (exhausted.size > 0) {
+      await auditQuantityExhausted(req.auth!.companyId, auditActorOf(req as any), [...exhausted].map(([id, name]) => ({ id, name })));
+    }
 
     res.status(result.idempotentReplay ? 200 : 201).json({
       success: true,
@@ -1020,10 +1030,12 @@ salesRouter.post('/:id/items', guard.perm('pos:write'), async (req, res, next) =
       notes: z.string().optional(),
     });
     const data = schema.parse(req.body);
+    let exhaustedName: string | null = null;
 
     const item = await withTenantContext(req.auth!, async (client) => {
       const prod = await client.query(
-        `SELECT name, selling_price, is_active, product_type FROM public.products WHERE id = $1`,
+        `SELECT name, selling_price, is_active, product_type
+         FROM public.products WHERE id = $1`,
         [data.productId]
       );
       if (prod.rows.length === 0) {
@@ -1043,6 +1055,9 @@ salesRouter.post('/:id/items', guard.perm('pos:write'), async (req, res, next) =
           'INVALID_POS_PRODUCT_TYPE'
         );
       }
+      // Lot D (D4) : « Indisponible » / quantité disponible (verrou par produit, reste recalculé).
+      const left = await assertProductSellable(client, req.auth!.companyId, data.productId, data.quantity);
+      if (left === 0) exhaustedName = prod.rows[0].name;
 
       const price = resolveLineUnitPrice(req.auth, prod.rows[0], data.unitPrice);
 
@@ -1064,6 +1079,9 @@ salesRouter.post('/:id/items', guard.perm('pos:write'), async (req, res, next) =
       );
       return result.rows[0];
     });
+    if (exhaustedName) {
+      await auditQuantityExhausted(req.auth!.companyId, auditActorOf(req as any), [{ id: data.productId, name: exhaustedName }]);
+    }
 
     res.status(201).json({ success: true, data: item });
   } catch (error) {
@@ -1080,12 +1098,26 @@ salesRouter.put('/:id/items/:itemId', guard.perm('pos:write'), async (req, res, 
     const data = z
       .object({ quantity: z.number().positive({ message: 'La quantité doit être strictement positive' }) })
       .parse(req.body);
+    let exhaustedItem: { id: string; name: string } | null = null;
 
     const item = await withTenantContext(req.auth!, async (client) => {
       const sale = await client.query(`SELECT status FROM public.sales WHERE id = $1 FOR UPDATE`, [saleId]);
       if (sale.rows.length === 0) return null;
       if (sale.rows[0].status !== 'pending') {
         throw createHttpError(409, 'Cette vente n’est plus modifiable.', 'SALE_NOT_PENDING');
+      }
+      // Lot D (D4) : une quantité augmentée doit tenir dans la quantité disponible du produit.
+      const cur = await client.query(
+        `SELECT si.product_id, si.quantity, p.name FROM public.sale_items si
+         JOIN public.products p ON p.id = si.product_id AND p.company_id = si.company_id
+         WHERE si.id = $1 AND si.sale_id = $2`,
+        [itemId, saleId]
+      );
+      if (cur.rows.length === 0) return null;
+      const increase = Math.round((data.quantity - Number(cur.rows[0].quantity)) * 1000) / 1000;
+      if (increase > 0) {
+        const left = await assertProductSellable(client, req.auth!.companyId, cur.rows[0].product_id, increase);
+        if (left === 0) exhaustedItem = { id: cur.rows[0].product_id, name: cur.rows[0].name };
       }
       const result = await client.query(
         `UPDATE public.sale_items
@@ -1111,6 +1143,7 @@ salesRouter.put('/:id/items/:itemId', guard.perm('pos:write'), async (req, res, 
       res.status(404).json({ success: false, error: 'Ligne d\'article introuvable' });
       return;
     }
+    if (exhaustedItem) await auditQuantityExhausted(req.auth!.companyId, auditActorOf(req as any), [exhaustedItem]);
     res.json({ success: true, data: item });
   } catch (error) {
     next(error);

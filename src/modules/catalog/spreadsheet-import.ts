@@ -341,10 +341,10 @@ function normalizeHeader(h: string): string {
 function resolveProductType(raw: string | undefined): CatalogProductType | null {
   if (!raw || !raw.trim()) return 'finished_good';
   const v = normalizeHeader(raw);
-  if (['finished_good', 'produit_fini', 'vente', 'plat', 'produit', 'boisson', 'patisserie'].includes(v)) {
+  if (['finished_good', 'produit_fini', 'produit_a_vendre', 'a_vendre', 'vente', 'plat', 'produit', 'boisson', 'patisserie'].includes(v)) {
     return 'finished_good';
   }
-  if (['raw_material', 'matiere_premiere', 'ingredient', 'intrant', 'matiere'].includes(v)) {
+  if (['raw_material', 'matiere_premiere', 'matieres_premieres', 'ingredient', 'intrant', 'matiere'].includes(v)) {
     return 'raw_material';
   }
   if (['semi_finished', 'semi_fini', 'preparation', 'preparation_intermediaire'].includes(v)) {
@@ -361,9 +361,9 @@ function resolveTrackingMode(raw: string | undefined, productType: CatalogProduc
     return productType === 'raw_material' || productType === 'semi_finished' ? 'direct' : 'none';
   }
   const v = normalizeHeader(raw);
-  if (['direct', 'stock', 'stock_direct'].includes(v)) return 'direct';
-  if (['recipe_on_sale', 'recette', 'fiche_technique', 'recipe'].includes(v)) return 'recipe_on_sale';
-  if (['none', 'aucun', 'sans', 'sans_suivi'].includes(v)) return 'none';
+  if (['direct', 'stock', 'stock_direct', 'oui'].includes(v)) return 'direct';
+  if (['recipe_on_sale', 'recette', 'fiche_technique', 'recipe', 'par_fiche_recette', 'par_recette', 'selon_recette', 'fiche_recette'].includes(v)) return 'recipe_on_sale';
+  if (['none', 'aucun', 'sans', 'sans_suivi', 'sans_suivi_stock', 'sans_suivi_de_stock', 'pas_de_suivi', 'non'].includes(v)) return 'none';
   return null;
 }
 
@@ -416,12 +416,13 @@ export function parseCatalogSpreadsheet(params: {
   const idx = {
     name: findCol(['nom', 'name', 'produit', 'libelle', 'article', 'designation']),
     category: findCol(['categorie', 'category', 'famille']),
+    // Lot D (D4) : en-têtes en français du modèle (« Prix de vente », « Coût d'achat »…) ; anciens noms toujours lus.
     type: findCol(['type', 'product_type', 'type_produit', 'nature']),
     price: findCol(['prix', 'prix_vente', 'prix_de_vente', 'price', 'selling_price', 'tarif']),
-    cost: findCol(['cout', 'cout_unitaire', 'pmp', 'cost', 'cost_price', 'prix_achat']),
+    cost: findCol(['cout', 'cout_unitaire', 'pmp', 'cost', 'cost_price', 'prix_achat', 'prix_d_achat', 'cout_d_achat', 'cout_achat']),
     unit: findCol(['unite', 'unit', 'conditionnement']),
-    tracking: findCol(['suivi', 'tracking', 'inventory_tracking', 'suivi_stock']),
-    alert: findCol(['seuil', 'seuil_alerte', 'alerte', 'min_stock_alert']),
+    tracking: findCol(['suivi', 'tracking', 'inventory_tracking', 'suivi_stock', 'suivi_du_stock']),
+    alert: findCol(['seuil', 'seuil_alerte', 'seuil_d_alerte', 'alerte', 'min_stock_alert']),
     description: findCol(['description', 'details', 'notes']),
   };
 
@@ -432,7 +433,7 @@ export function parseCatalogSpreadsheet(params: {
       errors: [
         {
           lineNumber: 1,
-          message: 'Colonne obligatoire « nom » absente de la ligne d’en-tête (attendu : nom, categorie, type, prix, cout, unite, suivi).',
+          message: 'Colonne obligatoire « Nom » absente de la première ligne. Utilisez le modèle : Nom, Catégorie, Type, Prix de vente, Coût d’achat, Unité, Suivi du stock, Seuil d’alerte, Description.',
         },
       ],
     };
@@ -445,7 +446,7 @@ export function parseCatalogSpreadsheet(params: {
       errors: [
         {
           lineNumber: 1,
-          message: 'Colonne « prix » (ou « cout ») absente de l’en-tête. Vérifiez les colonnes de votre fichier.',
+          message: 'Colonne « Prix de vente » (ou « Coût d’achat ») absente de la première ligne. Vérifiez les colonnes de votre fichier.',
         },
       ],
     };
@@ -481,7 +482,7 @@ export function parseCatalogSpreadsheet(params: {
       errors.push({
         lineNumber,
         productName: name,
-        message: `Ligne ${lineNumber} (${name}) : type « ${cols[idx.type]} » invalide (valeurs acceptées : finished_good, raw_material, semi_finished, service).`,
+        message: `Ligne ${lineNumber} (${name}) : type « ${cols[idx.type]} » invalide (valeurs acceptées : Produit à vendre, Matière première, Préparation intermédiaire, Service).`,
       });
       continue;
     }
@@ -491,7 +492,7 @@ export function parseCatalogSpreadsheet(params: {
       errors.push({
         lineNumber,
         productName: name,
-        message: `Ligne ${lineNumber} (${name}) : mode de suivi « ${cols[idx.tracking]} » invalide (valeurs acceptées : direct, recipe_on_sale, none).`,
+        message: `Ligne ${lineNumber} (${name}) : mode de suivi « ${cols[idx.tracking]} » invalide (valeurs acceptées : Stock direct, Par fiche recette, Sans suivi stock).`,
       });
       continue;
     }
@@ -500,7 +501,7 @@ export function parseCatalogSpreadsheet(params: {
       errors.push({
         lineNumber,
         productName: name,
-        message: `Ligne ${lineNumber} (${name}) : un service ne peut pas avoir de suivi de stock physique (utilisez suivi = none).`,
+        message: `Ligne ${lineNumber} (${name}) : un service n’a pas de stock (mettez « Sans suivi stock »).`,
       });
       continue;
     }
@@ -510,7 +511,7 @@ export function parseCatalogSpreadsheet(params: {
       errors.push({
         lineNumber,
         productName: name,
-        message: `Ligne ${lineNumber} (${name}) : prix de vente « ${idx.price >= 0 ? cols[idx.price] : ''} » invalide (doit être un nombre >= 0).`,
+        message: `Ligne ${lineNumber} (${name}) : prix de vente « ${idx.price >= 0 ? cols[idx.price] : ''} » invalide (mettez un nombre, 0 ou plus).`,
       });
       continue;
     }
@@ -519,7 +520,7 @@ export function parseCatalogSpreadsheet(params: {
       errors.push({
         lineNumber,
         productName: name,
-        message: `Ligne ${lineNumber} (${name}) : un produit vendable (${productType}) doit avoir un prix de vente strictement supérieur à 0.`,
+        message: `Ligne ${lineNumber} (${name}) : un ${productType === 'service' ? 'service' : 'produit à vendre'} doit avoir un prix de vente supérieur à 0.`,
       });
       continue;
     }
@@ -529,7 +530,7 @@ export function parseCatalogSpreadsheet(params: {
       errors.push({
         lineNumber,
         productName: name,
-        message: `Ligne ${lineNumber} (${name}) : coût unitaire « ${idx.cost >= 0 ? cols[idx.cost] : ''} » invalide (doit être un nombre >= 0).`,
+        message: `Ligne ${lineNumber} (${name}) : coût d’achat « ${idx.cost >= 0 ? cols[idx.cost] : ''} » invalide (mettez un nombre, 0 ou plus).`,
       });
       continue;
     }
@@ -539,7 +540,7 @@ export function parseCatalogSpreadsheet(params: {
       errors.push({
         lineNumber,
         productName: name,
-        message: `Ligne ${lineNumber} (${name}) : seuil d’alerte « ${idx.alert >= 0 ? cols[idx.alert] : ''} » invalide (doit être un nombre >= 0).`,
+        message: `Ligne ${lineNumber} (${name}) : seuil d’alerte « ${idx.alert >= 0 ? cols[idx.alert] : ''} » invalide (mettez un nombre, 0 ou plus).`,
       });
       continue;
     }
@@ -712,48 +713,48 @@ export function buildXlsxFromRows(rows: Array<Array<string | number>>): Buffer {
 export function getCatalogSampleRows(currency = 'XOF'): Array<Array<string | number>> {
   const isGnf = String(currency).toUpperCase() === 'GNF';
   return [
-    ['nom', 'categorie', 'type', 'prix', 'cout', 'unite', 'suivi', 'seuil_alerte', 'description'],
+    ['Nom', 'Catégorie', 'Type', 'Prix de vente', 'Coût d’achat', 'Unité', 'Suivi du stock', 'Seuil d’alerte', 'Description'],
     [
       'Thiéboudienne Rouge',
       'Plats Principaux',
-      'finished_good',
+      'Produit à vendre',
       isGnf ? 55000 : 3500,
       isGnf ? 22000 : 1400,
       'plat',
-      'none',
+      'Sans suivi stock',
       5,
       'Riz au poisson traditionnel et légumes du jour',
     ],
     [
       'Jus de Bissap 50cl',
       'Boissons',
-      'finished_good',
+      'Produit à vendre',
       isGnf ? 15000 : 1000,
       isGnf ? 5000 : 350,
       'bouteille',
-      'direct',
+      'Stock direct',
       10,
       'Jus naturel aux fleurs d’hibiscus fraîches',
     ],
     [
       'Farine Pâtissière T55',
       'Matières Premières',
-      'raw_material',
+      'Matière première',
       0,
       isGnf ? 12000 : 750,
       'kg',
-      'direct',
+      'Stock direct',
       15,
       'Ingrédient boulangerie — non affiché en caisse ni sur le menu QR',
     ],
     [
       'Pâte Feuilletée Maison',
       'Préparations',
-      'semi_finished',
+      'Préparation intermédiaire',
       0,
       isGnf ? 28000 : 1800,
       'kg',
-      'direct',
+      'Stock direct',
       4,
       'Préparation intermédiaire laboratoire',
     ],

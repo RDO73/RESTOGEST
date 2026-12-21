@@ -17,7 +17,9 @@ import {
   buildCatalogTemplateXlsx,
   parseCatalogSpreadsheet,
 } from './spreadsheet-import.js';
-import { canSeeCostData, maskCostFields } from '../../auth/permissions.js';
+import { canSeeCostData, hasPermission, maskCostFields } from '../../auth/permissions.js';
+import { createPlannedIngredients, planRecipeIngredients, type RecipeIngredientInput } from './recipe-ingredients.js';
+import { availabilityColumnsSql, availabilityFields, formatQuantityFr } from '../shared/availability.js';
 
 const PRODUCT_COST_FIELDS = ['cost_price'];
 const COST_NOT_ALLOWED_MESSAGE =
@@ -37,12 +39,12 @@ catalogRouter.get('/categories', guard.perm(['catalog:read', 'recipes:read']), a
   try {
     const categories = await withTenantContext(req.auth!, async (client) => {
       const result = await client.query(
-        `SELECT c.id, c.name, c.description, c.color, c.created_at,
+        `SELECT c.id, c.name, c.description, c.color, c.sort_order, c.created_at,
                 COUNT(p.id)::INT AS products_count
          FROM public.categories c
          LEFT JOIN public.products p ON p.category_id = c.id AND p.is_active = TRUE
          GROUP BY c.id
-         ORDER BY c.name ASC`
+         ORDER BY c.sort_order ASC, c.name ASC`
       );
       return result.rows;
     });
@@ -72,7 +74,8 @@ catalogRouter.post('/categories', guard.perm('catalog:write'), async (req, res, 
     const schema = z.object({
       name: z.string().trim().min(1).max(100),
       description: z.string().max(400).optional().nullable(),
-      color: z.string().max(20).optional().nullable(),
+      // Lot D (D4) : couleur choisie dans la palette (#RRGGBB) ; vide = couleur automatique
+      color: z.string().trim().regex(/^(#[0-9a-fA-F]{6})?$/, 'Couleur invalide.').optional().nullable(),
     });
     const data = schema.parse(req.body);
 
@@ -80,9 +83,13 @@ catalogRouter.post('/categories', guard.perm('catalog:write'), async (req, res, 
       const twin = await findCategoryNamed(client, data.name, null);
       if (twin) return { twin };
       const result = await client.query(
-        `INSERT INTO public.categories (company_id, name, description, color)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id, name, description, color, created_at`,
+        // Lot D (D4) : tant que le restaurant n'a pas rangé ses catégories, ordre alphabétique (0) ;
+        // ensuite, une nouvelle catégorie se place à la fin.
+        `INSERT INTO public.categories (company_id, name, description, color, sort_order)
+         VALUES ($1, $2, $3, $4,
+                 (SELECT CASE WHEN COALESCE(MAX(sort_order), 0) > 0 THEN MAX(sort_order) + 1 ELSE 0 END
+                  FROM public.categories WHERE company_id = $1))
+         RETURNING id, name, description, color, sort_order, created_at`,
         [req.auth!.companyId, data.name, data.description || null, data.color || null]
       );
       return result.rows[0];
@@ -99,13 +106,48 @@ catalogRouter.post('/categories', guard.perm('catalog:write'), async (req, res, 
   }
 });
 
+// Lot D (D4) : ordre d'affichage des catégories (caisse, menu QR, catalogue). La liste reçue doit
+// contenir exactement les catégories du restaurant ; l'ordre est enregistré 1, 2, 3…
+catalogRouter.put('/categories/order', guard.perm('catalog:write'), async (req, res, next) => {
+  try {
+    const { ids } = z.object({ ids: z.array(z.string().uuid()).min(1).max(500) }).parse(req.body);
+    const result = await withTenantContext(req.auth!, async (client) => {
+      const cur = await client.query(`SELECT id, name, sort_order FROM public.categories ORDER BY sort_order ASC, name ASC`);
+      const known = new Set(cur.rows.map((r: any) => String(r.id)));
+      const sent = new Set(ids);
+      if (sent.size !== ids.length || sent.size !== known.size || ids.some((id) => !known.has(id))) return { mismatch: true };
+      const nameOf = new Map(cur.rows.map((r: any) => [String(r.id), String(r.name)]));
+      for (let i = 0; i < ids.length; i += 1) {
+        await client.query(`UPDATE public.categories SET sort_order = $2 WHERE id = $1`, [ids[i], i + 1]);
+      }
+      return {
+        before: cur.rows.map((r: any) => String(r.name)).join(', '),
+        after: ids.map((id) => nameOf.get(id)).join(', '),
+      };
+    });
+    if ((result as any).mismatch) {
+      res.status(409).json({
+        success: false,
+        error: { code: 'CATEGORY_LIST_CHANGED', message: 'La liste des catégories a changé entre-temps. Rechargez la page puis recommencez.' },
+      });
+      return;
+    }
+    const { before, after } = result as { before: string; after: string };
+    if (before !== after) await writeCatalogAudit(req, 'catalog.categories_reordered', 'categories', null, { order: before }, { order: after });
+    res.json({ success: true, message: 'Ordre des catégories enregistré' });
+  } catch (error) {
+    next(error);
+  }
+});
+
 catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, res, next) => {
   try {
     const categoryId = z.string().uuid().parse(req.params.id);
     const schema = z.object({
       name: z.string().trim().min(1).max(100).optional(),
       description: z.string().max(400).optional().nullable(),
-      color: z.string().max(20).optional().nullable(),
+      // Lot D (D4) : couleur choisie dans la palette (#RRGGBB) ; vide = couleur automatique
+      color: z.string().trim().regex(/^(#[0-9a-fA-F]{6})?$/, 'Couleur invalide.').optional().nullable(),
     });
     const data = schema.parse(req.body);
 
@@ -124,7 +166,7 @@ catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, re
         `UPDATE public.categories
          SET name = $2, description = $3, color = $4
          WHERE id = $1
-         RETURNING id, name, description, color, created_at`,
+         RETURNING id, name, description, color, sort_order, created_at`,
         [
           categoryId,
           data.name !== undefined ? data.name : cur.name,
@@ -132,7 +174,7 @@ catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, re
           data.color !== undefined ? data.color : cur.color,
         ]
       );
-      return { ...result.rows[0], __prev: { name: cur.name, description: cur.description } };
+      return { ...result.rows[0], __prev: { name: cur.name, description: cur.description, color: cur.color } };
     });
 
     if (!updated) {
@@ -144,7 +186,7 @@ catalogRouter.put('/categories/:id', guard.perm('catalog:write'), async (req, re
       return;
     }
     const { __prev: prevCat, ...categoryRow } = updated as any;
-    const catDiff = changedFields(prevCat || {}, categoryRow, ['name', 'description']);
+    const catDiff = changedFields(prevCat || {}, categoryRow, ['name', 'description', 'color']);
     if (catDiff) await writeCatalogAudit(req, 'catalog.category_updated', 'categories', categoryId, catDiff.before, catDiff.after);
 
     res.json({ success: true, message: 'Catégorie mise à jour', data: categoryRow });
@@ -224,14 +266,36 @@ catalogRouter.get('/products', guard.perm(['catalog:read', 'recipes:read']), asy
                 p.name, p.sku, p.product_type, p.unit, p.selling_price, p.cost_price,
                 p.inventory_tracking, p.min_stock_alert, p.is_active,
                 p.image_url, p.description,
-                COALESCE(sl.current_quantity, 0) as current_stock
+                COALESCE(sl.current_quantity, 0) as current_stock,
+                c.sort_order AS category_sort_order,
+                -- Lot D (D4) : « Indisponible » et quantité disponible (reste calculé d'après les ventes).
+                ${availabilityColumnsSql('p')},
+                -- Lot D (D4) : portions faisables d'un plat « par recette », d'après le stock des ingrédients
+                -- de sa fiche active (même calcul que le catalogue) ; NULL si un ingrédient n'a pas de stock suivi.
+                CASE WHEN p.inventory_tracking = 'recipe_on_sale' THEN (
+                  SELECT CASE
+                           WHEN COUNT(ri.id) = 0 THEN NULL
+                           WHEN BOOL_OR(ing.inventory_tracking <> 'direct' OR ri.quantity_required <= 0) THEN NULL
+                           ELSE LEAST(FLOOR(MIN(
+                                  GREATEST(COALESCE(isl.current_quantity, 0), 0)
+                                  * (CASE WHEN r.output_quantity > 0 THEN r.output_quantity ELSE 1 END)
+                                  / NULLIF(ri.quantity_required, 0)) + 0.000000001), 1000000000)::INT
+                         END
+                  FROM public.recipes r
+                  JOIN public.recipe_ingredients ri ON ri.recipe_id = r.id
+                  JOIN public.products ing ON ing.id = ri.ingredient_id
+                  LEFT JOIN public.stock_levels isl ON isl.product_id = ing.id
+                  WHERE r.finished_product_id = p.id AND r.is_active = TRUE
+                  GROUP BY r.id
+                  LIMIT 1
+                ) END AS feasible_portions
          FROM public.products p
          LEFT JOIN public.categories c ON c.id = p.category_id
          LEFT JOIN public.stock_levels sl ON sl.product_id = p.id
          ${whereSql}
          ORDER BY p.name ASC`
       );
-      return result.rows;
+      return result.rows.map((row: any) => ({ ...row, ...availabilityFields(row) }));
     });
     const showCost = canSeeCostData(req.auth);
     res.json({ success: true, data: showCost ? products : products.map((p: any) => maskCostFields(p, PRODUCT_COST_FIELDS)) });
@@ -459,6 +523,105 @@ catalogRouter.put('/products/:id', guard.perm('catalog:write'), async (req, res,
   }
 });
 
+// Lot D (D4) : « Indisponible » et « Quantité disponible ». Propriétaire ou gérant (droit catalogue).
+//  - unavailable: true  → « Indisponible » jusqu'à « Remettre en vente » (jamais de retour automatique) ;
+//  - unavailable: false → « Remettre en vente » ; si la quantité disponible était épuisée, elle est effacée
+//    (le produit se vend normalement) ;
+//  - availableQuantity: nombre → le reste repart de ce nombre (ventes comptées à partir de maintenant) ;
+//    null → nombre effacé, vente normale.
+// Ne touche ni au stock, ni aux prix, ni aux ventes déjà faites. Chaque changement va dans l'historique.
+catalogRouter.put('/products/:id/availability', guard.perm('catalog:write'), async (req, res, next) => {
+  try {
+    const productId = z.string().uuid().parse(req.params.id);
+    const body = z
+      .object({
+        unavailable: z.boolean().optional(),
+        availableQuantity: z
+          .number({ invalid_type_error: 'Écrivez un nombre, par exemple 15.' })
+          .min(0, { message: 'La quantité disponible ne peut pas être négative.' })
+          .max(1_000_000, { message: 'Quantité disponible trop grande.' })
+          .nullable()
+          .optional(),
+      })
+      .refine((b) => b.unavailable !== undefined || b.availableQuantity !== undefined, {
+        message: 'Rien à changer.',
+      })
+      .parse(req.body);
+    const describe = (r: any) => {
+      const f = availabilityFields(r);
+      const availability = f.is_unavailable_manual
+        ? 'Indisponible'
+        : f.is_unavailable
+          ? 'Indisponible (quantité disponible épuisée)'
+          : 'En vente';
+      return { availability, available_quantity: f.available_remaining };
+    };
+    const result = await withTenantContext(req.auth!, async (client) => {
+      const read = async () =>
+        (await client.query(
+          `SELECT p.id, p.name, p.product_type, ${availabilityColumnsSql('p')}
+           FROM public.products p WHERE p.id = $1`,
+          [productId]
+        )).rows[0];
+      const cur = await read();
+      if (!cur) return null;
+      if (!['finished_good', 'service'].includes(cur.product_type)) return { notSellable: true, name: cur.name };
+      const before = describe(cur);
+      const curFields = availabilityFields(cur);
+      const sets: string[] = [];
+      const values: any[] = [productId];
+      if (body.unavailable !== undefined) {
+        values.push(body.unavailable);
+        sets.push(`is_unavailable = $${values.length}`);
+      }
+      if (body.availableQuantity !== undefined) {
+        if (body.availableQuantity === null) {
+          sets.push('available_quantity = NULL', 'available_quantity_set_at = NULL');
+        } else {
+          values.push(Math.round(body.availableQuantity * 1000) / 1000);
+          sets.push(`available_quantity = $${values.length}`, 'available_quantity_set_at = NOW()');
+        }
+      } else if (body.unavailable === false && curFields.available_remaining !== null && curFields.available_remaining <= 0) {
+        // « Remettre en vente » alors que la quantité disponible est épuisée : le nombre est effacé,
+        // le produit se vend normalement.
+        sets.push('available_quantity = NULL', 'available_quantity_set_at = NULL');
+      }
+      await client.query(`UPDATE public.products SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $1`, values);
+      const after = await read();
+      return { name: cur.name, before, after: describe(after), fields: availabilityFields(after) };
+    });
+    if (!result) {
+      res.status(404).json({ success: false, error: 'Produit introuvable' });
+      return;
+    }
+    if ((result as any).notSellable) {
+      res.status(400).json({
+        success: false,
+        error: { code: 'NOT_SELLABLE', message: `« ${(result as any).name} » n’est pas un produit vendu : il ne peut pas être mis « Indisponible ».` },
+      });
+      return;
+    }
+    const { name, before, after, fields } = result as any;
+    if (before.availability !== after.availability || before.available_quantity !== after.available_quantity) {
+      await writeCatalogAudit(req, 'catalog.product_availability', 'products', productId,
+        { name, ...before }, { name, ...after });
+    }
+    let message: string;
+    if (fields.is_unavailable) {
+      message = fields.is_unavailable_manual
+        ? `« ${name} » est indisponible. Il revient en vente quand vous cliquez sur « Remettre en vente ».`
+        : `« ${name} » est indisponible : la quantité disponible est à 0.`;
+    } else if (fields.available_remaining !== null) {
+      message = `« ${name} » est en vente : ${formatQuantityFr(fields.available_remaining)} disponibles.`;
+    } else {
+      message = `« ${name} » est en vente.`;
+    }
+    res.json({ success: true, message, data: { id: productId, name, ...fields } });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // Lot C : correction manuelle du PMP, propriétaire seul, motif obligatoire ; ancienne et nouvelle
 // valeur dans l'historique (masquées au gérant, qui ne voit pas les coûts).
 catalogRouter.post('/products/:id/cost-correction', guard.owner(), async (req, res, next) => {
@@ -676,6 +839,59 @@ async function recipeAuditView(client: { query: (sql: string, params: unknown[])
   };
 }
 
+// Lot D (D4) : une ligne d'ingrédient est soit un article existant (ingredientId), soit un nom écrit
+// (newIngredient) : reconnu, proposé (« Vouliez-vous dire… ? ») ou créé en matière première.
+const recipeIngredientItemSchema = z
+  .object({
+    ingredientId: z.string().uuid().optional(),
+    newIngredient: z
+      .object({
+        name: z.string().max(200),
+        unit: z.string().max(40).nullable().optional(),
+        costPrice: z.number().min(0).nullable().optional(),
+        confirmedNew: z.boolean().optional(),
+      })
+      .optional(),
+    quantityRequired: z.number().positive(),
+  })
+  .refine((i) => Boolean(i.ingredientId) !== Boolean(i.newIngredient), { message: 'Choisissez ou écrivez un ingrédient.' });
+
+/**
+ * Fiche qui peut créer des ingrédients : dans le verrou du quota produits, on vérifie d'abord les noms
+ * (lecture seule, refus « Vouliez-vous dire… ? » avant toute écriture), puis le quota pour le nombre
+ * d'articles à créer, et seulement ensuite fn() enregistre tout dans une seule transaction.
+ * Le quota est lu hors de la transaction (comme pour « Nouveau produit ») : jamais deux connexions
+ * imbriquées.
+ */
+function withIngredientQuota<T>(
+  req: any,
+  items: Array<{ newIngredient?: unknown }>,
+  dishIdOf: (client: any) => Promise<string | null>,
+  fn: () => Promise<T>
+): Promise<T> {
+  if (!items.some((i) => i.newIngredient)) return fn();
+  return withCompanyQuotaLock(`products:${req.auth!.companyId}`, async () => {
+    const plan = await withTenantContext(req.auth!, async (client) =>
+      planRecipeIngredients(client, items as RecipeIngredientInput[], {
+        canCreate: hasPermission(req.auth!.permissions as any, 'catalog:write', req.auth!.role),
+        canSetCost: canSeeCostData(req.auth),
+        dishId: await dishIdOf(client),
+      })
+    );
+    if (plan.toCreate.length > 0) {
+      await enforceSubscriptionQuota(adminPool, req.auth!.companyId, 'products', { incrementBy: plan.toCreate.length });
+    }
+    return fn();
+  });
+}
+
+/** Journal des ingrédients créés depuis une fiche recette (même ligne que « Produit créé »). */
+async function auditCreatedIngredients(req: any, created: any[]): Promise<void> {
+  for (const p of created) {
+    await writeCatalogAudit(req, 'catalog.product_created', 'products', String(p.id), null, productSnapshot(p));
+  }
+}
+
 catalogRouter.post('/recipes', guard.perm('recipes:write'), async (req, res, next) => {
   try {
     const schema = z.object({
@@ -683,16 +899,20 @@ catalogRouter.post('/recipes', guard.perm('recipes:write'), async (req, res, nex
       name: z.string().min(1).max(255),
       outputQuantity: z.number().positive().default(1),
       instructions: z.string().optional(),
-      ingredients: z.array(
-        z.object({
-          ingredientId: z.string().uuid(),
-          quantityRequired: z.number().positive(),
-        })
-      ).min(1),
+      ingredients: z.array(recipeIngredientItemSchema).min(1),
     });
     const data = schema.parse(req.body);
+    const ingredientOpts = {
+      canCreate: hasPermission(req.auth!.permissions as any, 'catalog:write', req.auth!.role),
+      canSetCost: canSeeCostData(req.auth),
+      dishId: data.finishedProductId,
+    };
 
-    const recipe = await withTenantContext(req.auth!, async (client) => {
+    const recipe = await withIngredientQuota(req, data.ingredients, async () => data.finishedProductId, () => withTenantContext(req.auth!, async (client) => {
+      // 0. Lot D (D4) : ingrédients écrits → articles existants ou nouveaux (stock à 0), tout ou rien.
+      const plan = await planRecipeIngredients(client, data.ingredients as RecipeIngredientInput[], ingredientOpts);
+      const { lines, created } = await createPlannedIngredients(client, req.auth!.companyId, plan);
+
       // 1. Création de la recette
       const recRes = await client.query(
         `INSERT INTO public.recipes (company_id, finished_product_id, name, output_quantity, instructions)
@@ -703,7 +923,7 @@ catalogRouter.post('/recipes', guard.perm('recipes:write'), async (req, res, nex
       const createdRecipe = recRes.rows[0];
 
       // 2. Insertion des ingrédients (sécurisé par le trigger anti-cycle trg_recipe_ingredients_cycle)
-      for (const ing of data.ingredients) {
+      for (const ing of lines) {
         await client.query(
           `INSERT INTO public.recipe_ingredients (company_id, recipe_id, ingredient_id, quantity_required)
            VALUES ($1, $2, $3, $4)`,
@@ -711,12 +931,17 @@ catalogRouter.post('/recipes', guard.perm('recipes:write'), async (req, res, nex
         );
       }
 
-      return { ...createdRecipe, __view: await recipeAuditView(client, createdRecipe.id) };
-    });
+      return { ...createdRecipe, __view: await recipeAuditView(client, createdRecipe.id), __created: created, __lines: lines };
+    }));
 
-    const { __view: createdView, ...createdRow } = recipe as any;
+    const { __view: createdView, __created: createdIngredients, __lines: savedLines, ...createdRow } = recipe as any;
+    await auditCreatedIngredients(req, createdIngredients);
     await writeCatalogAudit(req, 'catalog.recipe_created', 'recipes', String(createdRow.id), null, createdView);
-    res.status(201).json({ success: true, data: createdRow });
+    res.status(201).json({
+      success: true,
+      data: { ...createdRow, ingredients: savedLines },
+      createdIngredients: createdIngredients.map((p: any) => ({ id: p.id, name: p.name, unit: p.unit })),
+    });
   } catch (error) {
     next(error);
   }
@@ -731,23 +956,30 @@ catalogRouter.put('/recipes/:id', guard.perm('recipes:write'), async (req, res, 
       outputQuantity: z.number().positive().optional(),
       instructions: z.string().max(1000).nullable().optional(),
       isActive: z.boolean().optional(),
-      ingredients: z
-        .array(
-          z.object({
-            ingredientId: z.string().uuid(),
-            quantityRequired: z.number().positive(),
-          })
-        )
-        .min(1)
-        .optional(),
+      ingredients: z.array(recipeIngredientItemSchema).min(1).optional(),
     });
     const data = schema.parse(req.body);
 
-    const updated = await withTenantContext(req.auth!, async (client) => {
+    const updated = await withIngredientQuota(req, data.ingredients || [], async (client: any) => {
+      if (data.finishedProductId) return data.finishedProductId;
+      const r = await client.query(`SELECT finished_product_id FROM public.recipes WHERE id = $1`, [recipeId]);
+      return r.rows[0]?.finished_product_id ?? null;
+    }, () => withTenantContext(req.auth!, async (client) => {
       const curRes = await client.query(`SELECT * FROM public.recipes WHERE id = $1`, [recipeId]);
       if (curRes.rows.length === 0) return null;
       const cur = curRes.rows[0];
       const viewBefore = await recipeAuditView(client, recipeId);
+      // Lot D (D4) : ingrédients écrits → articles existants ou nouveaux (stock à 0), tout ou rien.
+      let lines: Array<{ ingredientId: string; quantityRequired: number }> | null = null;
+      let created: any[] = [];
+      if (data.ingredients) {
+        const plan = await planRecipeIngredients(client, data.ingredients as RecipeIngredientInput[], {
+          canCreate: hasPermission(req.auth!.permissions as any, 'catalog:write', req.auth!.role),
+          canSetCost: canSeeCostData(req.auth),
+          dishId: data.finishedProductId ?? cur.finished_product_id,
+        });
+        ({ lines, created } = await createPlannedIngredients(client, req.auth!.companyId, plan));
+      }
 
       const recRes = await client.query(
         `UPDATE public.recipes
@@ -768,9 +1000,9 @@ catalogRouter.put('/recipes/:id', guard.perm('recipes:write'), async (req, res, 
         ]
       );
 
-      if (data.ingredients) {
+      if (lines) {
         await client.query(`DELETE FROM public.recipe_ingredients WHERE recipe_id = $1`, [recipeId]);
-        for (const ing of data.ingredients) {
+        for (const ing of lines) {
           await client.query(
             `INSERT INTO public.recipe_ingredients (company_id, recipe_id, ingredient_id, quantity_required)
              VALUES ($1, $2, $3, $4)`,
@@ -779,21 +1011,27 @@ catalogRouter.put('/recipes/:id', guard.perm('recipes:write'), async (req, res, 
         }
       }
 
-      return { ...recRes.rows[0], __before: viewBefore, __after: await recipeAuditView(client, recipeId) };
-    });
+      return { ...recRes.rows[0], __before: viewBefore, __after: await recipeAuditView(client, recipeId), __created: created, __lines: lines };
+    }));
 
     if (!updated) {
       res.status(404).json({ success: false, error: 'Fiche recette introuvable' });
       return;
     }
-    const { __before: recBefore, __after: recAfter, ...recipeRow } = updated as any;
+    const { __before: recBefore, __after: recAfter, __created: createdIngredients, __lines: savedLines, ...recipeRow } = updated as any;
+    await auditCreatedIngredients(req, createdIngredients || []);
     const recDiff = changedFields(recBefore || {}, recAfter || {}, ['dish', 'name', 'output_quantity', 'ingredients', 'steps', 'is_active']);
     if (recDiff) {
       await writeCatalogAudit(req, 'catalog.recipe_updated', 'recipes', recipeId,
         { dish: recBefore?.dish, ...recDiff.before }, { dish: recAfter?.dish, ...recDiff.after });
     }
 
-    res.json({ success: true, message: 'Fiche recette mise à jour', data: recipeRow });
+    res.json({
+      success: true,
+      message: 'Fiche recette mise à jour',
+      data: savedLines ? { ...recipeRow, ingredients: savedLines } : recipeRow,
+      createdIngredients: (createdIngredients || []).map((p: any) => ({ id: p.id, name: p.name, unit: p.unit })),
+    });
   } catch (error) {
     next(error);
   }
@@ -999,7 +1237,7 @@ catalogRouter.post('/import/commit', guard.perm('catalog:write'), async (req, re
 
         if (parsed.errors.length > 0 && !allowSkipInvalidLines) {
           const err: any = new Error(
-            `Import annulé pour éviter un import partiel incohérent : ${parsed.errors.length} ligne(s) comportent des erreurs (ex. ${parsed.errors[0].message})`
+            `Rien n’a été importé : ${parsed.errors.length > 1 ? `${parsed.errors.length} lignes sont à corriger` : '1 ligne est à corriger'} (ex. ${parsed.errors[0].message})`
           );
           err.statusCode = 400;
           err.code = 'IMPORT_HAS_LINE_ERRORS';
@@ -1087,7 +1325,7 @@ catalogRouter.post('/import/commit', guard.perm('catalog:write'), async (req, re
     }
     res.status(201).json({
       success: true,
-      message: `${outcome.createdCount} produit(s) importé(s) avec succès (${outcome.skippedDuplicates} doublon(s) ignoré(s)).${outcome.costColumnIgnored ? ' Colonne coût ignorée.' : ''}`,
+      message: `${outcome.createdCount > 1 ? `${outcome.createdCount} produits importés` : `${outcome.createdCount} produit importé`}${outcome.skippedDuplicates > 0 ? ` (${outcome.skippedDuplicates > 1 ? `${outcome.skippedDuplicates} déjà présents, ignorés` : '1 déjà présent, ignoré'})` : ''}.${outcome.costColumnIgnored ? ' Colonne coût ignorée.' : ''}`,
       data: outcome,
     });
   } catch (error) {

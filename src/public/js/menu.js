@@ -306,7 +306,7 @@
               <div class="prod-info">
                 <div class="prod-badges">
                   ${p.isPopular ? '<span class="badge-popular">★ Populaire</span>' : ''}
-                  ${!p.isAvailable ? '<span class="badge-out">Épuisé / Indisponible</span>' : ''}
+                  ${!p.isAvailable ? `<span class="badge-out">${p.isUnavailable ? 'Indisponible' : 'Épuisé / Indisponible'}</span>` : ''}
                   ${hasOptions ? '<span class="badge-options">Personnalisable</span>' : ''}
                   ${p.prepTimeMinutes ? `<span class="badge-options">⏱ ~${p.prepTimeMinutes} min</span>` : ''}
                 </div>

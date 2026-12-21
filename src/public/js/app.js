@@ -47,6 +47,10 @@ import {
   feasiblePortions,
   normalizeSearch,
   unitFor,
+  cleanIngredientName,
+  ingredientExactKey,
+  findSimilarIngredient,
+  ingredientSuggestions,
 } from './catalog-helpers.js';
 import { applyMotionPreference, mark, take, onEnter, setEntering, countUpAll, fadeIn, noteOrderChanges } from './motion.js';
 import {
@@ -67,6 +71,7 @@ import { installReadOnlyLock } from './read-only-lock.js';
 import { cashOpeningConfirmThreshold, needsCashOpeningConfirmation } from './cash-opening.js';
 import './password-toggle.js';
 import './form-errors.js';
+import './decimal-inputs.js';
 
 const FLOOR_TABLES = [
   ...Array.from({ length: 12 }, (_, idx) => ({
@@ -1630,6 +1635,51 @@ const CATEGORY_ACCENT_PALETTE = [
   '#4f46e5',
 ];
 
+// Lot D (D4) : choix de la couleur d'une catégorie (bordure des tuiles de caisse). « Auto » = couleur
+// calculée d'après le nom, comme avant.
+const CATEGORY_COLOR_NAMES = ['Orange', 'Bleu', 'Vert', 'Violet', 'Ambre', 'Rose', 'Turquoise', 'Indigo'];
+function categoryColorPickerHtml(name, selected) {
+  const sel = String(selected || '').toLowerCase();
+  const opt = (value, label, color) => `<label class="color-swatch${color ? '' : ' is-auto'}" title="${esc(label)}">
+      <input type="radio" name="${esc(name)}" value="${esc(value)}" ${sel === value.toLowerCase() ? 'checked' : ''} aria-label="${esc(label)}" />
+      <span${color ? ` style="background:${esc(color)};"` : ''}>${color ? '' : 'Auto'}</span>
+    </label>`;
+  return `<div class="field"><span class="field-label-text">Couleur</span>
+    <div class="color-swatches" role="radiogroup" aria-label="Couleur de la catégorie">
+      ${opt('', 'Automatique', '')}${CATEGORY_ACCENT_PALETTE.map((c, i) => opt(c, CATEGORY_COLOR_NAMES[i] || c, c)).join('')}
+    </div></div>`;
+}
+function pickedCategoryColor(name) {
+  const v = document.querySelector(`input[name="${name}"]:checked`)?.value || '';
+  return v || null;
+}
+
+// Lot D (D4) : bouton photo stylé avec aperçu (création et modification d'un produit). Le champ fichier
+// reste dans la page (clavier, lecteurs d'écran) mais caché sous un vrai bouton.
+function productPhotoPickerHtml({ inputId, previewId, clearId, clearLabel, url, emptyText }) {
+  return `<div class="photo-picker">
+      <div id="${previewId}" class="photo-picker-preview">${url
+        ? `<img src="${esc(url)}" alt="Aperçu de la photo" />`
+        : `<span class="photo-picker-empty">${esc(emptyText || 'Aucune photo')}</span>`}</div>
+      <div class="photo-picker-actions">
+        <label class="btn btn-outline btn-sm photo-picker-btn" for="${inputId}">
+          <input id="${inputId}" class="photo-picker-input" data-field="imageDataUrl imageUrl image" type="file" accept="image/jpeg,image/png,image/webp" />
+          <span data-photo-btn-text>${url ? 'Changer la photo' : 'Choisir une photo'}</span>
+        </label>
+        <button type="button" id="${clearId}" class="btn btn-outline btn-sm" ${url ? '' : 'hidden'}>${esc(clearLabel)}</button>
+        <span class="muted-text photo-picker-hint">JPG, PNG ou WebP</span>
+      </div>
+    </div>`;
+}
+function setProductPhotoPreview(previewId, inputId, clearId, url, emptyText) {
+  const prev = document.getElementById(previewId);
+  if (prev) prev.innerHTML = url ? `<img src="${esc(url)}" alt="Aperçu de la photo" />` : `<span class="photo-picker-empty">${esc(emptyText || 'Aucune photo')}</span>`;
+  const txt = document.getElementById(inputId)?.closest('label')?.querySelector('[data-photo-btn-text]');
+  if (txt) txt.textContent = url ? 'Changer la photo' : 'Choisir une photo';
+  const clr = document.getElementById(clearId);
+  if (clr) clr.hidden = !url;
+}
+
 function getCategoryAccentColor(categoryName, explicitColor) {
   if (explicitColor && /^#[0-9a-fA-F]{6}$/.test(String(explicitColor).trim())) {
     return String(explicitColor).trim();
@@ -2702,8 +2752,11 @@ function renderPos() {
       !state.posFilter.search ||
       p.name.toLowerCase().includes(state.posFilter.search.toLowerCase());
     const matchCat = !state.posFilter.categoryId || p.category_id === state.posFilter.categoryId;
-    return matchSearch && matchCat;
+    // Lot D (D4) : « Voir » du rappel des produits indisponibles.
+    const matchAvail = !state.posFilter.unavailableOnly || p.is_unavailable === true;
+    return matchSearch && matchCat && matchAvail;
   });
+  const posUnavailableCount = posProducts.filter((p) => p.is_unavailable === true).length;
 
   const ctx = getActivePosContext();
   const sale = ctx.sale;
@@ -2743,6 +2796,7 @@ function renderPos() {
       )
       .join('')}
           </div>
+          ${unavailableReminderHtml(posUnavailableCount, 'data-pos-unavailable', Boolean(state.posFilter.unavailableOnly))}
 
           ${filteredProducts.length === 0
       ? emptyHtml('catalog', 'Aucun produit vendable trouvé', 'Seuls les plats, pâtisseries, boissons et services actifs avec prix > 0 s’affichent en caisse.', { jump: 'catalog', label: 'Créer mon premier produit', perm: 'catalog:write' })
@@ -2756,18 +2810,29 @@ function renderPos() {
               : p.inventory_tracking === 'none'
                 ? 'is-service'
                 : '';
+          // Lot D (D4) : plat par recette = portions encore faisables avec le stock des ingrédients
+          // (« Recette » seulement si un ingrédient n'a pas de stock suivi).
+          const portions = p.feasible_portions === null || p.feasible_portions === undefined ? null : Number(p.feasible_portions);
           const stockText =
             p.inventory_tracking === 'none'
               ? 'Service'
               : p.inventory_tracking === 'recipe_on_sale'
-                ? 'Recette'
+                ? (portions === null ? 'Recette' : `${fmtQty(portions)} ${portions > 1 ? 'portions' : 'portion'}`)
                 : `${fmtQty(p.current_stock)} ${unitFor(p.current_stock, p.unit)}`;
+          // Lot D (D4) : « Indisponible » (barré, non cliquable) ; « Reste N » si une quantité disponible
+          // est saisie (moins ce qui est déjà dans le panier pas encore envoyé).
+          const unavailable = p.is_unavailable === true;
+          const draftMode = !state.activeSale || state.activeSale.status !== 'pending';
+          const remainingShown = p.available_remaining === null || p.available_remaining === undefined
+            ? null
+            : Math.max(0, Number(p.available_remaining) - (draftMode ? inCartQty : 0));
           const accentColor = getCategoryAccentColor(p.category_name, p.category_color);
           // Carte = AJOUTER 1 (inchangé). Produit déjà au panier : bouton « − » voisin (un bouton ne peut pas
           // en contenir un autre) qui retire 1 ; à 0 le produit sort du panier et le bouton disparaît.
           return `<div class="product-tile-wrap${inCartQty > 0 && cartEditable ? ' in-cart' : ''}">
-                      <button class="product-tile ${tileCls}" type="button" data-pos-add="${esc(p.id)}" style="border-top:3px solid ${esc(accentColor)};">
+                      <button class="product-tile ${tileCls}${unavailable ? ' is-unavailable' : ''}" type="button" data-pos-add="${esc(p.id)}"${unavailable ? ` disabled aria-disabled="true" title="Indisponible : à remettre en vente dans le Catalogue"` : ''} style="border-top:3px solid ${esc(accentColor)};">
                         ${inCartQty > 0 ? `<span class="product-tile-badge">${esc(fmtQty(inCartQty))}</span>` : ''}
+                        ${unavailable ? '<span class="product-tile-unavailable">Indisponible</span>' : remainingShown !== null ? `<span class="product-tile-avail">Reste ${esc(fmtQty(remainingShown))}</span>` : ''}
                         ${p.image_url ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" style="width:100%;height:74px;object-fit:cover;border-radius:6px;margin-bottom:6px;" />` : ''}
                         <span class="product-tile-name">${esc(p.name)}</span>
                         <div>
@@ -3453,6 +3518,10 @@ function bindPos() {
       renderRoute();
     });
   });
+  document.querySelector('[data-pos-unavailable]')?.addEventListener('click', () => {
+    state.posFilter.unavailableOnly = !state.posFilter.unavailableOnly;
+    renderRoute();
+  });
 
   document.getElementById('btn-mobile-jump-ticket')?.addEventListener('click', () => {
     document.getElementById('pos-ticket-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3624,6 +3693,18 @@ function bindPos() {
       const prodId = btn.dataset.posAdd;
       const prod = getSellablePosProducts().find((p) => p.id === prodId);
       if (!prod) return;
+      if (prod.is_unavailable === true) {
+        showToast(`« ${prod.name} » est indisponible. Il revient en vente quand le propriétaire ou le gérant clique sur « Remettre en vente ».`, 'error');
+        return;
+      }
+      if (prod.available_remaining !== null && prod.available_remaining !== undefined) {
+        const draft = !state.activeSale || state.activeSale.status !== 'pending';
+        const inDraft = draft ? Number((state.draftCart.items || []).find((it) => it.product_id === prodId)?.quantity || 0) : 0;
+        if (inDraft + 1 > Number(prod.available_remaining) + 1e-9) {
+          showToast(`Il ne reste que ${fmtQty(prod.available_remaining)} « ${prod.name} ».`, 'error');
+          return;
+        }
+      }
       state.posTenderedOverride = null;
 
       if (!state.activeSale || state.activeSale.status !== 'pending') {
@@ -4173,6 +4254,80 @@ function bindPos() {
 
 // ---------------- 3. CATALOGUE & RECETTES ----------------
 // Lot B : liste du catalogue séparée « À vendre » / « Matières premières », recherche, colonne Type.
+// Lot D (D4) : « Indisponible » et « Quantité disponible ».
+function isSellableCatalogProduct(p) {
+  return Boolean(p) && p.is_active !== false && ['finished_good', 'service'].includes(p.product_type);
+}
+
+/** Petite ligne de rappel « 2 produits indisponibles · Voir » (caisse et catalogue). */
+function unavailableReminderHtml(count, attr, showingOnly) {
+  if (!count && !showingOnly) return '';
+  const text = count === 0 ? 'Aucun produit indisponible' : `${count} ${count > 1 ? 'produits indisponibles' : 'produit indisponible'}`;
+  return `<div class="unavailable-reminder" role="status">
+    <span>${esc(text)}</span>
+    <button type="button" class="link-btn" ${attr}>${showingOnly ? 'Tout afficher' : 'Voir'}</button>
+  </div>`;
+}
+
+/** Étiquette sous le nom du produit : « Indisponible », « Indisponible · quantité à 0 » ou « 12 disponibles ». */
+function availabilityPillHtml(p) {
+  if (!isSellableCatalogProduct(p)) return '';
+  if (p.is_unavailable === true) {
+    return `<span class="status-pill status-closed avail-pill">${p.is_unavailable_manual ? 'Indisponible' : 'Indisponible · quantité à 0'}</span>`;
+  }
+  if (p.available_remaining !== null && p.available_remaining !== undefined) {
+    const n = Number(p.available_remaining);
+    return `<span class="status-pill status-info avail-pill">${esc(fmtQty(n))} ${n > 1 ? 'disponibles' : 'disponible'}</span>`;
+  }
+  return '';
+}
+
+/** Fenêtre « Quantité disponible » : écrire, changer ou effacer le nombre (propriétaire ou gérant). */
+function openAvailableQuantityModal(productId) {
+  const prod = (state.products || []).find((p) => p.id === productId);
+  if (!prod) return;
+  const hasQty = prod.available_quantity !== null && prod.available_quantity !== undefined;
+  const left = hasQty ? Number(prod.available_remaining || 0) : null;
+  openModal(
+    `Quantité disponible : ${prod.name}`,
+    `<form id="avail-qty-form" class="form-stack">
+      <p class="muted-text" style="margin:0;">Facultatif. Écrivez combien vous en avez, par exemple 15 plats préparés ce matin. Le nombre baisse à chaque vente, à la caisse et sur le menu QR. À 0, le produit passe tout seul en « Indisponible ».</p>
+      ${hasQty ? `<p style="margin:0;">Il en reste : <strong class="mono">${esc(fmtQty(left))}</strong></p>` : ''}
+      <div class="field">
+        <label for="avail-qty-input">Quantité disponible</label>
+        <input id="avail-qty-input" data-field="availableQuantity" type="number" step="0.001" min="0" required
+          data-required-message="Écrivez un nombre, par exemple 15." placeholder="Ex : 15" value="${hasQty ? esc(left) : ''}" />
+      </div>
+      <div class="modal-actions-row">
+        <button type="submit" class="btn btn-primary">Enregistrer</button>
+        ${hasQty ? '<button type="button" id="btn-avail-qty-clear" class="btn btn-outline">Effacer le nombre</button>' : ''}
+      </div>
+      ${hasQty ? '<p class="muted-text" style="margin:0;font-size:12px;">« Effacer le nombre » : le produit se vend normalement, sans limite.</p>' : ''}
+    </form>`
+  );
+  const send = async (availableQuantity) => {
+    const res = await apiFetch(`/api/catalog/products/${prod.id}/availability`, { method: 'PUT', body: { availableQuantity } });
+    closeModal();
+    showToast(res?.message || 'Quantité disponible enregistrée.', 'success');
+    await refreshAllData({ force: true });
+  };
+  const form = document.getElementById('avail-qty-form');
+  form?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    await withFormSubmit(form, () => send(Number(document.getElementById('avail-qty-input').value)));
+  });
+  document.getElementById('btn-avail-qty-clear')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try {
+      await send(null);
+    } catch (err) {
+      btn.disabled = false;
+      showToast(err.message, 'error');
+    }
+  });
+}
+
 function catalogStockCell(p) {
   if (p.inventory_tracking === 'none') return '—';
   if (p.inventory_tracking === 'recipe_on_sale') {
@@ -4189,13 +4344,21 @@ function catalogStockCell(p) {
  * on montre le coût par portion de sa fiche (« 12 150 GNF (recette) »), ou « — » si ce coût est
  * incomplet ou sans fiche. Affichage seulement : rien n'est enregistré.
  */
+/**
+ * Lot D (D4) : dans le tableau du catalogue, la monnaie peut passer sous le nombre (« 1 250 000 » puis « GNF »)
+ * au lieu d'élargir le tableau. Le nombre lui-même n'est jamais coupé. Affichage seulement.
+ */
+function catalogMoneyText(text) {
+  return String(text).replace(/\u00A0(?=[^\u00A0]*$)/, ' ');
+}
+
 function catalogCostCell(p, cur) {
-  if (p.inventory_tracking !== 'recipe_on_sale') return esc(fmtCost(p.cost_price, cur));
+  if (p.inventory_tracking !== 'recipe_on_sale') return esc(catalogMoneyText(fmtCost(p.cost_price, cur)));
   const rec = (state.recipes || []).find((r) => r.finished_product_id === p.id && r.is_active !== false);
   if (!rec) return '<span class="muted-text" title="Aucune fiche recette">—</span>';
   const c = recipeCost(rec, new Map(state.products.map((x) => [x.id, x])), cur);
-  if (c.status !== 'ok') return `<span class="muted-text" title="${c.status === 'incomplete' ? esc(`Coût incomplet : ${c.missing.join(', ')} sans prix d’achat`) : ''}">—</span>`;
-  return `<span class="nowrap">${esc(fmtCost(c.perPortion, cur))}</span> <span class="muted-text nowrap">(recette)</span>`;
+  if (c.status !== 'ok') return `<span class="muted-text" title="${c.status === 'incomplete' ? esc(`Coût incomplet : prix de ${c.missing.join(', ')} à renseigner`) : ''}">—</span>`;
+  return `<span>${esc(catalogMoneyText(fmtCost(c.perPortion, cur)))}</span> <span class="muted-text nowrap">(recette)</span>`;
 }
 
 /** Lot C : restaurer un produit archivé (place reprise dans le quota de la formule). */
@@ -4281,7 +4444,10 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
     stock: active.filter(isStockItem).length,
     all: active.length,
   };
-  const shown = active.filter((p) => (kind === 'all' ? true : kind === 'stock' ? isStockItem(p) : !isStockItem(p)));
+  const unavailableOnly = Boolean(state.catalogUnavailableOnly);
+  const unavailableCount = active.filter((p) => isSellableCatalogProduct(p) && p.is_unavailable === true).length;
+  const shown = active.filter((p) => (kind === 'all' ? true : kind === 'stock' ? isStockItem(p) : !isStockItem(p)))
+    .filter((p) => !unavailableOnly || p.is_unavailable === true);
   const cols = 4 + (canSeeCosts() ? 1 : 0) + (canWrite || canDelete ? 1 : 0);
   const tab = (k, label) => `<button type="button" class="subtab ${kind === k ? 'active' : ''}" data-cat-kind="${k}" aria-pressed="${kind === k}">${label} (${counts[k]})</button>`;
   return `<div class="card">
@@ -4296,11 +4462,12 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
     <div class="subtabs catalog-kind-tabs" role="group" aria-label="Type de produits">
       ${tab('sale', 'À vendre')}${tab('stock', 'Matières premières')}${tab('all', 'Tout')}
     </div>
+    ${unavailableReminderHtml(unavailableCount, 'data-catalog-unavailable', unavailableOnly)}
     <div class="toolbar" style="margin:8px 0;">
       <input id="catalog-search" class="input-inline" type="search" placeholder="Rechercher un produit…" aria-label="Rechercher un produit" style="max-width:280px;" />
     </div>
     <div class="table-wrap">
-      <table class="responsive-table" id="catalog-products-table">
+      <table class="responsive-table table-compact" id="catalog-products-table">
         <thead><tr><th>Nom</th><th>Type et suivi</th><th>Prix vente</th>${canSeeCosts() ? '<th>PMP</th>' : ''}<th>Stock</th>${canWrite || canDelete ? '<th></th>' : ''}</tr></thead>
         <tbody>
           ${active.length === 0
@@ -4316,20 +4483,21 @@ function renderCatalogProductList({ cur, canWrite, canDelete }) {
         : shown
           .map(
             (p) => `<tr data-search="${esc(normalizeSearch(`${p.name} ${p.category_name || ''} ${productTypeLabel(p.product_type)}`))}">
-              <td data-label="Produit">
+              <td data-label="Produit" class="catalog-name-cell">
                 <div style="display:flex;align-items:center;gap:8px;">
                   ${p.image_url ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" style="width:36px;height:36px;border-radius:6px;object-fit:cover;flex-shrink:0;" />` : ''}
-                  <div>
+                  <div class="catalog-name-text">
                     <strong>${esc(p.name)}</strong>
                     <div class="muted-text" style="font-size:11px;">${esc(p.category_name || '—')}</div>
+                    ${isSellableCatalogProduct(p) && (availabilityPillHtml(p) || canWrite) ? `<div class="avail-line">${availabilityPillHtml(p)}${canWrite ? `<button type="button" class="link-btn avail-qty-btn" data-avail-qty="${esc(p.id)}">${p.available_quantity !== null && p.available_quantity !== undefined ? 'Changer la quantité' : '+ Quantité disponible'}</button>` : ''}</div>` : ''}
                   </div>
                 </div>
               </td>
               <td data-label="Type"><span class="status-pill ${isStockItem(p) ? 'status-info' : 'status-neutral'}">${esc(productTypeLabel(p.product_type))}</span><div class="muted-text catalog-tracking">${esc(fmtTrackingLabel(p.inventory_tracking))}</div></td>
-              <td data-label="Prix vente" class="mono">${isStockItem(p) ? '<span class="muted-text">— (non vendu)</span>' : esc(fmtMoney(p.selling_price, cur))}</td>
+              <td data-label="Prix vente" class="mono">${isStockItem(p) ? '<span class="muted-text">— (non vendu)</span>' : esc(catalogMoneyText(fmtMoney(p.selling_price, cur)))}</td>
               ${canSeeCosts() ? `<td data-label="PMP" class="mono"><div class="cell-value">${catalogCostCell(p, cur)}</div></td>` : ''}
               <td data-label="Stock" class="mono"><div class="cell-value">${catalogStockCell(p)}</div></td>
-              ${canWrite || canDelete ? `<td data-label="Action" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</td>` : ''}
+              ${canWrite || canDelete ? `<td data-label="Action" class="row-actions-cell"><div class="row-actions">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>` : ''}${canWrite && isSellableCatalogProduct(p) ? `<button type="button" class="btn btn-outline btn-sm" data-avail-toggle="${esc(p.id)}" data-avail-next="${p.is_unavailable === true ? '0' : '1'}">${p.is_unavailable === true ? 'Remettre en vente' : 'Indisponible'}</button>` : ''}${canDelete ? `<button type="button" class="btn btn-outline btn-sm" data-delete-product="${esc(p.id)}" data-product-name="${esc(p.name)}">Supprimer</button>` : ''}</div></td>` : ''}
             </tr>`
           )
           .join('')}
@@ -4353,8 +4521,10 @@ function recipeCostHtml(r, cur) {
   const c = recipeCost(r, new Map(state.products.map((x) => [x.id, x])), cur);
   if (c.status === 'hidden') return '';
   if (c.status === 'incomplete') {
-    const names = c.missing.join(', ');
-    return `<p class="recipe-cost recipe-cost-incomplete">Coût incomplet : ${esc(names)} sans prix d’achat.</p>`;
+    // Lot D (D4) : jamais de fausse marge ; le prix arrive avec la première réception d'achat.
+    const quoted = c.missing.map((n) => `« ${n} »`);
+    const names = quoted.length > 1 ? `${quoted.slice(0, -1).join(', ')} et ${quoted[quoted.length - 1]}` : quoted[0];
+    return `<p class="recipe-cost recipe-cost-incomplete">Coût incomplet : prix de ${esc(names)} à renseigner.</p>`;
   }
   const parts = [`Coût par portion : <strong class="mono">${esc(fmtCost(c.perPortion, cur))}</strong>`];
   if (c.price !== null) {
@@ -4506,14 +4676,8 @@ function renderCatalog() {
                   <input id="prod-desc" data-field="description" placeholder="Ex: Feuilletage pur beurre, pâte à choux..." />
                 </div>
                 <div class="field">
-                  <label>Photo du produit (JPG, PNG, WebP — optionnel)</label>
-                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                    <input id="prod-photo-file" data-field="imageDataUrl imageUrl image" type="file" accept="image/jpeg,image/png,image/webp" style="flex:1;" />
-                    ${state.prodDraftImageUrl ? `<button type="button" id="btn-prod-photo-clear" class="btn btn-outline btn-sm">Supprimer photo</button>` : ''}
-                  </div>
-                  <div id="prod-photo-preview-wrap" style="margin-top:6px;">
-                    ${state.prodDraftImageUrl ? `<img src="${esc(state.prodDraftImageUrl)}" alt="Aperçu" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />` : ''}
-                  </div>
+                  <span class="field-label-text">Photo du produit (optionnel)</span>
+                  ${productPhotoPickerHtml({ inputId: 'prod-photo-file', previewId: 'prod-photo-preview-wrap', clearId: 'btn-prod-photo-clear', clearLabel: 'Supprimer la photo', url: state.prodDraftImageUrl })}
                 </div>
                 <button type="submit" class="btn btn-primary">Créer le produit</button>
               </form>
@@ -4525,7 +4689,7 @@ function renderCatalog() {
     }
 
     ${sub === 'categories'
-      ? `<div class="${canWrite ? 'two-col' : ''}">
+      ? `<div class="${canWrite ? 'two-col catalog-categories-layout' : ''}">
             ${canWrite ? `<div class="card">
               <div class="section-head"><h3>Nouvelle catégorie</h3></div>
               <form id="category-create-form" class="form-stack">
@@ -4537,25 +4701,29 @@ function renderCatalog() {
                   <label>Description</label>
                   <input id="cat-desc" data-field="description" placeholder="Optionnel" />
                 </div>
+                ${categoryColorPickerHtml('cat-color', '')}
                 <button type="submit" class="btn btn-primary">Créer la catégorie</button>
               </form>
             </div>` : ''}
             <div class="card">
               <div class="section-head"><h3>Catégories enregistrées</h3></div>
-              <p class="muted-text" style="font-size:12px;margin:0 0 8px;">Le type est déduit des produits de la catégorie. Les matières premières n’apparaissent jamais en caisse ni sur le menu QR.</p>
+              <p class="muted-text" style="font-size:12px;margin:0 0 8px;">Le type est déduit des produits de la catégorie. Les matières premières n’apparaissent jamais en caisse ni sur le menu QR.${canWrite && state.categories.length > 1 ? ' Les flèches règlent l’ordre d’affichage en caisse et sur le menu QR.' : ''}</p>
               <div class="table-wrap">
-                <table class="responsive-table">
-                  <thead><tr><th>Nom</th><th>Type</th><th>Description</th>${canWrite ? '<th>Actions</th>' : ''}</tr></thead>
+                <table class="responsive-table table-compact" id="catalog-categories-table">
+                  <thead><tr>${canWrite && state.categories.length > 1 ? '<th>Ordre</th>' : ''}<th>Nom</th><th>Type</th>${canWrite ? '<th>Actions</th>' : ''}</tr></thead>
                   <tbody>
                     ${state.categories.length === 0
-        ? `<tr><td colspan="${canWrite ? 4 : 3}">${emptyHtml('catalog', 'Aucune catégorie', 'Regroupez vos produits (plats, boissons…) pour les retrouver plus vite en caisse.')}</td></tr>`
+        ? `<tr><td colspan="${canWrite ? 3 : 2}">${emptyHtml('catalog', 'Aucune catégorie', 'Regroupez vos produits (plats, boissons…) pour les retrouver plus vite en caisse.')}</td></tr>`
         : state.categories
           .map(
-            (c) => `<tr>
-                        <td data-label="Nom"><strong>${esc(c.name)}</strong></td>
+            (c, i, all) => `<tr>
+                        ${canWrite && all.length > 1 ? `<td data-label="Ordre"><div class="cat-order-btns">
+                          <button type="button" class="btn btn-outline btn-sm" data-cat-move="${esc(c.id)}" data-cat-dir="-1" aria-label="Monter ${esc(c.name)}" title="Monter" ${i === 0 ? 'disabled' : ''}>↑</button>
+                          <button type="button" class="btn btn-outline btn-sm" data-cat-move="${esc(c.id)}" data-cat-dir="1" aria-label="Descendre ${esc(c.name)}" title="Descendre" ${i === all.length - 1 ? 'disabled' : ''}>↓</button>
+                        </div></td>` : ''}
+                        <td data-label="Nom"><span class="cat-name"><span class="cat-color-dot" style="background:${esc(getCategoryAccentColor(c.name, c.color))};" aria-hidden="true"></span><strong>${esc(c.name)}</strong></span>${c.description ? `<div class="muted-text cat-desc">${esc(c.description)}</div>` : ''}</td>
                         <td data-label="Type">${categoryKindBadge(c.id)}</td>
-                        <td data-label="Description">${esc(c.description || '—')}</td>
-                        ${(canWrite || canDelete) ? `<td data-label="Actions" style="display:flex;gap:6px;flex-wrap:wrap;">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-category="${esc(c.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-danger btn-sm" data-delete-category="${esc(c.id)}" data-cat-name="${esc(c.name)}">Supprimer</button>` : ''}</td>` : ''}
+                        ${(canWrite || canDelete) ? `<td data-label="Actions" class="row-actions-cell"><div class="row-actions">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-category="${esc(c.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-danger btn-sm" data-delete-category="${esc(c.id)}" data-cat-name="${esc(c.name)}">Supprimer</button>` : ''}</div></td>` : ''}
                       </tr>`
           )
           .join('')
@@ -4670,23 +4838,258 @@ function recipeIngredientOptions(dishId, selectedId = '') {
     .join('');
 }
 
-function addRecipeIngredientRow() {
-  const container = document.getElementById('recipe-ing-rows');
-  if (!container) return;
-  const row = document.createElement('div');
-  row.className = 'field-row recipe-ing-row';
-  row.innerHTML = `
-    <select class="ing-select input-inline" required>
-      <option value="">Ingrédient...</option>
-      ${recipeIngredientOptions(document.getElementById('rec-finished')?.value || '')}
-    </select>
-    <div style="display:flex;gap:6px;">
-      <input class="ing-qty input-inline" type="number" step="0.0001" min="0.0001" required placeholder="Qté requise" />
-      <button type="button" class="btn btn-danger btn-sm btn-rem-ing">&times;</button>
-    </div>
-  `;
-  row.querySelector('.btn-rem-ing').addEventListener('click', () => row.remove());
+// ---------------------------------------------------------------------------------------------
+// Lot D (D4) : ligne d'ingrédient écrite en texte (« Ex : Tomate »), comme « Étapes de préparation ».
+// Chaque ligne reste rattachée à un vrai article du stock :
+//  - nom connu (sans majuscules ni espaces en trop) ou suggestion choisie (« Oig » → « Oignon (kg) ») ;
+//  - nom proche : « Vouliez-vous dire Oignon ? » avant de créer quoi que ce soit ;
+//  - nom inconnu : nouvel ingrédient (matière première) créé à l'enregistrement, à 0 en stock, avec une
+//    unité obligatoire et un prix d'achat facultatif (visible seulement pour qui voit les coûts).
+// Le serveur refait les mêmes contrôles (src/modules/catalog/recipe-ingredients.ts).
+// ---------------------------------------------------------------------------------------------
+const NEW_INGREDIENT_UNITS = ['kg', 'g', 'L', 'cl', 'ml', 'pièce', 'botte', 'sachet', 'sac', 'boîte', 'bouteille', 'canette'];
+let ingRowSeq = 0;
+
+function ingredientCandidates(dishId) {
+  return state.products.filter((p) => isRecipeIngredientCandidate(p, dishId));
+}
+
+/**
+ * Ligne d'ingrédient. ingredientId : article déjà choisi (fiche existante) ; archivedName : article
+ * archivé encore présent dans la fiche (« à remplacer »).
+ */
+function recipeIngRowHtml({ ingredientId = '', name = '', qty = '', unit = '', archived = false } = {}) {
+  ingRowSeq += 1;
+  const id = `ing-${ingRowSeq}`;
+  const canCreate = can('catalog:write');
+  const showPrice = canCreate && canSeeCosts();
+  return `
+    <div class="recipe-ing-row${archived ? ' rec-ing-archived' : ''}" data-ing-row data-ingredient-id="${esc(ingredientId)}"${archived ? ' data-archived="1"' : ''}>
+      <div class="ing-line">
+        <div class="ing-name-wrap">
+          <input id="${id}-name" class="ing-name input-inline" type="text" autocomplete="off" spellcheck="false" maxlength="120"
+            placeholder="Ex : Tomate" value="${esc(name)}" required data-required-message="Écrivez le nom de l’ingrédient (ex : Tomate)."
+            role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${id}-list" aria-label="Ingrédient" />
+          <ul id="${id}-list" class="ing-suggest" role="listbox" hidden></ul>
+        </div>
+        <div class="ing-qty-wrap">
+          <input class="ing-qty input-inline" type="number" step="0.0001" min="0.0001" required placeholder="Qté" aria-label="Quantité" value="${esc(qty)}"
+            data-required-message="Indiquez la quantité." />
+          <span class="ing-unit-tag muted-text" aria-live="polite">${esc(unit ? unitLabel(unit) : '')}</span>
+          <button type="button" class="btn btn-danger btn-sm btn-rem-ing" aria-label="Retirer cet ingrédient" title="Retirer">&times;</button>
+        </div>
+      </div>
+      ${archived ? '<p class="ing-note ing-note-warn">Ingrédient archivé : remplacez-le, ou restaurez-le depuis « Produits archivés ».</p>' : ''}
+      <div class="ing-similar ing-note ing-note-warn" hidden>
+        <span class="ing-similar-text"></span>
+        <span class="ing-similar-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-ing-use-suggestion>Oui</button>
+          <button type="button" class="btn btn-outline btn-sm" data-ing-confirm-new>Non, c’est un autre produit</button>
+        </span>
+      </div>
+      <div class="ing-new" hidden>
+        ${canCreate
+          ? `<p class="ing-note">Nouvel ingrédient : il sera ajouté aux stocks à 0 à l’enregistrement.</p>
+            <div class="ing-new-fields">
+              <label class="ing-new-field"><span>Unité</span>
+                <select class="ing-new-unit input-inline" required data-required-message="Choisissez l’unité (kg, g, L, pièce…).">
+                  <option value="">Choisir…</option>
+                  ${NEW_INGREDIENT_UNITS.map((u) => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}
+                </select>
+              </label>
+              ${showPrice ? `<label class="ing-new-field"><span>Prix d’achat par unité (facultatif)</span>
+                <input class="ing-new-cost input-inline" type="number" min="0" step="any" inputmode="decimal" /></label>` : ''}
+            </div>`
+          : '<p class="ing-note ing-note-warn">Cet ingrédient n’existe pas dans le stock : choisissez-en un dans la liste, ou demandez au propriétaire de le créer.</p>'}
+      </div>
+    </div>`;
+}
+
+/** Met la ligne à jour d'après le nom écrit : article reconnu, nom proche ou nouvel ingrédient. */
+function refreshIngRowState(row, dishId) {
+  const nameEl = row.querySelector('.ing-name');
+  const name = cleanIngredientName(nameEl.value);
+  const similarBox = row.querySelector('.ing-similar');
+  const newBox = row.querySelector('.ing-new');
+  const tag = row.querySelector('.ing-unit-tag');
+  const bound = row.dataset.ingredientId ? state.products.find((p) => p.id === row.dataset.ingredientId) : null;
+  similarBox.hidden = true;
+  newBox.hidden = true;
+  // Article archivé encore dans la fiche : gardé tel quel tant qu'on ne le remplace pas.
+  if (row.dataset.archived === '1') return;
+  if (bound) {
+    tag.textContent = unitLabel(bound.unit);
+    return;
+  }
+  tag.textContent = '';
+  if (!name) return;
+  const cands = ingredientCandidates(dishId);
+  const exact = cands.find((p) => ingredientExactKey(p.name) === ingredientExactKey(name));
+  if (exact) {
+    row.dataset.ingredientId = exact.id;
+    tag.textContent = unitLabel(exact.unit);
+    return;
+  }
+  if (row.dataset.confirmedNew !== '1') {
+    const similar = findSimilarIngredient(name, cands);
+    if (similar) {
+      row.dataset.suggestionId = similar.id;
+      row.querySelector('.ing-similar-text').textContent = `Vouliez-vous dire « ${similar.name} » (${unitLabel(similar.unit)}) ?`;
+      similarBox.hidden = false;
+      return;
+    }
+  }
+  newBox.hidden = false;
+}
+
+function bindRecipeIngRow(row, getDishId) {
+  const nameEl = row.querySelector('.ing-name');
+  const list = row.querySelector('.ing-suggest');
+  let active = -1;
+  let items = [];
+  const closeList = () => {
+    list.hidden = true;
+    list.innerHTML = '';
+    nameEl.setAttribute('aria-expanded', 'false');
+    nameEl.removeAttribute('aria-activedescendant');
+    active = -1;
+  };
+  const choose = (p) => {
+    nameEl.value = p.name;
+    row.dataset.ingredientId = p.id;
+    delete row.dataset.archived;
+    delete row.dataset.confirmedNew;
+    row.querySelector('.ing-note-warn:not(.ing-similar)')?.remove();
+    row.classList.remove('rec-ing-archived');
+    closeList();
+    window.RestoFormErrors?.clearFieldError(nameEl);
+    refreshIngRowState(row, getDishId());
+    row.querySelector('.ing-qty')?.focus();
+  };
+  const paint = () => {
+    list.innerHTML = items
+      .map((p, i) => `<li id="${nameEl.id}-opt-${i}" role="option" class="${i === active ? 'is-active' : ''}" aria-selected="${i === active}" data-i="${i}">${esc(p.name)} <span class="muted-text">(${esc(unitLabel(p.unit))})</span></li>`)
+      .join('');
+    list.hidden = items.length === 0;
+    nameEl.setAttribute('aria-expanded', items.length ? 'true' : 'false');
+    if (active >= 0) nameEl.setAttribute('aria-activedescendant', `${nameEl.id}-opt-${active}`);
+    else nameEl.removeAttribute('aria-activedescendant');
+  };
+  nameEl.addEventListener('input', () => {
+    delete row.dataset.ingredientId;
+    delete row.dataset.archived;
+    delete row.dataset.confirmedNew;
+    delete row.dataset.suggestionId;
+    items = ingredientSuggestions(nameEl.value, ingredientCandidates(getDishId()));
+    active = -1;
+    paint();
+    refreshIngRowState(row, getDishId());
+  });
+  nameEl.addEventListener('keydown', (e) => {
+    if (list.hidden || !items.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); active = (active + 1) % items.length; paint(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); active = (active - 1 + items.length) % items.length; paint(); }
+    else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); choose(items[active]); }
+    else if (e.key === 'Escape') { closeList(); }
+  });
+  nameEl.addEventListener('blur', () => setTimeout(closeList, 150));
+  // mousedown (avant le blur) : le choix est pris même si la liste se ferme au même moment.
+  list.addEventListener('mousedown', (e) => {
+    const li = e.target.closest('li[data-i]');
+    if (!li) return;
+    e.preventDefault();
+    choose(items[Number(li.dataset.i)]);
+  });
+  row.querySelector('[data-ing-use-suggestion]')?.addEventListener('click', () => {
+    const p = state.products.find((x) => x.id === row.dataset.suggestionId);
+    if (p) choose(p);
+  });
+  row.querySelector('[data-ing-confirm-new]')?.addEventListener('click', () => {
+    row.dataset.confirmedNew = '1';
+    refreshIngRowState(row, getDishId());
+    row.querySelector('.ing-new-unit')?.focus();
+  });
+  row.querySelector('.btn-rem-ing')?.addEventListener('click', () => row.remove());
+  refreshIngRowState(row, getDishId());
+}
+
+function appendRecipeIngRow(container, getDishId, opts) {
+  if (!container) return null;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = recipeIngRowHtml(opts);
+  const row = tmp.firstElementChild;
   container.appendChild(row);
+  bindRecipeIngRow(row, getDishId);
+  return row;
+}
+
+/**
+ * Lignes → corps envoyé au serveur ; null si une ligne attend une réponse (« Vouliez-vous dire… ? »).
+ * Chaque case reçoit son nom de champ (ingredients.N.name…) pour que les refus du serveur s'affichent
+ * sous la bonne ligne.
+ */
+function collectRecipeIngRows(container) {
+  const rows = [...container.querySelectorAll('[data-ing-row]')];
+  const out = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const nameEl = row.querySelector('.ing-name');
+    nameEl.dataset.field = `ingredients.${i}.name`;
+    row.querySelector('.ing-qty').dataset.field = `ingredients.${i}.quantityRequired`;
+    const unitEl = row.querySelector('.ing-new-unit');
+    if (unitEl) unitEl.dataset.field = `ingredients.${i}.unit`;
+    const costEl = row.querySelector('.ing-new-cost');
+    if (costEl) costEl.dataset.field = `ingredients.${i}.costPrice`;
+    const quantityRequired = parseFloat(row.querySelector('.ing-qty').value);
+    if (row.dataset.ingredientId) {
+      out.push({ ingredientId: row.dataset.ingredientId, quantityRequired });
+      continue;
+    }
+    if (!row.querySelector('.ing-similar').hidden) {
+      window.RestoFormErrors?.setFieldError(nameEl, 'Répondez d’abord à la question ci-dessous : même produit, ou un autre ?');
+      window.RestoFormErrors?.focusField(nameEl);
+      return null;
+    }
+    const cost = costEl && costEl.value.trim() !== '' ? Number(costEl.value.replace(',', '.')) : null;
+    out.push({
+      newIngredient: {
+        name: cleanIngredientName(nameEl.value),
+        unit: unitEl ? unitEl.value : null,
+        ...(cost !== null ? { costPrice: cost } : {}),
+        ...(row.dataset.confirmedNew === '1' ? { confirmedNew: true } : {}),
+      },
+      quantityRequired,
+    });
+  }
+  return out;
+}
+
+/** Refus « Vouliez-vous dire… ? » renvoyé par le serveur (liste rechargée entre-temps) : question sur la ligne. */
+function showServerIngredientSuggestion(container, err, getDishId) {
+  if (err?.code !== 'INGREDIENT_SIMILAR' || !err.details) return false;
+  const row = container.querySelectorAll('[data-ing-row]')[err.details.index];
+  const s = err.details.suggestion;
+  if (!row || !s) return false;
+  if (!state.products.some((p) => p.id === s.id)) state.products.push({ id: s.id, name: s.name, unit: s.unit, product_type: 'raw_material', is_active: true });
+  row.dataset.suggestionId = s.id;
+  row.querySelector('.ing-similar-text').textContent = `Vouliez-vous dire « ${s.name} » (${unitLabel(s.unit)}) ?`;
+  row.querySelector('.ing-similar').hidden = false;
+  row.querySelector('.ing-new').hidden = true;
+  row.querySelector('.ing-name')?.focus();
+  void getDishId;
+  return true;
+}
+
+/** Message après enregistrement : nouveaux ingrédients ajoutés aux stocks. */
+function createdIngredientsNote(res) {
+  const list = res?.createdIngredients || [];
+  if (!list.length) return '';
+  const names = list.map((p) => `${p.name} (0 ${unitLabel(p.unit)})`).join(', ');
+  return list.length > 1 ? ` Nouveaux ingrédients ajoutés aux stocks : ${names}.` : ` Nouvel ingrédient ajouté aux stocks : ${names}.`;
+}
+
+function addRecipeIngredientRow() {
+  appendRecipeIngRow(document.getElementById('recipe-ing-rows'), () => document.getElementById('rec-finished')?.value || '');
 }
 
 const STARTER_CATALOG_PACKS = [
@@ -4897,16 +5300,17 @@ function openCsvImportModal() {
   openModal(
     'Importer des produits (CSV ou Excel .xlsx)',
     `<div class="form-stack">
-      <p class="muted-text" style="margin:0;">Formats acceptés : <strong>Excel (.xlsx)</strong> et <strong>CSV (.csv)</strong>. Colonnes : <code>nom</code>, <code>categorie</code>, <code>type</code> (<code>finished_good</code>, <code>raw_material</code>, <code>semi_finished</code>, <code>service</code>), <code>prix</code>, <code>cout</code>, <code>unite</code>, <code>suivi</code>, <code>seuil_alerte</code>. Les doublons sont automatiquement détectés.</p>
+      <p class="muted-text" style="margin:0;"><strong>1.</strong> Téléchargez le modèle et remplissez une ligne par produit. <strong>2.</strong> Choisissez votre fichier : chaque ligne est vérifiée avant l’import. Les produits déjà présents sont reconnus et ne sont pas créés deux fois.</p>
+      <p class="muted-text" style="margin:0;font-size:12px;">Colonnes : Nom, Catégorie, Type (Produit à vendre, Matière première, Préparation intermédiaire, Service), Prix de vente, Coût d’achat, Unité, Suivi du stock (Stock direct, Par fiche recette, Sans suivi stock), Seuil d’alerte, Description.</p>
       <div class="toolbar" style="margin:0;gap:8px;flex-wrap:wrap;">
-        <a href="/api/catalog/import-template.xlsx" download="modele-catalogue-myrestogest.xlsx" class="btn btn-outline btn-sm" style="text-decoration:none;">Télécharger modèle Excel (.xlsx)</a>
-        <a href="/api/catalog/import-template.csv" download="modele-catalogue-myrestogest.csv" class="btn btn-outline btn-sm" style="text-decoration:none;">Télécharger modèle CSV</a>
+        <a href="/api/catalog/import-template.xlsx" download="modele-catalogue-myrestogest.xlsx" class="btn btn-outline btn-sm" style="text-decoration:none;">Télécharger le modèle Excel</a>
+        <a href="/api/catalog/import-template.csv" download="modele-catalogue-myrestogest.csv" class="btn btn-outline btn-sm" style="text-decoration:none;">Télécharger le modèle CSV</a>
       </div>
       <div class="field">
-        <label for="csv-import-file">Sélectionner votre fichier (.xlsx ou .csv)</label>
+        <label for="csv-import-file">Votre fichier rempli (Excel .xlsx ou .csv)</label>
         <input id="csv-import-file" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
       </div>
-      <div id="csv-import-preview" class="muted-text" style="font-size:12px;">Sélectionnez un fichier CSV ou Excel (.xlsx) pour contrôler l’aperçu et la validité ligne par ligne avant import.</div>
+      <div id="csv-import-preview" class="muted-text" style="font-size:12px;">Choisissez votre fichier : l’aperçu s’affiche ici, ligne par ligne, avant tout import.</div>
       <div id="csv-skip-errors-wrap" class="hidden" style="font-size:12.5px;padding:8px 10px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
           <input id="csv-allow-skip-errors" type="checkbox" style="width:16px;height:16px;" />
@@ -4973,10 +5377,10 @@ function openCsvImportModal() {
 
       if (previewEl) {
         previewEl.innerHTML = `
-          ${d.quota?.exceedsQuota ? `<div class="inline-notice is-warning" style="margin-bottom:8px;">Quota dépassé pour votre formule ${esc(d.quota.planName)} : ${d.validNewCount} nouveaux produits demandés pour ${d.quota.remainingProducts} place(s) disponible(s) (${d.quota.currentProducts}/${d.quota.maxProducts}).</div>` : ''}
+          ${d.quota?.exceedsQuota ? `<div class="inline-notice is-warning" style="margin-bottom:8px;">Quota dépassé pour votre formule ${esc(d.quota.planName)} : ${d.validNewCount} nouveaux produits demandés pour ${d.quota.remainingProducts} ${d.quota.remainingProducts > 1 ? 'places disponibles' : 'place disponible'} (${d.quota.currentProducts}/${d.quota.maxProducts}).</div>` : ''}
           ${(d.warnings || []).map((w) => `<div class="inline-notice is-warning" style="margin-bottom:8px;">${esc(w)}</div>`).join('')}
-          ${d.errors?.length ? `<div class="inline-notice is-warning" style="margin-bottom:8px;"><strong>${d.errors.length} erreur(s) détectée(s) :</strong><br/>${d.errors.slice(0, 8).map((er) => esc(er.message)).join('<br/>')}</div>` : ''}
-          <p style="margin:0 0 6px;">Format : <strong>${esc(String(d.format || '').toUpperCase())}</strong> • <strong>${d.validNewCount}</strong> nouveau(x) produit(s) valide(s) • <strong>${d.duplicateCount}</strong> doublon(s) ignoré(s).</p>
+          ${d.errors?.length ? `<div class="inline-notice is-warning" style="margin-bottom:8px;"><strong>${d.errors.length > 1 ? `${d.errors.length} lignes à corriger` : '1 ligne à corriger'} :</strong><br/>${d.errors.slice(0, 8).map((er) => esc(er.message)).join('<br/>')}</div>` : ''}
+          <p style="margin:0 0 6px;">Format : <strong>${esc(String(d.format || '').toUpperCase())}</strong> • <strong>${d.validNewCount}</strong> ${d.validNewCount > 1 ? 'nouveaux produits prêts' : 'nouveau produit prêt'} • <strong>${d.duplicateCount}</strong> ${d.duplicateCount > 1 ? 'déjà présents, ignorés' : 'déjà présent, ignoré'}.</p>
           ${d.rows?.length > 0 ? `<div class="table-wrap" style="max-height:220px;overflow:auto;"><table><thead><tr><th>Ligne</th><th>Nom</th><th>Type</th><th>Catégorie</th><th>Prix</th>${canSeeCosts() ? '<th>Coût</th>' : ''}<th>Statut</th></tr></thead><tbody>${d.rows
             .slice(0, 40)
             .map(
@@ -4999,7 +5403,7 @@ function openCsvImportModal() {
     const btn = e.currentTarget;
     const allowSkip = Boolean(document.getElementById('csv-allow-skip-errors')?.checked);
     btn.disabled = true;
-    btn.textContent = 'Importation atomique...';
+    btn.textContent = 'Importation en cours…';
     try {
       const res = await apiFetch('/api/catalog/import/commit', {
         method: 'POST',
@@ -5163,6 +5567,7 @@ function bindCatalog() {
         body: {
           name: document.getElementById('cat-name').value,
           description: document.getElementById('cat-desc').value || undefined,
+          color: pickedCategoryColor('cat-color'),
         },
       });
       showToast('Catégorie créée', 'success');
@@ -5178,10 +5583,7 @@ function bindCatalog() {
     if (!file) return;
     try {
       state.prodDraftImageUrl = await compressProductImageFile(file);
-      const wrap = document.getElementById('prod-photo-preview-wrap');
-      if (wrap && state.prodDraftImageUrl) {
-        wrap.innerHTML = `<img src="${esc(state.prodDraftImageUrl)}" alt="Aperçu" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />`;
-      }
+      setProductPhotoPreview('prod-photo-preview-wrap', 'prod-photo-file', 'btn-prod-photo-clear', state.prodDraftImageUrl);
       showToast('Photo prête à être enregistrée', 'info');
     } catch (err) {
       e.target.value = '';
@@ -5192,8 +5594,7 @@ function bindCatalog() {
   document.getElementById('btn-prod-photo-clear')?.addEventListener('click', () => {
     state.prodDraftImageUrl = null;
     if (prodPhotoInp) prodPhotoInp.value = '';
-    const wrap = document.getElementById('prod-photo-preview-wrap');
-    if (wrap) wrap.innerHTML = '';
+    setProductPhotoPreview('prod-photo-preview-wrap', 'prod-photo-file', 'btn-prod-photo-clear', null);
   });
 
   document.getElementById('btn-catalog-archived')?.addEventListener('click', () => openArchivedProductsModal());
@@ -5235,6 +5636,32 @@ function bindCatalog() {
       if (state.catalogKind !== 'all') state.catalogKind = isStockItem(res?.data || { product_type: document.getElementById('prod-type')?.value }) ? 'stock' : 'sale';
       showToast('Produit ajouté au catalogue', 'success');
       await refreshAllData({ force: true });
+    });
+  });
+
+  // Lot D (D4) : « Indisponible » / « Remettre en vente » (jamais de retour automatique).
+  document.querySelector('[data-catalog-unavailable]')?.addEventListener('click', () => {
+    state.catalogUnavailableOnly = !state.catalogUnavailableOnly;
+    if (state.catalogUnavailableOnly && state.catalogKind === 'stock') state.catalogKind = 'sale';
+    renderRoute();
+  });
+  document.querySelectorAll('[data-avail-qty]').forEach((btn) => {
+    btn.addEventListener('click', () => openAvailableQuantityModal(btn.dataset.availQty));
+  });
+  document.querySelectorAll('[data-avail-toggle]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        const res = await apiFetch(`/api/catalog/products/${btn.dataset.availToggle}/availability`, {
+          method: 'PUT',
+          body: { unavailable: btn.dataset.availNext === '1' },
+        });
+        showToast(res?.message || 'Disponibilité enregistrée', 'success');
+        await refreshAllData({ force: true });
+      } catch (err) {
+        btn.disabled = false;
+        showToast(err.message, 'error');
+      }
     });
   });
 
@@ -5294,14 +5721,8 @@ function bindCatalog() {
               <input id="pe-desc" data-field="description" value="${esc(prod.description || '')}" placeholder="Description visible sur le menu QR" />
             </div>
             <div class="field">
-              <label for="pe-photo-file">Photo du produit (JPG, PNG, WebP)</label>
-              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <input id="pe-photo-file" data-field="imageDataUrl imageUrl image" type="file" accept="image/jpeg,image/png,image/webp" style="flex:1;" />
-                <button type="button" id="btn-pe-photo-del" class="btn btn-outline btn-sm" ${pendingImageUrl ? '' : 'style="display:none;"'}>Retirer photo</button>
-              </div>
-              <div id="pe-photo-preview" style="margin-top:6px;">
-                ${pendingImageUrl ? `<img src="${esc(pendingImageUrl)}" alt="Photo actuelle" style="width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />` : '<span class="muted-text" style="font-size:12px;">Aucune photo enregistrée.</span>'}
-              </div>
+              <span class="field-label-text">Photo du produit</span>
+              ${productPhotoPickerHtml({ inputId: 'pe-photo-file', previewId: 'pe-photo-preview', clearId: 'btn-pe-photo-del', clearLabel: 'Retirer la photo', url: pendingImageUrl })}
             </div>
             <div style="display:flex;gap:8px;justify-content:flex-end;">
               <button type="button" id="btn-pe-cancel" class="btn btn-outline">Annuler</button>
@@ -5313,17 +5734,13 @@ function bindCatalog() {
       document.getElementById('btn-pe-cancel')?.addEventListener('click', closeModal);
       const peFile = document.getElementById('pe-photo-file');
       const peDel = document.getElementById('btn-pe-photo-del');
-      const pePrev = document.getElementById('pe-photo-preview');
       peFile?.addEventListener('change', async (e) => {
         const f = e.target.files?.[0];
         if (!f) return;
         try {
           pendingImageUrl = await compressProductImageFile(f);
           imageDirty = true;
-          if (pePrev && pendingImageUrl) {
-            pePrev.innerHTML = `<img src="${esc(pendingImageUrl)}" alt="Aperçu" style="width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />`;
-          }
-          if (peDel) peDel.style.display = 'inline-flex';
+          setProductPhotoPreview('pe-photo-preview', 'pe-photo-file', 'btn-pe-photo-del', pendingImageUrl);
         } catch (err) {
           e.target.value = '';
           showToast(err.message, 'error');
@@ -5333,8 +5750,7 @@ function bindCatalog() {
         pendingImageUrl = null;
         imageDirty = true;
         if (peFile) peFile.value = '';
-        if (pePrev) pePrev.innerHTML = '<span class="muted-text" style="font-size:12px;">Photo supprimée à l’enregistrement.</span>';
-        peDel.style.display = 'none';
+        setProductPhotoPreview('pe-photo-preview', 'pe-photo-file', 'btn-pe-photo-del', null, 'Retirée à l’enregistrement');
       });
 
       const editForm = document.getElementById('product-edit-form');
@@ -5395,6 +5811,25 @@ function bindCatalog() {
     });
   });
 
+  // Lot D (D4) : monter / descendre une catégorie ; tout l'ordre est enregistré d'un coup.
+  document.querySelectorAll('[data-cat-move]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const ids = state.categories.map((c) => c.id);
+      const from = ids.indexOf(btn.dataset.catMove);
+      const to = from + Number(btn.dataset.catDir);
+      if (from < 0 || to < 0 || to >= ids.length) return;
+      [ids[from], ids[to]] = [ids[to], ids[from]];
+      document.querySelectorAll('[data-cat-move]').forEach((b) => { b.disabled = true; });
+      try {
+        await apiFetch('/api/catalog/categories/order', { method: 'PUT', body: { ids } });
+        showToast('Ordre des catégories enregistré', 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      await refreshAllData({ force: true });
+    });
+  });
+
   document.querySelectorAll('[data-edit-category]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const cat = state.categories.find((c) => c.id === btn.dataset.editCategory);
@@ -5404,6 +5839,7 @@ function bindCatalog() {
         `<form id="cat-edit-form" class="form-stack">
           <div class="field"><label>Nom</label><input id="ce-name" data-field="name" required value="${esc(cat.name)}" /></div>
           <div class="field"><label>Description</label><input id="ce-desc" data-field="description" value="${esc(cat.description || '')}" placeholder="Optionnel" /></div>
+          ${categoryColorPickerHtml('ce-color', cat.color || '')}
           <div style="display:flex;gap:8px;justify-content:flex-end;">
             <button type="button" id="btn-ce-cancel" class="btn btn-outline">Annuler</button>
             <button type="submit" class="btn btn-primary">Enregistrer</button>
@@ -5420,6 +5856,7 @@ function bindCatalog() {
             body: {
               name: document.getElementById('ce-name').value.trim(),
               description: document.getElementById('ce-desc').value.trim() || null,
+              color: pickedCategoryColor('ce-color'),
             },
           });
           closeModal();
@@ -5456,29 +5893,17 @@ function bindCatalog() {
     btn.addEventListener('click', () => {
       const rec = state.recipes.find((r) => r.id === btn.dataset.editRecipe);
       if (!rec) return;
-      // Ingrédient archivé (retiré du catalogue) : ligne « Nom (archivé) — à remplacer » au lieu d'une ligne vide.
-      const archivedIng = (ingId) => {
-        if (!ingId) return null;
-        const inList = state.products.find((p) => p.id === ingId);
-        if (inList && inList.is_active !== false) return null;
-        const ing = (rec.ingredients || []).find((i) => i.ingredientId === ingId);
-        return { name: inList?.name || ing?.ingredientName || 'Ingrédient' };
-      };
-      const buildIngRowHtml = (ingId = '', qty = '') => {
-        const archived = archivedIng(ingId);
-        return `
-        <div class="field-row rec-edit-ing-row${archived ? ' rec-ing-archived' : ''}">
-          <select class="re-ing-select input-inline" required>
-            <option value="">Ingrédient...</option>
-            ${archived ? `<option value="${esc(ingId)}" selected>${esc(archived.name)} (archivé) — à remplacer</option>` : ''}
-            ${recipeIngredientOptions(rec.finished_product_id, archived ? '' : ingId)}
-          </select>
-          <div style="display:flex;gap:6px;">
-            <input class="re-ing-qty input-inline" type="number" step="0.0001" min="0.0001" required value="${esc(qty)}" placeholder="Qté" />
-            <button type="button" class="btn btn-danger btn-sm btn-rem-re-ing">&times;</button>
-          </div>
-        </div>
-      `;
+      // Lot D (D4) : lignes écrites en texte ; un ingrédient archivé reste affiché « à remplacer ».
+      const editIngRowHtml = (ing) => {
+        const inList = state.products.find((p) => p.id === ing.ingredientId);
+        const archived = !inList || inList.is_active === false;
+        return recipeIngRowHtml({
+          ingredientId: ing.ingredientId,
+          name: inList?.name || ing.ingredientName || 'Ingrédient',
+          qty: ing.quantityRequired,
+          unit: inList?.unit || ing.unit || '',
+          archived,
+        });
       };
       openModal(
         `Modifier la recette • ${rec.recipe_name}`,
@@ -5491,7 +5916,7 @@ function bindCatalog() {
           <div class="field">
             <label>Ingrédients</label>
             <div id="re-ing-rows" class="form-stack">
-              ${(rec.ingredients || []).map((ing) => buildIngRowHtml(ing.ingredientId, ing.quantityRequired)).join('')}
+              ${(rec.ingredients || []).map((ing) => editIngRowHtml(ing)).join('')}
             </div>
             <button id="btn-re-add-ing" type="button" class="btn btn-outline btn-sm" style="align-self:flex-start;margin-top:6px;">+ Ajouter un ingrédient</button>
           </div>
@@ -5503,39 +5928,48 @@ function bindCatalog() {
       );
       document.getElementById('btn-re-cancel')?.addEventListener('click', closeModal);
       const rowsWrap = document.getElementById('re-ing-rows');
-      rowsWrap?.querySelectorAll('.btn-rem-re-ing').forEach((b) => b.addEventListener('click', () => b.closest('.rec-edit-ing-row')?.remove()));
+      const editDishId = () => rec.finished_product_id;
+      rowsWrap?.querySelectorAll('[data-ing-row]').forEach((row) => bindRecipeIngRow(row, editDishId));
       document.getElementById('btn-re-add-ing')?.addEventListener('click', () => {
-        if (!rowsWrap) return;
-        const tmp = document.createElement('div');
-        tmp.innerHTML = buildIngRowHtml();
-        const row = tmp.firstElementChild;
-        row.querySelector('.btn-rem-re-ing')?.addEventListener('click', () => row.remove());
-        rowsWrap.appendChild(row);
+        appendRecipeIngRow(rowsWrap, editDishId)?.querySelector('.ing-name')?.focus();
       });
       const form = document.getElementById('recipe-edit-form');
       form?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        const ingredients = collectRecipeIngRows(rowsWrap);
+        if (!ingredients) return;
         await withFormSubmit(form, async () => {
-          const ingredients = [...document.querySelectorAll('#re-ing-rows .rec-edit-ing-row')].map((row) => ({
-            ingredientId: row.querySelector('.re-ing-select').value,
-            quantityRequired: parseFloat(row.querySelector('.re-ing-qty').value),
-          }));
-          const saved = await apiFetch(`/api/catalog/recipes/${rec.id}`, {
-            method: 'PUT',
-            body: {
-              name: document.getElementById('re-name').value.trim(),
-              outputQuantity: parseFloat(document.getElementById('re-output').value || '1'),
-              instructions: document.getElementById('re-inst').value.trim() || null,
-              isActive: true,
-              ingredients,
-            },
-          });
+          let saved;
+          try {
+            saved = await apiFetch(`/api/catalog/recipes/${rec.id}`, {
+              method: 'PUT',
+              body: {
+                name: document.getElementById('re-name').value.trim(),
+                outputQuantity: parseFloat(document.getElementById('re-output').value || '1'),
+                instructions: document.getElementById('re-inst').value.trim() || null,
+                isActive: true,
+                ingredients,
+              },
+            });
+          } catch (err) {
+            if (showServerIngredientSuggestion(rowsWrap, err, editDishId)) return;
+            throw err;
+          }
+          const savedLines = saved?.data?.ingredients || ingredients;
+          const created = saved?.createdIngredients || [];
+          if (created.length) {
+            for (const p of created) {
+              if (!state.products.some((x) => x.id === p.id)) {
+                state.products.push({ id: p.id, name: p.name, unit: p.unit, product_type: 'raw_material', inventory_tracking: 'direct', is_active: true, current_stock: 0, cost_price: canSeeCosts() ? 0 : null });
+              }
+            }
+          }
           // La fiche affichée reprend tout de suite ce que le serveur a enregistré (étapes, nom, portions,
           // ingrédients), sans attendre le rechargement : s'il est lent ou échoue, rien ne reste périmé.
-          applySavedRecipe(rec, saved?.data, ingredients);
+          applySavedRecipe(rec, saved?.data, savedLines);
           closeModal();
           renderRoute();
-          showToast('Fiche recette mise à jour', 'success');
+          showToast(`Fiche recette mise à jour.${createdIngredientsNote(saved)}`, 'success');
           await refreshAllData({ force: true });
         });
       });
@@ -5589,27 +6023,28 @@ function bindCatalog() {
   if (document.getElementById('recipe-ing-rows')) {
     addRecipeIngredientRow();
     document.getElementById('btn-add-ing-row')?.addEventListener('click', addRecipeIngredientRow);
-    // Plat choisi : il disparaît des listes d'ingrédients (les autres choix sont conservés).
+    // Plat choisi : une ligne qui le désignait comme ingrédient est vidée (un plat n'est pas son propre ingrédient).
     document.getElementById('rec-finished')?.addEventListener('change', (e) => {
       const dishId = e.target.value;
-      document.querySelectorAll('.recipe-ing-row .ing-select').forEach((sel) => {
-        const keep = sel.value === dishId ? '' : sel.value;
-        sel.innerHTML = `<option value="">Ingrédient...</option>${recipeIngredientOptions(dishId, keep)}`;
-        sel.value = keep;
+      document.querySelectorAll('#recipe-ing-rows [data-ing-row]').forEach((row) => {
+        if (row.dataset.ingredientId === dishId) {
+          delete row.dataset.ingredientId;
+          row.querySelector('.ing-name').value = '';
+        }
+        refreshIngRowState(row, dishId);
       });
     });
     document.getElementById('recipe-create-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const rowsWrap = document.getElementById('recipe-ing-rows');
+      const ingredients = collectRecipeIngRows(rowsWrap);
+      if (!ingredients) return;
       try {
-        const ingredients = [...document.querySelectorAll('.recipe-ing-row')].map((row) => ({
-          ingredientId: row.querySelector('.ing-select').value,
-          quantityRequired: parseFloat(row.querySelector('.ing-qty').value),
-        }));
         if (ingredients.some((i) => i.ingredientId === document.getElementById('rec-finished').value)) {
           showToast('Un plat ne peut pas être son propre ingrédient.', 'error');
           return;
         }
-        await apiFetch('/api/catalog/recipes', {
+        const res = await apiFetch('/api/catalog/recipes', {
           method: 'POST',
           body: {
             finishedProductId: document.getElementById('rec-finished').value,
@@ -5619,10 +6054,11 @@ function bindCatalog() {
             ingredients,
           },
         });
-        showToast('Recette enregistrée', 'success');
-        await refreshAllData();
+        showToast(`Recette enregistrée.${createdIngredientsNote(res)}`, 'success');
+        await refreshAllData({ force: true });
       } catch (err) {
-        showToast(err.message, 'error');
+        if (showServerIngredientSuggestion(rowsWrap, err, () => document.getElementById('rec-finished')?.value || '')) return;
+        if (!err?.shownInline) showToast(err.message, 'error');
       }
     });
   }
