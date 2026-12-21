@@ -4721,7 +4721,7 @@ function renderCatalog() {
                           <button type="button" class="btn btn-outline btn-sm" data-cat-move="${esc(c.id)}" data-cat-dir="-1" aria-label="Monter ${esc(c.name)}" title="Monter" ${i === 0 ? 'disabled' : ''}>↑</button>
                           <button type="button" class="btn btn-outline btn-sm" data-cat-move="${esc(c.id)}" data-cat-dir="1" aria-label="Descendre ${esc(c.name)}" title="Descendre" ${i === all.length - 1 ? 'disabled' : ''}>↓</button>
                         </div></td>` : ''}
-                        <td data-label="Nom"><span class="cat-name"><span class="cat-color-dot" style="background:${esc(getCategoryAccentColor(c.name, c.color))};" aria-hidden="true"></span><strong>${esc(c.name)}</strong></span>${c.description ? `<div class="muted-text cat-desc">${esc(c.description)}</div>` : ''}</td>
+                        <td data-label="Nom"><div class="cat-name-cell"><span class="cat-name"><span class="cat-color-dot" style="background:${esc(getCategoryAccentColor(c.name, c.color))};" aria-hidden="true"></span><strong>${esc(c.name)}</strong></span>${c.description ? `<div class="muted-text cat-desc">${esc(c.description)}</div>` : ''}</div></td>
                         <td data-label="Type">${categoryKindBadge(c.id)}</td>
                         ${(canWrite || canDelete) ? `<td data-label="Actions" class="row-actions-cell"><div class="row-actions">${canWrite ? `<button type="button" class="btn btn-outline btn-sm" data-edit-category="${esc(c.id)}">Modifier</button>` : ''}${canDelete ? `<button type="button" class="btn btn-danger btn-sm" data-delete-category="${esc(c.id)}" data-cat-name="${esc(c.name)}">Supprimer</button>` : ''}</div></td>` : ''}
                       </tr>`

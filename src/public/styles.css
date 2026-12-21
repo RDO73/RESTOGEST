@@ -1106,7 +1106,9 @@ tbody tr:hover {
 .catalog-name-cell { min-width: 92px; }
 /* Tableaux du catalogue (ordinateur) : marges resserrées pour tout faire tenir dans la carte. */
 .table-compact th, .table-compact td { padding: 10px 7px; }
-.cat-desc { font-size: 11.5px; margin-top: 2px; }
+.cat-desc { font-size: 11.5px; margin-top: 2px; overflow-wrap: anywhere; }
+/* Catégories : nom et description l'un sous l'autre (aussi en fiche sur téléphone). */
+.cat-name-cell { min-width: 0; }
 .catalog-name-text { min-width: 0; }
 .avail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
 .avail-pill { white-space: normal; line-height: 1.25; text-align: left; }
@@ -2578,8 +2580,10 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 /* Lot B : sur ordinateur, la liste du catalogue a plus de place que le formulaire ; badges et boutons compacts. */
 @media (min-width: 1025px) {
   /* Lot D (D4) : un peu plus de place pour la liste (8/13 de la largeur au lieu de 3/5) : tout le tableau tient dès 1280 px. */
-  .two-col.catalog-products-layout { grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); }
-  #catalog-products-table td[data-label="Type"] .status-pill { white-space: normal; line-height: 1.25; }
+  .two-col.catalog-products-layout,
+  .two-col.catalog-categories-layout { grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); }
+  #catalog-products-table td[data-label="Type"] .status-pill,
+  #catalog-categories-table td[data-label="Type"] .status-pill { white-space: normal; line-height: 1.25; }
   #catalog-products-table td[data-label="Action"] { flex-direction: column; align-items: stretch; }
 }
 @media (min-width: 769px) and (max-width: 1279px) {
