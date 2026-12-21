@@ -2624,6 +2624,58 @@ html.rg-reduce-motion .m-halo::after { display: none; }
   .avail-line { justify-content: flex-end; }
 }
 
+/* Lot D (D5) : nom du fournisseur et son téléphone l'un sous l'autre (aussi en fiche sur téléphone). */
+.purch-sup { min-width: 0; overflow-wrap: anywhere; }
+/* Lot D (D5) : écran Achats, le tableau « Commandes enregistrées » tient toujours dans son cadre.
+   Ordinateur : textes et montants passent à la ligne ; 769 à 1279 px : la liste au-dessus du détail ;
+   769 à 899 px : fiches, comme sur téléphone. */
+@media (min-width: 769px) {
+  #purchases-table td { white-space: normal; }
+  #purchases-table td[data-label="Référence"] { overflow-wrap: anywhere; font-size: 12.5px; min-width: 64px; }
+  #purchases-table td[data-label="Total"] .mono { font-size: 12.5px; }
+  #purchases-table td[data-label="Statut"] .status-pill { white-space: normal; line-height: 1.25; }
+  #purchases-table td[data-label="Action"] { width: 1%; padding-left: 4px; padding-right: 4px; }
+  #purchase-items-table td { white-space: normal; }
+  #purchase-items-table td.mono { font-size: 12.5px; }
+  #purchase-items-table td[data-label="Action"] { width: 1%; padding-left: 4px; padding-right: 4px; }
+}
+@media (min-width: 769px) and (max-width: 1279px) {
+  .two-col.purchases-layout { grid-template-columns: 1fr; }
+}
+@media (min-width: 769px) and (max-width: 899px) {
+  #purchases-table thead { display: none; }
+  #purchases-table, #purchases-table tbody, #purchases-table tr, #purchases-table td { display: block; width: 100%; }
+  #purchases-table tbody tr { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 10px 12px; margin-bottom: 10px; background: #fff; }
+  #purchases-table td {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 6px 0; border-bottom: 1px dashed var(--border); text-align: right;
+  }
+  #purchases-table td:last-child { border-bottom: none; }
+  #purchases-table td::before {
+    content: attr(data-label); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em;
+    color: var(--text-muted); text-align: left; flex-shrink: 0;
+  }
+  #purchases-table td[colspan] { display: block; text-align: center; border-bottom: none; }
+  #purchases-table td[colspan]::before { display: none; }
+  #purchases-table td[data-label="Action"] { width: 100%; }
+  #purchase-items-table thead { display: none; }
+  #purchase-items-table, #purchase-items-table tbody, #purchase-items-table tr, #purchase-items-table td { display: block; width: 100%; }
+  #purchase-items-table tbody tr { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 10px 12px; margin-bottom: 10px; background: #fff; }
+  #purchase-items-table td {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 6px 0; border-bottom: 1px dashed var(--border); text-align: right;
+  }
+  #purchase-items-table td:last-child { border-bottom: none; }
+  #purchase-items-table td::before {
+    content: attr(data-label); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em;
+    color: var(--text-muted); text-align: left; flex-shrink: 0;
+  }
+  #purchase-items-table td[colspan] { display: block; text-align: center; border-bottom: none; }
+  #purchase-items-table td[colspan]::before { display: none; }
+  #purchase-items-table td[data-label="Action"] { width: 100%; }
+  #purchase-items-table .row-actions { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; }
+}
+
 /* Correction A : fenêtre « Réinitialiser la démo » — ce qui est remis à zéro / conservé */
 .demo-reset-details { font-size: 14px; line-height: 1.5; }
 .demo-reset-details p { margin: 8px 0 4px; }

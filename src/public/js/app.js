@@ -6406,7 +6406,7 @@ function purchaseRemainingHtml(p, cur) {
       ? '<span class="muted-text">Payé, source non renseignée</span>'
       : '<span class="status-pill status-completed">Payé</span>';
   }
-  return `<strong class="mono" style="color:var(--danger);">${esc(fmtMoney(p.remaining_amount, cur))}</strong>`;
+  return `<strong class="mono" style="color:var(--danger);">${esc(catalogMoneyText(fmtMoney(p.remaining_amount, cur)))}</strong>`;
 }
 
 /** Lot C, étape 2 : paiements d'un achat (acompte puis solde) et formulaire « Payer le fournisseur ». */
@@ -6464,7 +6464,7 @@ const MARKET_PURCHASE_LABEL = 'Achat au marché, sans fournisseur';
 function purchaseSupplierHtml(name, phone, block = false) {
   if (!name) return `<span class="muted-text">${esc(MARKET_PURCHASE_LABEL)}</span>`;
   const tel = phone ? `<a href="tel:${esc(String(phone).replace(/[^0-9+]/g, ''))}" style="white-space:nowrap;">${esc(phone)}</a>` : '';
-  if (block) return `${esc(name)}${tel ? `<div class="muted-text" style="font-size:12px;margin-top:2px;">Tél. ${tel}</div>` : ''}`;
+  if (block) return `<div class="purch-sup">${esc(name)}${tel ? `<div class="muted-text" style="font-size:12px;margin-top:2px;">Tél. ${tel}</div>` : ''}</div>`;
   return `<strong>${esc(name)}</strong>${tel ? ` · Tél. ${tel}` : ''}`;
 }
 
@@ -6552,7 +6552,7 @@ function renderPurchases() {
     </div>
 
     ${sub === 'orders'
-      ? `<div class="two-col">
+      ? `<div class="two-col purchases-layout">
             <div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
               <div class="card">
                 <div class="section-head"><h3>Nouvelle commande fournisseur</h3></div>
@@ -6583,7 +6583,7 @@ function renderPurchases() {
               <div class="card">
                 <div class="section-head"><h3>Commandes enregistrées</h3></div>
                 <div class="table-wrap">
-                  <table class="responsive-table">
+                  <table id="purchases-table" class="responsive-table table-compact">
                     <thead><tr><th>Réf.</th><th>Fournisseur</th><th>Total</th><th>Statut</th><th>Action</th></tr></thead>
                     <tbody>
                       ${state.purchases.length === 0
@@ -6593,7 +6593,7 @@ function renderPurchases() {
             (p) => `<tr>
                                   <td data-label="Référence" class="mono"><strong>${esc(p.reference)}</strong></td>
                                   <td data-label="Fournisseur">${purchaseSupplierHtml(p.supplier_name, p.supplier_phone, true)}</td>
-                                  <td data-label="Total"><span class="mono">${esc(fmtMoney(p.total_amount, cur))}</span>${p.remaining_amount === null || p.remaining_amount === undefined ? '' : `<div style="font-size:12px;margin-top:2px;">${Number(p.remaining_amount) > 0 ? 'Reste : ' : ''}${purchaseRemainingHtml(p, cur)}</div>`}</td>
+                                  <td data-label="Total"><span class="mono">${esc(catalogMoneyText(fmtMoney(p.total_amount, cur)))}</span>${p.remaining_amount === null || p.remaining_amount === undefined ? '' : `<div style="font-size:12px;margin-top:2px;">${Number(p.remaining_amount) > 0 ? 'Reste : ' : ''}${purchaseRemainingHtml(p, cur)}</div>`}</td>
                                   <td data-label="Statut">${statusBadge(p.status)}</td>
                                   <td data-label="Action"><button class="btn btn-outline btn-sm" data-open-purch="${esc(p.id)}" type="button">Gérer</button></td>
                                 </tr>`
@@ -6616,7 +6616,7 @@ function renderPurchases() {
         : `
                     <p class="muted-text" style="margin-bottom:12px;">Fournisseur : ${purchaseSupplierHtml(ap.supplier_name, ap.supplier_phone)} • Total : <strong class="mono">${esc(fmtMoney(ap.total_amount, cur))}</strong>${Number(ap.paid_amount || 0) > 0 || ap.status === 'received' ? ` • Reste à payer : ${purchaseRemainingHtml(ap, cur)}` : ''}</p>
                     <div class="table-wrap" style="margin-bottom:14px;">
-                      <table class="responsive-table">
+                      <table id="purchase-items-table" class="responsive-table table-compact">
                         <thead><tr><th>Produit</th><th>Qté</th><th>Prix unitaire</th><th>Sous-total</th><th></th></tr></thead>
                         <tbody>
                           ${(ap.items || []).length === 0
@@ -6624,12 +6624,12 @@ function renderPurchases() {
           : ap.items
             .map(
               (it) => `<tr>
-                                      <td data-label="Produit"><strong>${esc(it.product_name)}</strong>${purchaseItemTypeHtml(it)}</td>
+                                      <td data-label="Produit"><div class="purch-sup"><strong>${esc(it.product_name)}</strong>${purchaseItemTypeHtml(it)}</div></td>
                                       <td data-label="Qté" class="mono">${esc(fmtQty(it.quantity))} ${esc(unitFor(it.quantity, it.unit))}</td>
-                                      <td data-label="Prix unitaire" class="mono">${esc(fmtMoney(it.unit_cost, cur))}</td>
-                                      <td data-label="Sous-total" class="mono">${esc(fmtMoney(it.subtotal, cur))}</td>
+                                      <td data-label="Prix unitaire" class="mono">${esc(catalogMoneyText(fmtMoney(it.unit_cost, cur)))}</td>
+                                      <td data-label="Sous-total" class="mono">${esc(catalogMoneyText(fmtMoney(it.subtotal, cur)))}</td>
                                       <td data-label="Action">${(ap.status === 'ordered' || ap.status === 'draft') && can('purchases:write')
-                  ? `<div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-outline btn-sm" data-edit-purch-item="${esc(it.id)}" type="button">Modifier</button><button class="btn btn-danger btn-sm" data-del-purch-item="${esc(it.id)}" type="button">Supprimer</button></div>`
+                  ? `<div class="row-actions"><button class="btn btn-outline btn-sm" data-edit-purch-item="${esc(it.id)}" type="button">Modifier</button><button class="btn btn-danger btn-sm" data-del-purch-item="${esc(it.id)}" type="button">Supprimer</button></div>`
                   : '—'
                 }</td>
                                     </tr>`
