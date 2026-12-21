@@ -1826,29 +1826,34 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
   // Lot C : pays et devise bloqués après la première vente (sauf autorisation du support, une fois).
   const countryLock = state.subscriptionData?.countryLock || { hasSales: false, unlocked: false, locked: false };
 
+  // Lot D (D5) : page relue pour un restaurateur : mots simples, prix dans la monnaie du pays.
   const cycleLabels = {
-    monthly: 'Mensuel (1 mois)',
-    quarterly: 'Trimestriel (3 mois)',
-    semiannual: 'Semestriel (6 mois)',
-    yearly: 'Annuel (12 mois • 2 mois offerts)',
+    monthly: 'par mois',
+    quarterly: 'pour 3 mois',
+    semiannual: 'pour 6 mois',
+    yearly: 'pour 12 mois (2 mois offerts)',
   };
+  const dateOnly = (d) => String(fmtDate(d) || '').replace(/\s+\d{1,2}[:h]\d{2}.*$/, '');
+  const daysLeft = Number(sub?.daysRemaining ?? 14);
+  const planNameOf = (code) => plans.find((p) => p.code === code)?.name || 'Formule';
+  const limitText = (n, one, many, unlimitedAt) => (Number(n) >= unlimitedAt ? `${many.charAt(0).toUpperCase()}${many.slice(1)} sans limite` : `${n} ${Number(n) > 1 ? many : one}`);
 
   return `
     <div class="license-hero">
       <div>
         <div class="brand-badge" style="margin-bottom:8px;">
           <span class="brand-dot"></span>
-          <span>Abonnement &amp; Licence MyRestoGest</span>
+          <span>Votre abonnement MyRestoGest</span>
         </div>
         <h3 style="margin:0 0 4px;font-family:var(--font-display);font-size:20px;">
-          ${sub ? esc(sub.plan_name || sub.plan_code) : 'Essai Gratuit Cloud'} — ${statusBadge(sub?.status || 'trial')}
+          ${sub ? esc(sub.plan_name || planNameOf(sub.plan_code)) : 'Essai gratuit'} — ${statusBadge(sub?.status || 'trial')}
         </h3>
         <p style="margin:0;color:#cbd5e1;font-size:13px;">
           Établissement : <strong>${esc(state.company?.name || 'Mon Établissement')}</strong>
-          • Pays : <strong>${esc(selectedCountry.name)} (${esc(activeCountryCode)})</strong>
-          • Devise : <strong>${esc(currencyLabel(selectedCountry.currency_code || cur))}</strong>
-          • Jours restants : <strong>${sub?.daysRemaining ?? 14} j</strong>
-          ${sub?.current_period_end ? ` • Échéance : ${esc(fmtDate(sub.current_period_end))}` : ''}
+          • Pays : <strong>${esc(selectedCountry.name)}</strong>
+          • Monnaie : <strong>${esc(currencyLabel(selectedCountry.currency_code || cur))}</strong>
+          • <strong>${daysLeft > 1 ? `${daysLeft} jours restants` : daysLeft === 1 ? '1 jour restant' : 'Dernier jour'}</strong>
+          ${sub?.current_period_end ? ` • Fin le ${esc(dateOnly(sub.current_period_end))}` : ''}
         </p>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -1856,7 +1861,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
       .map(
         (c) =>
           `<button type="button" class="btn ${cycle === c ? 'btn-primary' : 'btn-outline'} btn-sm" data-bill-cycle="${c}">
-                ${c === 'monthly' ? 'Mensuel' : c === 'quarterly' ? 'Trimestriel' : c === 'semiannual' ? 'Semestriel' : 'Annuel (-17%)'}
+                ${c === 'monthly' ? 'Au mois' : c === 'quarterly' ? '3 mois' : c === 'semiannual' ? '6 mois' : '1 an (2 mois offerts)'}
               </button>`
       )
       .join('')}
@@ -1867,22 +1872,22 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
       ? `<div class="card" style="margin-bottom:18px;">
           <div class="section-head" style="margin-bottom:10px;">
             <div>
-              <h3 style="margin:0;">Utilisation actuelle &amp; Quotas de votre formule (${esc(sub?.plan_name || 'Pro Cloud Restaurant')})</h3>
+              <h3 style="margin:0;">Ce que vous utilisez (formule ${esc(sub?.plan_name || planNameOf(sub?.plan_code) || 'Pro Cloud Restaurant')})</h3>
               <p class="muted-text" style="margin:3px 0 0;font-size:12px;">
                 ${sub?.status === 'trial'
-                  ? `Votre essai gratuit de 14 jours active les quotas de la formule Pro Cloud. À l’échéance (${esc(fmtDate(sub?.trial_ends_at || sub?.current_period_end))}), toutes vos données sont intégralement conservées en mode lecture seule jusqu’au choix d’un forfait.`
+                  ? `Pendant l’essai gratuit de 14 jours, vous avez tout ce que propose la formule Pro Cloud Restaurant. Après le ${esc(dateOnly(sub?.trial_ends_at || sub?.current_period_end))}, sans formule choisie, toutes vos données restent gardées : vous pourrez les voir, mais plus vendre ni modifier, jusqu’à votre abonnement.`
                   : sub?.isReadOnly
-                    ? 'Votre période est arrivée à échéance : vos données sont intégralement préservées en consultation. Choisissez une formule ci-dessous pour réactiver les écritures.'
-                    : `Période active du ${esc(fmtDate(sub?.current_period_start || sub?.starts_at))} au ${esc(fmtDate(sub?.current_period_end || sub?.ends_at))}.`}
+                    ? 'Votre abonnement est terminé : toutes vos données sont gardées et visibles. Choisissez une formule ci-dessous pour pouvoir de nouveau vendre et modifier.'
+                    : `Abonnement en cours, du ${esc(dateOnly(sub?.current_period_start || sub?.starts_at))} au ${esc(dateOnly(sub?.current_period_end || sub?.ends_at))}.`}
               </p>
             </div>
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;">
             ${[
-              { label: 'Utilisateurs actifs', val: usage.activeUsers, max: usage.quotas?.maxUsers || sub?.max_users || 10 },
-              { label: 'Tables & QR actifs', val: usage.activeTables, max: usage.quotas?.maxTables || sub?.max_tables || 50 },
+              { label: 'Comptes (vous et votre équipe)', val: usage.activeUsers, max: usage.quotas?.maxUsers || sub?.max_users || 10 },
+              { label: 'Tables et QR codes', val: usage.activeTables, max: usage.quotas?.maxTables || sub?.max_tables || 50 },
               { label: 'Produits au catalogue', val: usage.activeProducts, max: usage.quotas?.maxProducts || sub?.max_products || 500 },
-              { label: 'Établissements / Sites', val: usage.activeLocations, max: usage.quotas?.maxLocations || sub?.max_locations || 1 },
+              { label: 'Établissements', val: usage.activeLocations, max: usage.quotas?.maxLocations || sub?.max_locations || 1 },
             ]
               .map((q) => {
                 const unlimited = Number(q.max) >= 999;
@@ -1891,7 +1896,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
                 return `<div style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-elevated);">
                   <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px;">
                     <span class="muted-text">${esc(q.label)}</span>
-                    <strong class="mono" style="color:${over ? '#dc2626' : 'var(--text-main)'};">${q.val} / ${unlimited ? 'Illimité' : q.max}</strong>
+                    <strong class="mono" style="color:${over ? '#dc2626' : 'var(--text-main)'};">${q.val} / ${unlimited ? 'sans limite' : q.max}</strong>
                   </div>
                   <div style="height:6px;background:#e2e8f0;border-radius:999px;overflow:hidden;">
                     <div style="width:${pct}%;height:100%;background:${over ? '#dc2626' : '#ea580c'};border-radius:999px;"></div>
@@ -1926,20 +1931,20 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
               <div class="section-head" style="margin-bottom:4px;">
                 <h3>${esc(plan.name)}</h3>
                 ${isCurrent
-            ? '<span class="status-pill status-open">Plan Actif</span>'
+            ? '<span class="status-pill status-open">Votre formule</span>'
             : isPro
-              ? '<span class="status-pill status-info">Populaire</span>'
+              ? '<span class="status-pill status-info">La plus choisie</span>'
               : ''
           }
               </div>
               <div class="muted-text" style="font-size:12px;margin-bottom:10px;">
-                Jusqu'à <strong>${Number(plan.max_users) >= 999 ? 'Illimité' : (plan.max_users || 10)}</strong> utilisateurs • <strong>${Number(plan.max_tables) >= 999 ? 'Illimité' : (plan.max_tables || 50)}</strong> tables QR • <strong>${Number(plan.max_products) >= 9999 ? 'Illimité' : (plan.max_products || 500)}</strong> produits • <strong>${plan.max_locations || 1}</strong> ${Number(plan.max_locations || 1) > 1 ? 'sites' : 'site'}
+                ${esc(limitText(plan.max_users || 10, 'compte', 'comptes', 999))} • ${esc(limitText(plan.max_tables || 50, 'table', 'tables', 999))} • ${esc(limitText(plan.max_products || 500, 'produit', 'produits', 9999))} • ${esc(limitText(plan.max_locations || 1, 'établissement', 'établissements', 999))}
               </div>
               ${(() => {
                 const overages = describePlanOverages(usage, plan);
                 return overages.length
                   ? `<div class="plan-overage-note" style="margin-bottom:10px;padding:7px 10px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);font-size:11.5px;color:#b45309;">
-                    ℹ️ ${overages.length > 1 ? 'Limites dépassées' : 'Limite dépassée'} pour cette formule : <strong>${esc(overages.join(' ; '))}</strong>. Aucune donnée ne sera supprimée, mais vous devrez désactiver l’excédent avant d’en créer de nouveaux.
+                    Avec cette formule, vous dépassez : <strong>${esc(overages.join(' ; '))}</strong>. Rien ne sera supprimé, mais il faudra désactiver ce qui dépasse avant d’en ajouter.
                   </div>`
                   : '';
               })()}
@@ -1947,12 +1952,12 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
                 <div class="pricing-price">${esc(fmtMoney(displayPrice, displayCurrency))}</div>
                 <span class="muted-text">${esc(cycleLabels[cycle] || cycle)}</span>
                 ${hasOfficial
-            ? `<div style="font-size:11px;color:#10b981;margin-top:2px;">✓ Tarif officiel local (${esc(selectedCountry.name)})</div>`
+            ? `<div style="font-size:11px;color:#10b981;margin-top:2px;">Prix pour ${esc(selectedCountry.code === 'GN' ? 'la Guinée' : selectedCountry.code === 'SN' ? 'le Sénégal' : selectedCountry.name)}</div>`
             : isEstimate
-              ? `<div style="font-size:11px;color:#f59e0b;margin-top:2px;">ℹ️ Estimation indicative (1 FCFA ≈ ${esc(pInfo.exchangeRate)} ${esc(currencyLabel(displayCurrency))}) — Tarif officiel local à confirmer (Réf. ${esc(fmtMoney(pInfo.referencePriceXof, 'XOF'))})</div>`
-              : `<div style="font-size:11px;color:#94a3b8;margin-top:2px;">Tarif de référence en FCFA (tarif local non encore configuré)</div>`
+              ? `<div style="font-size:11px;color:#f59e0b;margin-top:2px;">Prix approximatif : MyRestoGest vous confirme le prix exact avant le paiement.</div>`
+              : `<div style="font-size:11px;color:#94a3b8;margin-top:2px;">Prix en FCFA : MyRestoGest vous confirme le prix dans votre monnaie avant le paiement.</div>`
           }
-                ${setupFee > 0 ? `<div style="font-size:11px;color:#fdba74;margin-top:2px;">+ Frais d'installation initiale : ${esc(fmtMoney(setupFee, displayCurrency))}</div>` : '<div style="font-size:11px;color:#10b981;margin-top:2px;">✓ Installation & mise en service offertes</div>'}
+                ${setupFee > 0 ? `<div style="font-size:11px;color:#c2410c;margin-top:2px;">+ Mise en route, une seule fois : ${esc(fmtMoney(setupFee, displayCurrency))}</div>` : '<div style="font-size:11px;color:#10b981;margin-top:2px;">Mise en route offerte</div>'}
               </div>
               <ul class="pricing-features" style="margin:12px 0;">
                 ${features.map((f) => `<li>${esc(f)}</li>`).join('')}
@@ -1962,7 +1967,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
                 class="btn ${isPro ? 'btn-primary' : 'btn-outline'} btn-full"
                 data-open-sub-wizard="${esc(plan.code)}"
               >
-                ${isCurrent ? 'Renouveler / Prolonger cet abonnement' : 'Choisir ce plan & Souscrire'}
+                ${isCurrent ? 'Prolonger mon abonnement' : 'Choisir cette formule'}
               </button>
             </div>
           `;
@@ -1972,13 +1977,13 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
 
     <div class="two-col">
       <div class="card">
-        <div class="section-head"><h3>📄 Mes Factures &amp; Paiements SaaS (${invoices.length} / ${transactions.length})</h3></div>
+        <div class="section-head"><h3>Mes paiements et factures (${transactions.length})</h3></div>
         <div class="table-wrap">
           <table class="responsive-table">
-            <thead><tr><th>Réf.</th><th>Formule</th><th>Montant</th><th>Statut</th><th>Action</th></tr></thead>
+            <thead><tr><th>Numéro</th><th>Formule</th><th>Montant</th><th>État</th><th>Facture</th></tr></thead>
             <tbody>
               ${transactions.length === 0
-      ? '<tr><td colspan="5" class="muted-text">Aucune transaction d’abonnement pour le moment.</td></tr>'
+      ? '<tr><td colspan="5" class="muted-text">Aucun paiement d’abonnement pour le moment.</td></tr>'
       : transactions
         .map((tx) => {
           const inv = invoices.find((i) => i.payment_reference === tx.transaction_ref);
@@ -1987,13 +1992,13 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
               ? 'Paiement validé'
               : tx.status === 'pending'
                 ? tx.manual_reference
-                  ? 'Paiement en attente de vérification'
-                  : 'Paiement initié (en attente)'
+                  ? 'Paiement envoyé, en cours de vérification'
+                  : 'Paiement commencé, pas encore reçu'
                 : tx.status === 'failed' || tx.status === 'rejected'
                   ? 'Paiement refusé'
                   : tx.status === 'refunded'
                     ? 'Remboursé'
-                    : tx.status;
+                    : valueLabel(tx.status);
           const txPillClass =
             tx.status === 'confirmed'
               ? 'status-open'
@@ -2001,11 +2006,11 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
                 ? 'status-pending'
                 : 'status-closed';
           return `<tr>
-                          <td class="mono"><strong>${esc(tx.transaction_ref)}</strong><div class="muted-text" style="font-size:10px;">${esc(fmtDate(tx.created_at))}</div></td>
-                          <td>${esc(tx.plan_code)} (${esc(valueLabel(tx.billing_period))})</td>
-                          <td class="mono">${esc(fmtMoney(tx.gross_amount, tx.currency))}</td>
-                          <td><span class="status-pill ${txPillClass}">${esc(txStatusLabel)}</span></td>
-                          <td>${inv ? `<button type="button" class="btn btn-outline btn-sm" data-print-saas-inv="${esc(inv.id)}">🖨️ Facture</button>` : '<span class="muted-text">—</span>'}</td>
+                          <td data-label="Numéro" class="mono"><strong>${esc(tx.transaction_ref)}</strong><div class="muted-text" style="font-size:10px;">${esc(dateOnly(tx.created_at))}</div></td>
+                          <td data-label="Formule">${esc(planNameOf(tx.plan_code))} (${esc(valueLabel(tx.billing_period))})</td>
+                          <td data-label="Montant" class="mono">${esc(fmtMoney(tx.gross_amount, tx.currency))}</td>
+                          <td data-label="État"><span class="status-pill ${txPillClass}">${esc(txStatusLabel)}</span></td>
+                          <td data-label="Facture">${inv ? `<button type="button" class="btn btn-outline btn-sm" data-print-saas-inv="${esc(inv.id)}">Voir la facture</button>` : '<span class="muted-text">—</span>'}</td>
                         </tr>`;
         })
         .join('')
@@ -2016,46 +2021,46 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
       </div>
 
       <div class="card">
-        <div class="section-head"><h3>🌍 Pays de l'établissement &amp; Moyens de paiement autorisés</h3></div>
+        <div class="section-head"><h3>Pays et moyens de paiement</h3></div>
         <form id="form-sub-company-settings" class="form-stack">
           <div class="field-row">
             <div class="field">
-              <label>Pays de facturation (Afrique)</label>
+              <label for="scs-country">Pays du restaurant</label>
               <select id="scs-country" data-field="country countryCode" ${countryLock.locked ? 'disabled' : ''}>
                 ${countries
       .map(
         (c) =>
-          `<option value="${esc(c.code)}" data-currency="${esc(c.currency_code)}" ${activeCountryCode === c.code ? 'selected' : ''}>${esc(c.name)} (${esc(currencyLabel(c.currency_code))} • ${esc(c.dial_code)})</option>`
+          `<option value="${esc(c.code)}" data-currency="${esc(c.currency_code)}" ${activeCountryCode === c.code ? 'selected' : ''}>${esc(c.name)} (${esc(currencyLabel(c.currency_code))}, ${esc(c.dial_code)})</option>`
       )
       .join('')}
               </select>
             </div>
             <div class="field">
-              <label>Devise officielle associée</label>
+              <label for="scs-currency-label">Monnaie</label>
               <input id="scs-currency-label" readonly value="${esc(currencyLabel(selectedCountry.currency_code || cur))}" />
               <input id="scs-currency" data-field="currency" type="hidden" value="${esc(selectedCountry.currency_code || cur)}" />
             </div>
           </div>
           <div class="field">
-            <label>Numéro WhatsApp du Gérant (Rapports Z &amp; Commandes)</label>
+            <label for="scs-whatsapp">Numéro WhatsApp qui reçoit les clôtures de caisse et les commandes</label>
             <input id="scs-whatsapp" data-field="whatsappPhone" value="${esc(settings.whatsapp_phone || '')}" placeholder="${esc(selectedCountry.dial_code || '+221')} ..." />
           </div>
           ${countryLock.locked
-      ? '<p class="form-hint-box" id="scs-country-locked">🔒 Le pays et la devise sont bloqués depuis votre première vente. En cas d’erreur, contactez le support MyRestoGest.</p>'
+      ? '<p class="form-hint-box" id="scs-country-locked">Le pays et la monnaie ne peuvent plus changer depuis votre première vente. En cas d’erreur, contactez MyRestoGest.</p>'
       : countryLock.unlocked
-        ? '<p class="form-hint-box" id="scs-country-unlocked">Le support MyRestoGest a autorisé un changement de pays et de devise, une seule fois.</p>'
-        : '<p class="form-hint-box" id="scs-country-warning">Vérifiez bien votre pays : après la première vente, le pays et la devise ne pourront plus être changés.</p>'}
-          <button type="submit" class="btn btn-primary">${countryLock.locked ? 'Mettre à jour le numéro WhatsApp' : 'Mettre à jour mon pays &amp; devise'}</button>
+        ? '<p class="form-hint-box" id="scs-country-unlocked">MyRestoGest vous autorise à changer de pays et de monnaie, une seule fois.</p>'
+        : '<p class="form-hint-box" id="scs-country-warning">Vérifiez bien votre pays : après la première vente, le pays et la monnaie ne pourront plus changer.</p>'}
+          <button type="submit" class="btn btn-primary">${countryLock.locked ? 'Enregistrer le numéro WhatsApp' : 'Enregistrer'}</button>
         </form>
 
         <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);font-size:12px;color:var(--text-secondary);">
-          <strong>Moyens de réception disponibles pour ${esc(selectedCountry.name)} (${esc(activeCountryCode)}) :</strong><br/>
+          <strong>Où payer votre abonnement (${esc(selectedCountry.name)}) :</strong><br/>
           ${(() => {
       const safeAccounts = receptionAccounts.filter(
         (ra) => !/0010\s*2030|SN08\s*0010/i.test(String(ra.merchant_number_or_iban || ''))
       );
       return safeAccounts.length === 0
-        ? '<span class="muted-text">Les coordonnées de règlement bancaire ou mobile sont communiquées après confirmation de la demande.</span>'
+        ? '<span class="muted-text">Le numéro ou le compte où payer vous est donné quand vous choisissez une formule.</span>'
         : safeAccounts
           .map(
             (ra) =>
@@ -2064,7 +2069,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
           .join('');
     })()}
           ${countryMethods.length > 0
-      ? `<div style="margin-top:8px;">Méthodes actives : ${countryMethods.map((m) => `<span class="status-pill status-neutral" style="margin-right:4px;">${esc(m.method_label)}</span>`).join('')}</div>`
+      ? `<div style="margin-top:8px;">Vous pouvez payer par : ${countryMethods.map((m) => `<span class="status-pill status-neutral" style="margin-right:4px;">${esc(m.method_label)}</span>`).join('')}</div>`
       : ''
     }
         </div>
@@ -2189,7 +2194,7 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
                 `<option value="${esc(m.method_code)}" data-provider="${esc(m.provider_code)}" data-manual="${m.requires_manual_verification ? '1' : '0'}">${esc(m.method_label)}</option>`
             )
             .join('')
-          : `<option value="bank_transfer" data-provider="bank_transfer" data-manual="1">🏦 Virement Bancaire / Preuve Manuelle</option>`;
+          : `<option value="bank_transfer" data-provider="bank_transfer" data-manual="1">Virement bancaire</option>`;
 
       const renderReceptionHtml = (methodCode, providerCode) => {
         const matched = receptionAccounts.filter(
@@ -2199,10 +2204,10 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
         );
         const list = matched.length > 0 ? matched : (methodCode === 'bank_transfer' ? [] : receptionAccounts);
         if (methodCode === 'bank_transfer' && matched.length === 0) {
-          return '<span>Les coordonnées bancaires officielles sont communiquées après confirmation de la demande ou via le support WhatsApp MyRestoGest.</span>';
+          return '<span>MyRestoGest vous donne ses coordonnées bancaires après votre demande, ou sur WhatsApp.</span>';
         }
         if (list.length === 0) {
-          return '<span>Votre paiement sera vérifié par le serveur ou le Super-Administrateur avant activation.</span>';
+          return '<span>MyRestoGest vérifie votre paiement, puis active votre abonnement.</span>';
         }
         return list
           .map(
@@ -2213,49 +2218,49 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
       };
 
       openModal(
-        `Souscription SaaS • ${plan.name} (${selectedCountry.name})`,
+        `S’abonner : ${plan.name}`,
         `<form id="form-saas-wizard" class="form-stack">
           <div class="summary-lines" id="wiz-summary-box">
-            <div class="summary-line"><span>1. Pays &amp; Devise</span><strong>${esc(selectedCountry.name)} (${esc(currencyLabel(effectiveCurrency))})</strong></div>
-            <div class="summary-line"><span>2. Formule &amp; Périodicité</span><strong>${esc(plan.name)} • ${esc(cycle)}</strong></div>
-            <div class="summary-line"><span>3. Prix du plan</span><span class="mono">${esc(fmtMoney(basePrice, effectiveCurrency))}</span></div>
-            <div class="summary-line"><span>4. Frais d'installation</span><span class="mono">${esc(fmtMoney(setupFee, effectiveCurrency))}</span></div>
-            <div class="summary-line" id="wiz-promo-discount-row" style="display:none;color:#10b981;"><span>5. Remise code promo (<span id="wiz-promo-code-badge"></span>)</span><span class="mono" id="wiz-promo-discount-val">-0</span></div>
-            <div class="summary-line"><span>Taxes / Frais supplémentaires</span><span class="mono">${esc(fmtMoney(0, effectiveCurrency))}</span></div>
+            <div class="summary-line"><span>Pays</span><strong>${esc(selectedCountry.name)} (${esc(currencyLabel(effectiveCurrency))})</strong></div>
+            <div class="summary-line"><span>Formule</span><strong>${esc(plan.name)}</strong></div>
+            <div class="summary-line"><span>Durée</span><strong>${esc({ monthly: '1 mois', quarterly: '3 mois', semiannual: '6 mois', yearly: '12 mois (2 mois offerts)' }[cycle] || '1 mois')}</strong></div>
+            <div class="summary-line"><span>Prix</span><span class="mono">${esc(fmtMoney(basePrice, effectiveCurrency))}</span></div>
+            ${setupFee > 0 ? `<div class="summary-line"><span>Mise en route (une seule fois)</span><span class="mono">${esc(fmtMoney(setupFee, effectiveCurrency))}</span></div>` : ''}
+            <div class="summary-line" id="wiz-promo-discount-row" style="display:none;color:#10b981;"><span>Réduction (<span id="wiz-promo-code-badge"></span>)</span><span class="mono" id="wiz-promo-discount-val">-0</span></div>
             <div class="summary-line summary-total"><span>Total à payer</span><span class="mono" id="wiz-total-val">${esc(fmtMoney(total, effectiveCurrency))}</span></div>
           </div>
 
           <div class="field">
-            <label>Moyen de paiement disponible (${esc(selectedCountry.name)})</label>
+            <label for="wiz-pay-method">Comment payez-vous ?</label>
             <select id="wiz-pay-method" data-field="paymentMethod">${methodOptionsHtml}</select>
           </div>
 
           <div id="wiz-reception-box" style="padding:10px;border-radius:8px;background:rgba(249,115,22,0.1);border:1px solid rgba(249,115,22,0.35);font-size:12px;"></div>
 
           <div class="field">
-            <label>Téléphone payeur ou contact</label>
+            <label for="wiz-payer-phone">Votre numéro de téléphone</label>
             <input id="wiz-payer-phone" data-field="payerPhone" type="tel" inputmode="tel" required placeholder="${esc(phoneExample({ country_code: selectedCountry.code }))}" />
           </div>
 
           <div class="field" id="wiz-manual-ref-wrap">
-            <label>Référence de transaction (Wave / Orange Money / Carte UBA / Virement)</label>
-            <input id="wiz-manual-ref" data-field="manualReference" placeholder="Ex: TX-WAVE-88412, OM-224-9910" />
+            <label for="wiz-manual-ref">Numéro de la transaction (dans le SMS reçu après le paiement)</label>
+            <input id="wiz-manual-ref" data-field="manualReference" placeholder="Copiez le numéro du SMS" />
           </div>
 
           <div class="field">
-            <label>Code promotionnel (optionnel, ex: BIENVENUE10)</label>
+            <label for="wiz-promo">Code de réduction (facultatif)</label>
             <div style="display:flex;gap:8px;align-items:center;">
-              <input id="wiz-promo" data-field="promoCode" placeholder="BIENVENUE10 (-10%)" style="flex:1;" />
+              <input id="wiz-promo" data-field="promoCode" placeholder="Ex : BIENVENUE10" style="flex:1;" />
               <button id="btn-wiz-apply-promo" type="button" class="btn btn-outline btn-sm">Appliquer</button>
             </div>
             <div id="wiz-promo-feedback" style="font-size:11px;margin-top:4px;min-height:14px;"></div>
           </div>
 
           <p class="muted-text" style="font-size:11px;">
-            🔒 Validation propriétaire : Votre paiement est transmis directement à l'espace Super-Admin MyRestoGest pour activation rapide.
+            Après l’envoi, MyRestoGest vérifie votre paiement et active votre abonnement.
           </p>
 
-          <button type="submit" class="btn btn-success btn-full">Envoyer le paiement pour validation</button>
+          <button type="submit" class="btn btn-success btn-full">Envoyer mon paiement</button>
         </form>`
       );
 
@@ -2292,7 +2297,7 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
           resetPromoUi();
           if (promoFeedback) {
             promoFeedback.style.color = '#94a3b8';
-            promoFeedback.textContent = 'Cliquez sur « Appliquer » pour recalculer la remise.';
+            promoFeedback.textContent = 'Cliquez sur « Appliquer » pour calculer la réduction.';
           }
         } else if (!promoInput.value.trim()) {
           resetPromoUi();
@@ -2306,7 +2311,7 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
           resetPromoUi();
           if (promoFeedback) {
             promoFeedback.style.color = '#f59e0b';
-            promoFeedback.textContent = 'Saisissez un code promotionnel avant d’appliquer.';
+            promoFeedback.textContent = 'Écrivez d’abord le code de réduction.';
           }
           return;
         }
@@ -2330,13 +2335,13 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
           if (totalValEl) totalValEl.textContent = fmtMoney(pData.totalAfterDiscount, pData.currency || effectiveCurrency);
           if (promoFeedback) {
             promoFeedback.style.color = '#10b981';
-            promoFeedback.textContent = `✓ Code ${pData.promoCode} appliqué : -${fmtMoney(pData.discountAmount, pData.currency || effectiveCurrency)} (${fmtMoney(pData.totalBeforeDiscount, pData.currency || effectiveCurrency)} → ${fmtMoney(pData.totalAfterDiscount, pData.currency || effectiveCurrency)}).`;
+            promoFeedback.textContent = `Code ${pData.promoCode} : -${fmtMoney(pData.discountAmount, pData.currency || effectiveCurrency)}. Nouveau total : ${fmtMoney(pData.totalAfterDiscount, pData.currency || effectiveCurrency)}.`;
           }
         } catch (err) {
           resetPromoUi();
           if (promoFeedback) {
             promoFeedback.style.color = '#ef4444';
-            promoFeedback.textContent = err.message || 'Code promotionnel invalide.';
+            promoFeedback.textContent = err.message || 'Ce code de réduction ne marche pas.';
           }
         } finally {
           applyPromoBtn.disabled = false;
@@ -2369,9 +2374,9 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
           });
           closeModal();
           if (res.data.mode === 'confirmed') {
-            showToast(`Abonnement ${plan.name} activé et facture générée !`, 'success');
+            showToast(`Abonnement ${plan.name} activé. Votre facture est prête.`, 'success');
           } else {
-            showToast('Paiement transmis au propriétaire MyRestoGest — validation rapide depuis l’espace Super-Admin.', 'info');
+            showToast('Paiement envoyé. MyRestoGest le vérifie et active votre abonnement.', 'info');
           }
           await refreshAllData();
         } catch (err) {

@@ -206,17 +206,18 @@ const ROUTE_META = {
   finance: { title: 'Finances', sub: 'Chiffre d’affaires, remboursements, dépenses et solde par période' },
   audit: { title: 'Historique des actions', sub: 'Qui a fait quoi, quand et où : filtres et export' },
   account: { title: 'Mon compte', sub: 'Profil et mot de passe' },
-  dashboard: { title: 'Tableau de bord', sub: 'Indicateurs clés et alertes en temps réel' },
-  tables: { title: 'Tables & QR Codes', sub: 'Plan de salle, QR code de chaque table, menu QR et options' },
-  'qr-orders': { title: 'Commandes QR & Cuisine', sub: 'Réception en direct, écran cuisine (KDS), encaissement et statistiques' },
-  pos: { title: 'Caisse & POS', sub: 'Prise de commande, livraison WhatsApp et encaissement' },
-  catalog: { title: 'Catalogue & Recettes', sub: 'Catégories, articles et fiches recettes anti-coulage' },
-  inventory: { title: 'Stocks & Alertes', sub: 'Niveaux, valorisation PMP, alertes et ajustements', subNoCost: 'Niveaux, alertes et ajustements' },
-  purchases: { title: 'Achats & Fournisseurs', sub: 'Approvisionnement, réception et calcul automatique du PMP' },
-  cash: { title: 'Trésorerie & Caisse', sub: 'Ouverture, dépenses et clôture Z détaillée' },
-  customers: { title: 'Fichier Clients', sub: 'Répertoire clients, historique de commandes et points de fidélité' },
-  staff: { title: 'Équipe & Employés', sub: 'Comptes individuels, rôles métiers, autorisations et suivi d’activité' },
-  subscription: { title: 'Abonnement & Licence', sub: 'Comparateur des plans, souscription SaaS et factures FCFA / GNF' },
+  // Lot D (D5) : sous-titres courts, en mots simples (ils tiennent dans l'en-tête).
+  dashboard: { title: 'Tableau de bord', sub: 'Ventes du jour et alertes' },
+  tables: { title: 'Tables & QR Codes', sub: 'Plan de salle, QR codes et menu QR' },
+  'qr-orders': { title: 'Commandes QR & Cuisine', sub: 'Commandes des clients, cuisine et encaissement' },
+  pos: { title: 'Caisse & POS', sub: 'Prendre une commande et encaisser' },
+  catalog: { title: 'Catalogue & Recettes', sub: 'Catégories, produits et recettes' },
+  inventory: { title: 'Stocks & Alertes', sub: 'Quantités en stock, valeur et alertes', subNoCost: 'Quantités en stock et alertes' },
+  purchases: { title: 'Achats & Fournisseurs', sub: 'Commandes aux fournisseurs et réception' },
+  cash: { title: 'Trésorerie & Caisse', sub: 'Ouverture, dépenses et clôture de la caisse' },
+  customers: { title: 'Fichier Clients', sub: 'Vos clients et leurs commandes' },
+  staff: { title: 'Équipe & Employés', sub: 'Comptes de l’équipe et leurs droits' },
+  subscription: { title: 'Abonnement & Licence', sub: 'Votre formule, vos paiements et vos factures' },
   'saas-admin': { title: 'Finances MyRestoGest', sub: 'Pilotage des revenus SaaS, abonnements clients, factures et reversements' },
 };
 
@@ -970,14 +971,14 @@ function renderChrome() {
     const sub = state.subscriptionData?.subscription || state.subscriptionStatus;
     if (sub?.isReadOnly || sub?.status === 'expired') {
       licPill.className = 'status-pill status-closed hide-xs';
-      licPill.textContent = 'Mode Lecture Seule (Expiré)';
+      licPill.textContent = 'Abonnement terminé : consultation seule';
     } else if (sub?.status === 'active') {
       licPill.className = 'status-pill status-open hide-xs';
-      licPill.textContent = `Licence : ${sub.plan_name || sub.planName || sub.plan_code}`;
+      licPill.textContent = `Formule : ${sub.plan_name || sub.planName || 'en cours'}`;
     } else if (sub?.status === 'trial') {
       licPill.className = 'status-pill status-pending hide-xs';
       const daysLeft = sub.daysRemaining ?? 14;
-      licPill.textContent = `Essai ${sub.plan_name || sub.planName || 'Pro'} (${daysLeft}j)`;
+      licPill.textContent = `Essai gratuit : ${daysLeft > 1 ? `${daysLeft} jours` : daysLeft === 1 ? '1 jour' : 'dernier jour'}`;
     } else if (sub?.status === 'pending_payment') {
       licPill.className = 'status-pill status-pending hide-xs';
       licPill.textContent = 'Paiement en vérification';
@@ -2087,7 +2088,7 @@ function renderDashboard() {
         ${state.cashCurrent || !can('cash:write')
           ? `<button class="btn btn-outline" data-jump="cash" type="button">${state.cashCurrent ? 'Fermer la caisse (Z)' : 'Ouvrir la caisse'}</button>`
           : '<button class="btn btn-outline" id="btn-dash-open-cash" type="button">Ouvrir la caisse</button>'}
-        ${can('subscription:manage') ? `<button class="btn btn-outline" data-jump="subscription" type="button">Licence (${esc(currencyLabel(cur))})</button>` : ''}
+        ${can('subscription:manage') ? `<button class="btn btn-outline" data-jump="subscription" type="button">Abonnement</button>` : ''}
       </div>
     </div>
 
