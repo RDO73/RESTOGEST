@@ -204,13 +204,30 @@ const MODULE_LABELS: Record<string, string> = {
   user_sessions: 'Sessions',
   user_terms_acceptances: 'Conditions d’utilisation',
   subscriptions: 'Abonnement',
+  purchase_payments: 'Achats',
+  purchase_items: 'Achats',
+  stock_movements: 'Stock',
+  inventory: 'Stock',
+  companies: 'Établissement',
+  dining_tables: 'Plan de salle',
+  qr_orders: 'Commandes QR',
+  sale_items: 'Ventes',
+  users: 'Compte',
 };
+/** Libellé français d'une action inconnue de la liste : jamais le code technique. */
+function actionFallback(action: string): string {
+  const a = String(action || '').toLowerCase();
+  if (/(created|added|insert)$/.test(a)) return 'Création';
+  if (/(updated|changed|update)$/.test(a)) return 'Modification';
+  if (/(deleted|removed|delete)$/.test(a)) return 'Suppression';
+  return 'Autre action';
+}
 // « admin » désigne une écriture faite par le serveur de l'application (connexion d'administration de la base),
 // pas le support : pour la personne qui lit, c'est l'application. Les actions du support sont nommées SUPER_ADMIN_*.
 const SOURCE_LABELS: Record<string, string> = { app: 'Application', admin: 'Application', trigger: 'Automatique', system: 'Automatique' };
 
 export function actionLabel(action: string): string {
-  return ACTION_LABELS[action] || action;
+  return ACTION_LABELS[action] || actionFallback(action);
 }
 
 const querySchema = z.object({
@@ -355,7 +372,7 @@ auditRouter.get(
         action: r.action,
         actionLabel: actionLabel(r.action),
         module: r.table_name || null,
-        moduleLabel: MODULE_LABELS[r.table_name] || r.table_name || null,
+        moduleLabel: r.table_name ? MODULE_LABELS[r.table_name] || 'Autre' : null,
         // Lot B : référence lisible (commande ACH-…, ticket FAC-…) ou nom, au lieu d'un identifiant tronqué.
         recordRef: readableRecordRef(r),
         source: r.source || null,

@@ -200,6 +200,23 @@ const AUDIT_ACTION_LABELS = {
   'settings.stock_rule_changed': 'Réglage « stock insuffisant » modifié',
   'company.country_changed': 'Pays et devise modifiés',
   SUPER_ADMIN_COUNTRY_UNLOCKED: 'Changement de pays autorisé (support)',
+  'catalog.category_created': 'Catégorie créée',
+  'catalog.category_updated': 'Catégorie modifiée',
+  'catalog.categories_reordered': 'Ordre des catégories modifié',
+  'catalog.category_deleted': 'Catégorie supprimée',
+  'catalog.product_created': 'Produit créé',
+  'catalog.product_updated': 'Produit modifié',
+  'catalog.product_archived': 'Produit archivé',
+  'catalog.product_restored': 'Produit restauré',
+  'catalog.product_availability': 'Disponibilité modifiée',
+  'catalog.cost_corrected': 'PMP corrigé',
+  'catalog.product_deleted': 'Produit supprimé',
+  'catalog.products_imported': 'Produits importés',
+  'catalog.recipe_created': 'Recette créée',
+  'catalog.recipe_updated': 'Recette modifiée',
+  'catalog.recipe_archived': 'Recette désactivée',
+  'catalog.recipe_deleted': 'Recette supprimée',
+  'demo.cash_auto_closed': 'Clôture automatique de la démo',
 };
 
 const TABLE_NAME_LABELS = {
@@ -231,14 +248,23 @@ const TABLE_NAME_LABELS = {
   product_option_groups: 'Options produits',
   company_subscriptions: 'Abonnement',
   saas_subscription_transactions: 'Abonnement',
+  purchase_payments: 'Paiements d’achats',
+  suppliers: 'Fournisseurs',
+  inventory: 'Stock',
+  customers: 'Clients',
 };
 
 function fmtAuditAction(action) {
-  return AUDIT_ACTION_LABELS[action] || action;
+  if (AUDIT_ACTION_LABELS[action]) return AUDIT_ACTION_LABELS[action];
+  const a = String(action || '').toLowerCase();
+  if (/(created|added|insert)$/.test(a)) return 'Création';
+  if (/(updated|changed|update)$/.test(a)) return 'Modification';
+  if (/(deleted|removed|delete)$/.test(a)) return 'Suppression';
+  return 'Autre action';
 }
 
 function fmtAuditModule(tbl) {
-  return TABLE_NAME_LABELS[tbl] || tbl || '—';
+  return tbl ? TABLE_NAME_LABELS[tbl] || 'Autre' : '—';
 }
 
 function resolveCatalog(state) {
