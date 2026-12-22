@@ -440,7 +440,7 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
 
     ${subtab === 'manage' && canWriteTables
       ? `
-          <div class="two-col">
+          <div class="two-col narrow-tables-layout">
             <div>
               <div class="card">
                 <div class="section-head"><h3>Ajouter plusieurs tables</h3></div>

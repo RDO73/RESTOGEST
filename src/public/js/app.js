@@ -6140,7 +6140,7 @@ function renderInventory() {
       </div>
     </div>
 
-    <div class="two-col">
+    <div class="two-col wide-tables-layout">
       <div class="card">
         <div class="section-head"><h3>Ajustement manuel de stock</h3></div>
         <form id="inv-adjust-form" class="form-stack">
@@ -6670,7 +6670,7 @@ function renderPurchases() {
       }
             </div>
           </div>`
-      : `<div class="two-col">
+      : `<div class="two-col narrow-tables-layout">
             <div class="card">
               <div class="section-head"><h3>Nouveau fournisseur</h3></div>
               <form id="supplier-create-form" class="form-stack">
@@ -7342,7 +7342,7 @@ function renderCash() {
           </div>`
     }
 
-    <div class="two-col">
+    <div class="two-col wide-tables-layout">
       <div class="card">
         <div class="section-head"><h3>Historique des Z de caisse</h3></div>
         <div class="table-wrap">

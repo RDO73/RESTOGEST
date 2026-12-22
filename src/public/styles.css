@@ -2626,6 +2626,8 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 
 /* Lot D (D5) : nom du fournisseur et son téléphone l'un sous l'autre (aussi en fiche sur téléphone). */
 .purch-sup { min-width: 0; overflow-wrap: anywhere; }
+/* Équipe : nom, adresse e-mail et rôle passent à la ligne au lieu de pousser la fiche hors de l'écran. */
+.cell-wrap { min-width: 0; overflow-wrap: anywhere; }
 /* Lot D (D5) : écran Achats, le tableau « Commandes enregistrées » tient toujours dans son cadre.
    Ordinateur : textes et montants passent à la ligne ; 769 à 1279 px : la liste au-dessus du détail ;
    769 à 899 px : fiches, comme sur téléphone. */
@@ -2641,6 +2643,15 @@ html.rg-reduce-motion .m-halo::after { display: none; }
 }
 @media (min-width: 769px) and (max-width: 1279px) {
   .two-col.purchases-layout { grid-template-columns: 1fr; }
+}
+/* Lot D (D5) : Stocks (derniers mouvements), Caisse (historique des Z) et Équipe (membres) : le tableau prend
+   toute la largeur tant que deux colonnes ne lui laissent pas la place, pour ne jamais être coupé à droite. */
+@media (min-width: 1025px) and (max-width: 1799px) {
+  .two-col.wide-tables-layout { grid-template-columns: 1fr; }
+}
+/* Tables & QR (liste des tables) et Fournisseurs : même règle sur les petits ordinateurs. */
+@media (min-width: 1025px) and (max-width: 1365px) {
+  .two-col.narrow-tables-layout { grid-template-columns: 1fr; }
 }
 @media (min-width: 769px) and (max-width: 899px) {
   #purchases-table thead { display: none; }

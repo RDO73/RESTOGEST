@@ -427,7 +427,7 @@ export function renderStaffModule(state) {
       </div>
     </div>
 
-    <div class="two-col" style="margin-bottom:16px;">
+    <div class="two-col wide-tables-layout" style="margin-bottom:16px;">
       <div class="card">
         <div class="section-head">
           <div>
@@ -529,15 +529,15 @@ export function renderStaffModule(state) {
                           ? `Accès complet (${permDefs.length}/${permDefs.length})`
                           : `${Object.values(m.permissions || {}).filter(Boolean).length} / ${permDefs.length} autorisations`;
                         return `<tr>
-                          <td data-label="Employé">
+                          <td data-label="Employé"><div class="cell-wrap">
                             <strong>${esc(m.fullName)}</strong> ${isSelf ? '<span class="status-pill status-info">Vous</span>' : ''}
                             <div class="muted-text" style="font-size:11px;">${esc(m.email)}</div>
                             ${m.lastActivityAt ? `<div class="muted-text" style="font-size:10px;">Dernière activité : ${esc(fmtDate(m.lastActivityAt))}</div>` : ''}
-                          </td>
-                          <td data-label="Rôle">
+                          </div></td>
+                          <td data-label="Rôle"><div class="cell-wrap">
                             <strong>${esc(staffRoleLabel(m.roleName, state.staffMembers))}</strong>
                             <div class="muted-text" style="font-size:11px;">${esc(permCount)} • ${m.hasPin ? '<span style="color:#059669;font-weight:600;">PIN 4 chiffres actif</span>' : 'Sans PIN rapide'}</div>
-                          </td>
+                          </div></td>
                           <td data-label="Statut">
                             <span class="status-pill ${m.isActive ? 'status-open' : 'status-closed'}">${m.isActive ? 'Actif' : 'Suspendu'}</span>${m.mustChangePassword ? ' <span class="status-pill status-pending" title="La personne doit choisir son mot de passe à la première connexion">Mot de passe provisoire</span>' : ''}${!m.isActive && m.suspensionReason ? `<div class="muted-text" style="font-size:12px;margin-top:4px;">Motif : ${esc(m.suspensionReason)}</div>` : ''}
                           </td>
