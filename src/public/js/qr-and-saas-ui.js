@@ -1,4 +1,14 @@
 import { apiFetch, currencyLabel, esc, fmtDate, fmtMoney, getToken, phoneExample, showToast } from './api.js';
+
+/** Lot D (D5) : consignes de paiement (saisies par le support) en mots simples pour le restaurateur. */
+function plainPayText(text) {
+  return String(text || '')
+    .replace(/Activation après vérification manuelle par le Super-Administrateur\.?/gi, 'MyRestoGest vérifie votre paiement, puis active votre abonnement.')
+    .replace(/(le |la )?Super-?Admin(istrateur)?/gi, 'l’équipe MyRestoGest')
+    .replace(/votre référence de transaction/gi, 'le numéro de la transaction reçu par SMS')
+    .replace(/\bXOF\b/g, 'FCFA')
+    .replace(/— RestoGest\b/g, '— MyRestoGest');
+}
 import { valueLabel, companyCountry, paymentChannelsFor, paymentCodeLabel } from './labels.js';
 import { renderIllustratedEmptyState, renderKdsWorkflowStripHtml } from './illustrations.js';
 import { describePlanOverages } from './plan-limits.js';
@@ -2064,7 +2074,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
         : safeAccounts
           .map(
             (ra) =>
-              `<div style="margin-top:6px;">• <strong>${esc(ra.account_label)}</strong> : <span class="mono">${esc(ra.merchant_number_or_iban)}</span> (${esc(currencyLabel(ra.currency_code))})</div>`
+              `<div style="margin-top:6px;">• <strong>${esc(plainPayText(ra.account_label))}</strong> : <span class="mono">${esc(ra.merchant_number_or_iban)}</span> (${esc(currencyLabel(ra.currency_code))})</div>`
           )
           .join('');
     })()}
@@ -2212,7 +2222,7 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
         return list
           .map(
             (ra) =>
-              `<div><strong>${esc(ra.account_label)}</strong> : <span class="mono">${esc(ra.merchant_number_or_iban)}</span><div class="muted-text" style="margin-top:2px;">${esc(ra.instructions || '')}</div></div>`
+              `<div><strong>${esc(plainPayText(ra.account_label))}</strong> : <span class="mono">${esc(ra.merchant_number_or_iban)}</span><div class="muted-text" style="margin-top:2px;">${esc(plainPayText(ra.instructions))}</div></div>`
           )
           .join('<hr style="border:none;border-top:1px solid rgba(255,255,255,0.1);margin:6px 0;"/>');
       };
