@@ -17,7 +17,6 @@ export type AdminAlertKind =
   | 'sessions_revoked_all'
   | 'emergency_reset'
   | 'account_created'
-  | 'legacy_login_refused'
   | 'password_reset_link'
   | 'password_reset_done';
 
@@ -59,7 +58,6 @@ const SUBJECTS: Record<AdminAlertKind, string> = {
   sessions_revoked_all: 'Toutes vos autres sessions ont été fermées',
   emergency_reset: 'Procédure d’urgence : double authentification réinitialisée',
   account_created: 'Compte administrateur créé',
-  legacy_login_refused: 'Tentative de connexion avec l’ancien identifiant administrateur',
   password_reset_link: 'Réinitialisation du mot de passe administrateur',
   password_reset_done: 'Mot de passe administrateur réinitialisé',
 };
@@ -88,8 +86,6 @@ function leadFor(kind: AdminAlertKind, c: AdminAlertContext): string {
       return 'La procédure d’urgence a été exécutée : appareils et codes de secours révoqués, sessions fermées. Un nouvel enrôlement sera demandé à la prochaine connexion.';
     case 'account_created':
       return 'Votre compte administrateur nominatif vient d’être créé. La double authentification doit être enrôlée maintenant.';
-    case 'legacy_login_refused':
-      return 'Quelqu’un a tenté de se connecter avec l’ancien identifiant administrateur. Cet accès est fermé : la tentative a été refusée.';
     case 'password_reset_link':
       return `Une réinitialisation du mot de passe de votre compte administrateur a été demandée. Le lien ci-dessous est valable ${c.validMinutes ?? 30} minutes et ne sert qu’une fois. Pour choisir le nouveau mot de passe, un code de votre application d’authentification (ou un code de secours) vous sera AUSSI demandé : ce lien seul ne suffit pas.`;
     case 'password_reset_done':

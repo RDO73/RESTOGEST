@@ -14,8 +14,6 @@ export default defineConfig({
     env: {
       JWT_SECRET: 'cle-de-test-uniquement-vitest-restogest-0123456789abcdef',
       ADMIN_TOTP_ENCRYPTION_KEY: 'dGVzdC1rZXktb25seS1mb3Itdml0ZXN0LTMyYnl0ZXM=',
-      SUPER_ADMIN_EMAIL: 'proprietaire.test@myrestogest.invalid',
-      SUPER_ADMIN_PASSWORD: 'AncienMotDePasseTest!2026',
       RESEND_API_KEY: '',
     },
   },

@@ -20,7 +20,6 @@ let tempDataDir: string | null = null;
 let adminPoolRef: IDbPool | null = null;
 let appPoolRef: IDbPool | null = null;
 let superAdminToken: AdminTestSession;
-let superAdminEmail = '';
 
 async function apiRaw(
   endpoint: string,
@@ -56,11 +55,10 @@ beforeAll(async () => {
     process.env.PGLITE_DATA_DIR = tempDataDir;
   }
 
-  const [{ app }, { adminPool, appPool }, { applyMigrations }, { config }, guardMod] = await Promise.all([
+  const [{ app }, { adminPool, appPool }, { applyMigrations }, guardMod] = await Promise.all([
     import('../src/app.js'),
     import('../src/db/pool.js'),
     import('../src/db/migrate.js'),
-    import('../src/config/env.js'),
     import('../src/modules/subscriptions/subscription-guard.service.js'),
   ]);
 
@@ -82,7 +80,6 @@ beforeAll(async () => {
 
   // Super-Admin lot 1 : session d'administration nominative (mot de passe + code), domaine d'administration.
   superAdminToken = await adminTestSession(baseUrl, adminPoolRef!);
-  superAdminEmail = String(config.legacySuperAdmin.email);
 }, 120_000); // base PGlite + 17 migrations : lent quand toute la suite tourne en parallèle
 
 afterAll(async () => {
@@ -1050,19 +1047,6 @@ describe('Mission Prioritaire — Sécurisation Finale MyRestoGest (CGU/CGV, Quo
     });
     expect(staffSale.status).toBe(201);
     const historicalSaleId = staffSale.body.data.id;
-
-    // 6b. Tentative de rattacher le compte Super-Admin plateforme -> refusée (403)
-    const superAdminAttachAttempt = await api('/api/staff', {
-      method: 'POST',
-      token: registeredToken,
-      body: {
-        fullName: 'Tentative Super Admin',
-        email: superAdminEmail,
-        password: 'HijackPassword2026!',
-        rolePreset: 'waiter',
-      },
-    });
-    expect(superAdminAttachAttempt.status).toBe(403);
 
     // 6c. Tentative de recréer le même e-mail pendant qu'il est DÉJÀ actif dans l'établissement -> refusée (409)
     const dupActive = await api('/api/staff', {

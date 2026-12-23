@@ -4,25 +4,27 @@ import path from 'node:path';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { IDbPool } from '../src/db/pool.js';
-import { AdminTestSession, hostRequest } from './helpers/admin-session.js';
-import { base32Decode, currentStep, totpAt } from '../src/admin/totp.js';
+import { AdminTestSession, hostRequest, seedAdmin } from './helpers/admin-session.js';
 import type { RenderedAdminMail } from '../src/admin/mail-render.js';
 
 /**
- * Super-Admin lot 1 — ADM-BASCULE (Q1), sur une base NEUVE (aucun compte administrateur).
- * L'ancien identifiant (SUPER_ADMIN_EMAIL / SUPER_ADMIN_PASSWORD, valeurs de test de vitest.config.ts)
- * crée le compte UNE fois ; ensuite il ne permet plus aucune connexion par lui-même.
+ * Super-Admin livraison B : l'ancien accès (variables SUPER_ADMIN_EMAIL / SUPER_ADMIN_PASSWORD / SUPER_ADMIN_NAME)
+ * est retiré du code. Même si ces variables existent encore sur le serveur (valeurs ci-dessous, propres au test),
+ * elles ne créent ni n'ouvrent plus rien : la seule entrée est le compte nominatif + double authentification.
  */
 let server: Server;
 let baseUrl = '';
 let tempDataDir: string;
 let pool: IDbPool;
 let outbox: RenderedAdminMail[] = [];
-const LEGACY_EMAIL = String(process.env.SUPER_ADMIN_EMAIL).toLowerCase();
-const LEGACY_PASSWORD = String(process.env.SUPER_ADMIN_PASSWORD);
+const OLD_EMAIL = 'proprietaire.test@myrestogest.invalid';
+const OLD_PASSWORD = 'AncienMotDePasseTest!2026';
 
 beforeAll(async () => {
   process.env.DATABASE_TYPE = 'embedded';
+  process.env.SUPER_ADMIN_EMAIL = OLD_EMAIL;
+  process.env.SUPER_ADMIN_PASSWORD = OLD_PASSWORD;
+  process.env.SUPER_ADMIN_NAME = 'Ancien Propriétaire';
   tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'restogest-bascule-'));
   process.env.PGLITE_DATA_DIR = tempDataDir;
   const [{ app }, { adminPool }, { applyMigrations }, mailer] = await Promise.all([
@@ -45,70 +47,59 @@ beforeAll(async () => {
 afterAll(async () => {
   await new Promise<void>((resolve) => server?.close(() => resolve()));
   fs.rmSync(tempDataDir, { recursive: true, force: true });
+  delete process.env.SUPER_ADMIN_EMAIL;
+  delete process.env.SUPER_ADMIN_PASSWORD;
+  delete process.env.SUPER_ADMIN_NAME;
 });
 
 const countAdmins = async () => Number((await pool.query(`SELECT COUNT(*)::INT AS n FROM public.admin_users`)).rows[0].n);
+const loginOld = () => hostRequest(baseUrl, '/api/admin/auth/login', { method: 'POST', body: { email: OLD_EMAIL, password: OLD_PASSWORD } });
 
-describe('ADM-BASCULE — création unique depuis l’ancien identifiant', () => {
-  it('base vide : un mauvais mot de passe ne crée rien', async () => {
-    expect(await countAdmins()).toBe(0);
-    const r = await hostRequest(baseUrl, '/api/admin/auth/login', { method: 'POST', body: { email: LEGACY_EMAIL, password: 'pas-le-bon-mot-de-passe' } });
-    expect(r.status).toBe(401);
-    expect(await countAdmins()).toBe(0);
+describe('Livraison B — l’ancien accès SUPER_ADMIN_* n’existe plus', () => {
+  it('le code ne lit plus aucune variable SUPER_ADMIN_*', async () => {
+    const { config } = await import('../src/config/env.js');
+    expect(Object.keys(config)).not.toContain('legacySuperAdmin');
+    expect(JSON.stringify(config)).not.toContain(OLD_EMAIL);
+    const sources = ['src/config/env.ts', 'src/admin/auth.router.ts', 'src/modules/staff/staff.router.ts', 'src/admin/mail-render.ts'].map((p) =>
+      fs.readFileSync(path.join(process.cwd(), p), 'utf8')
+    );
+    for (const src of sources) expect(src).not.toMatch(/SUPER_ADMIN_(EMAIL|PASSWORD|NAME)|legacySuperAdmin|legacy_login/);
   });
 
-  let session: AdminTestSession;
-
-  it('ancien identifiant : compte « propriétaire » créé une fois, enrôlement imposé, alerte envoyée', async () => {
+  it('base sans aucun compte : les anciennes valeurs ne créent plus de compte (401, rien en base, aucun e-mail)', async () => {
     outbox.length = 0;
-    session = new AdminTestSession(baseUrl, pool, { id: '', email: LEGACY_EMAIL, password: LEGACY_PASSWORD, secret: Buffer.alloc(0), factorId: '' });
-    const r = await session.raw('/api/admin/auth/login', { method: 'POST', body: { email: LEGACY_EMAIL, password: LEGACY_PASSWORD } });
-    expect(r.status).toBe(200);
-    expect(r.body.data.state).toBe('enroll');
-    expect(r.text).not.toMatch(/token/i);
-    const rows = await pool.query(`SELECT id, role, created_via, password_hash FROM public.admin_users`);
-    expect(rows.rows).toHaveLength(1);
-    expect(rows.rows[0]).toMatchObject({ role: 'owner', created_via: 'bootstrap' });
-    expect(rows.rows[0].password_hash.startsWith('$argon2id$')).toBe(true);
-    session.admin.id = rows.rows[0].id;
-    expect(outbox.filter((m) => m.kind === 'account_created' && m.to === LEGACY_EMAIL)).toHaveLength(1);
-    expect((await pool.query(`SELECT 1 FROM public.admin_audit_log WHERE action = 'admin.account.bootstrap'`)).rows).toHaveLength(1);
-    // tant que l'enrôlement n'est pas fait : rien d'autre
-    expect((await session.api('/api/admin/establishments')).body.code).toBe('ADMIN_ENROLL_REQUIRED');
+    expect(await countAdmins()).toBe(0);
+    const r = await loginOld();
+    expect(r.status).toBe(401);
+    expect(r.body.code).toBe('INVALID_CREDENTIALS');
+    expect(await countAdmins()).toBe(0);
+    expect((await pool.query(`SELECT 1 FROM public.admin_sessions`)).rows).toHaveLength(0);
+    expect((await pool.query(`SELECT 1 FROM public.admin_audit_log WHERE action = 'admin.account.bootstrap'`)).rows).toHaveLength(0);
+    expect(outbox).toHaveLength(0);
   });
 
-  it('enrôlement : QR, code de confirmation, 10 codes, puis accès complet', async () => {
-    const start = await session.api('/api/admin/auth/enroll/start', { method: 'POST', body: { label: 'Mon téléphone' } });
-    expect(start.status).toBe(200);
-    const secret = base32Decode(start.body.data.secretText);
-    session.admin.secret = secret;
-    const bad = await session.api('/api/admin/auth/enroll/confirm', { method: 'POST', body: { factorId: start.body.data.factorId, code: '000000' } });
-    expect(bad.status).toBe(401);
-    const done = await session.api('/api/admin/auth/enroll/confirm', { method: 'POST', body: { factorId: start.body.data.factorId, code: totpAt(secret, currentStep()) } });
-    expect(done.status).toBe(200);
-    expect(done.body.data.recoveryCodes).toHaveLength(10);
-    expect((await session.api('/api/admin/establishments')).status).toBe(200);
+  it('avec un compte nominatif : l’ancien identifiant est refusé comme un mauvais mot de passe et n’ouvre aucune route', async () => {
+    const owner = await seedAdmin(pool, { email: 'proprietaire.nominatif@myrestogest.invalid' });
+    outbox.length = 0;
+    const r = await loginOld();
+    expect(r.status).toBe(401);
+    const cookies = r.setCookies.map((c) => c.split(';')[0]).join('; ');
+    const est = await hostRequest(baseUrl, '/api/admin/establishments', { headers: cookies ? { Cookie: cookies } : {} });
+    expect([401, 403]).toContain(est.status);
+    expect(await countAdmins()).toBe(1);
+    expect(outbox).toHaveLength(0);
+    // le compte nominatif, lui, entre avec mot de passe + code
+    const s = new AdminTestSession(baseUrl, pool, owner);
+    await s.login();
+    expect((await s.api('/api/admin/establishments')).status).toBe(200);
   });
 
-  it('une seconde « création » est impossible : l’ancien identifiant mène au compte nominatif, double authentification exigée', async () => {
-    const s = new AdminTestSession(baseUrl, pool, session.admin);
-    const r = await s.raw('/api/admin/auth/login', { method: 'POST', body: { email: LEGACY_EMAIL, password: LEGACY_PASSWORD } });
-    expect(r.body.data.state).toBe('pending_mfa');
+  it('le mot de passe seul ne suffit pas : sans le code, l’administration reste fermée', async () => {
+    const owner = await seedAdmin(pool);
+    const s = new AdminTestSession(baseUrl, pool, owner);
+    const step1 = await s.raw('/api/admin/auth/login', { method: 'POST', body: { email: owner.email, password: owner.password } });
+    expect(step1.status).toBe(200);
+    expect(step1.body.data.state).toBe('pending_mfa');
     expect((await s.api('/api/admin/establishments')).status).toBe(403);
-    expect(await countAdmins()).toBe(1);
-  });
-
-  it('après changement du mot de passe : l’ancien identifiant est refusé, avec alerte', async () => {
-    const pwd = await session.api('/api/admin/security/password', {
-      method: 'POST',
-      body: { currentPassword: LEGACY_PASSWORD, newPassword: 'Nouveau-Mot-De-Passe-Proprio-2026' },
-    });
-    expect(pwd.status).toBe(200);
-    outbox.length = 0;
-    const r = await hostRequest(baseUrl, '/api/admin/auth/login', { method: 'POST', body: { email: LEGACY_EMAIL, password: LEGACY_PASSWORD } });
-    expect(r.status).toBe(401);
-    expect(outbox.filter((m) => m.kind === 'legacy_login_refused')).toHaveLength(1);
-    expect((await pool.query(`SELECT 1 FROM public.admin_audit_log WHERE action = 'admin.legacy_login.refused'`)).rows).toHaveLength(1);
-    expect(await countAdmins()).toBe(1);
   });
 });
