@@ -1785,8 +1785,8 @@ export function printSaasInvoiceModal(invoice, merchant) {
         <tbody>
           <tr>
             <td style="padding:10px;border:1px solid #cbd5e1;">
-              <strong>Forfait ${esc(invoice.plan_name)} (${esc(invoice.plan_code)})</strong><br/>
-              Fréquence : ${esc(invoice.billing_period)}
+              <strong>Formule ${esc(invoice.plan_name)}</strong><br/>
+              Durée : ${esc(valueLabel(invoice.billing_period))}
             </td>
             <td style="padding:10px;border:1px solid #cbd5e1;">
               Du ${esc(fmtDate(invoice.period_start))}<br/>au ${esc(fmtDate(invoice.period_end))}
@@ -1813,7 +1813,7 @@ export function printSaasInvoiceModal(invoice, merchant) {
       </table>
 
       <div style="display:flex;justify-content:space-between;align-items:center;border-top:2px solid #0f172a;padding-top:14px;font-size:16px;font-weight:bold;">
-        <span>TOTAL TTC RÉGLÉ (${esc(invoice.payment_method)} • Réf: ${esc(invoice.payment_reference || '—')})</span>
+        <span>TOTAL TTC RÉGLÉ (${esc(paymentCodeLabel(invoice.payment_method))} • N° ${esc(String(invoice.payment_reference || '—').replace(/^TX-SAAS-/i, ''))})</span>
         <span>${esc(fmtMoney(invoice.total_amount, invoice.currency))}</span>
       </div>
     </div>`
@@ -2016,7 +2016,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
                 ? 'status-pending'
                 : 'status-closed';
           return `<tr>
-                          <td data-label="Numéro" class="mono"><strong>${esc(tx.transaction_ref)}</strong><div class="muted-text" style="font-size:10px;">${esc(dateOnly(tx.created_at))}</div></td>
+                          <td data-label="Numéro" class="mono"><strong title="${esc(tx.transaction_ref)}">${esc(String(tx.transaction_ref || '').replace(/^TX-SAAS-/i, ''))}</strong><div class="muted-text" style="font-size:10px;">${esc(dateOnly(tx.created_at))}</div></td>
                           <td data-label="Formule">${esc(planNameOf(tx.plan_code))} (${esc(valueLabel(tx.billing_period))})</td>
                           <td data-label="Montant" class="mono">${esc(fmtMoney(tx.gross_amount, tx.currency))}</td>
                           <td data-label="État"><span class="status-pill ${txPillClass}">${esc(txStatusLabel)}</span></td>
