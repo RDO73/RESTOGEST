@@ -1745,6 +1745,11 @@ function computeClientPlanPrice(plan, cycle, cur) {
   };
 }
 
+/** Date seule (jj/mm/aaaa), sans l'heure : la période d'abonnement comprend le dernier jour. */
+function dateOnlyFr(d) {
+  return String(fmtDate(d) || '').replace(/\s+\d{1,2}[:h]\d{2}.*$/, '');
+}
+
 export function printSaasInvoiceModal(invoice, merchant) {
   printHtmlWindow(
     `Facture Abonnement ${invoice.invoice_number}`,
@@ -1789,7 +1794,7 @@ export function printSaasInvoiceModal(invoice, merchant) {
               Durée : ${esc(valueLabel(invoice.billing_period))}
             </td>
             <td style="padding:10px;border:1px solid #cbd5e1;">
-              Du ${esc(fmtDate(invoice.period_start))}<br/>au ${esc(fmtDate(invoice.period_end))}
+              du ${esc(dateOnlyFr(invoice.period_start))}<br/>au ${esc(dateOnlyFr(invoice.period_end))}
             </td>
             <td style="padding:10px;border:1px solid #cbd5e1;text-align:right;">
               ${esc(fmtMoney(invoice.subtotal_amount, invoice.currency))}
@@ -2212,7 +2217,8 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
             ra.method_code === methodCode ||
             (providerCode && ra.provider_code === providerCode)
         );
-        const list = matched.length > 0 ? matched : (methodCode === 'bank_transfer' ? [] : receptionAccounts);
+        // Un moyen sans compte enregistré n'affiche jamais le numéro d'un autre moyen.
+        const list = matched;
         if (methodCode === 'bank_transfer' && matched.length === 0) {
           return '<span>MyRestoGest vous donne ses coordonnées bancaires après votre demande, ou sur WhatsApp.</span>';
         }
