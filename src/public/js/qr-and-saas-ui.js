@@ -1985,7 +1985,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
       .join('')}
     </div>
 
-    <div class="two-col">
+    <div class="two-col wide-tables-layout">
       <div class="card">
         <div class="section-head"><h3>Mes paiements et factures (${transactions.length})</h3></div>
         <div class="table-wrap">
