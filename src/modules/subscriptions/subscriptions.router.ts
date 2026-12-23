@@ -102,7 +102,7 @@ const DEFAULT_PLANS = [
     maxTables: 50,
     maxProducts: 500,
     features: [
-      'Plan de salle et commandes QR sans limite',
+      'Plan de salle jusqu’à 50 tables, et commandes QR sans limite',
       'Écran pour la cuisine, avec une sonnerie à chaque commande',
       'Recettes : le stock baisse tout seul à chaque vente, suivi des pertes de stock',
       'Livraison et résumé envoyé sur WhatsApp',
@@ -123,7 +123,7 @@ const DEFAULT_PLANS = [
     maxTables: 999,
     maxProducts: 9999,
     features: [
-      'Plusieurs restaurants et comptes sans limite',
+      'Jusqu’à 10 restaurants, et comptes sans limite',
       'Qui a fait quoi, et contrôle des écarts de caisse et de stock',
       'Menu QR par zone : salle, terrasse, VIP, à emporter',
       'Aide en priorité, 7 jours sur 7 (Sénégal et Guinée)',

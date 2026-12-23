@@ -1,5 +1,8 @@
 import { apiFetch, currencyLabel, esc, fmtDate, fmtMoney, getToken, phoneExample, showToast } from './api.js';
 
+/** Numéro WhatsApp de MyRestoGest, le même que sur la facture d'abonnement. */
+const MYRESTOGEST_WHATSAPP = '+221 78 897 93 42';
+
 /** Lot D (D5) : consignes de paiement (saisies par le support) en mots simples pour le restaurateur. */
 function plainPayText(text) {
   return String(text || '')
@@ -1761,7 +1764,7 @@ export function printSaasInvoiceModal(invoice, merchant) {
             Exploitant &amp; Fondateur : <strong>Hadiry Dramé</strong><br/>
             <span style="font-size:11.5px;color:#64748b;">Activité en phase de lancement commercial (non constituée en société immatriculée)</span><br/>
             ${esc(merchant?.address || 'Sénégal & Guinée')}<br/>
-            Email : ${esc(merchant?.support_email && !['facturation@myrestogest.com', 'contact@myrestogest.com'].includes(merchant.support_email) ? merchant.support_email : 'hadirydrame@gmail.com')} • WhatsApp : +221 78 897 93 42
+            Email : ${esc(merchant?.support_email && !['facturation@myrestogest.com', 'contact@myrestogest.com'].includes(merchant.support_email) ? merchant.support_email : 'hadirydrame@gmail.com')} • WhatsApp : ${MYRESTOGEST_WHATSAPP}
           </div>
         </div>
         <div style="text-align:right;">
@@ -2219,11 +2222,14 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
         );
         // Un moyen sans compte enregistré n'affiche jamais le numéro d'un autre moyen.
         const list = matched;
-        if (methodCode === 'bank_transfer' && matched.length === 0) {
-          return '<span>MyRestoGest vous donne ses coordonnées bancaires après votre demande, ou sur WhatsApp.</span>';
-        }
         if (list.length === 0) {
-          return '<span>MyRestoGest vérifie votre paiement, puis active votre abonnement.</span>';
+          // Moyen sans compte enregistré : le restaurateur sait où écrire pour recevoir le moyen de payer.
+          const label = methodCode === 'bank_transfer'
+            ? 'virement ou chèque'
+            : /card/.test(String(methodCode || ''))
+              ? 'carte bancaire'
+              : String(countryMethods.find((m) => m.method_code === methodCode)?.method_label || 'ce moyen');
+          return `<span>Pour payer par ${esc(label)}, écrivez à MyRestoGest sur WhatsApp au <strong class="mono">${esc(MYRESTOGEST_WHATSAPP)}</strong> : nous vous envoyons le moyen de payer.</span>`;
         }
         return list
           .map(
