@@ -63,7 +63,7 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { key: 'sales:cancel', label: 'Annuler une vente non encaissée', group: '7. Ventes (POS)' },
   { key: 'sales:refund', label: 'Annuler / rembourser une vente déjà encaissée (motif obligatoire)', group: '7. Ventes (POS)' },
   { key: 'sales:discount_override', label: 'Accorder une remise au-delà du plafond (10 %) ou modifier le prix d’un article', group: '7. Ventes (POS)' },
-  { key: 'qr_orders:read', label: 'Consulter commandes QR & écran cuisine (KDS)', group: '8. Commandes & Cuisine' },
+  { key: 'qr_orders:read', label: 'Consulter les commandes QR et l’écran pour la cuisine', group: '8. Commandes & Cuisine' },
   { key: 'qr_orders:write', label: 'Traiter commandes cuisine & appels serveur', group: '8. Commandes & Cuisine' },
   { key: 'tables:read', label: 'Consulter le plan de salle & les QR Codes', group: '9. Tables & QR Codes' },
   { key: 'tables:write', label: 'Créer, modifier & configurer tables / menu QR', group: '9. Tables & QR Codes' },
@@ -174,7 +174,7 @@ export const ROLE_PRESETS: RolePreset[] = [
   {
     code: 'kitchen',
     name: 'Responsable de cuisine',
-    description: 'Écran cuisine (KDS), préparation des commandes, consultation des recettes et niveaux de stock.',
+    description: 'Écran pour la cuisine, préparation des commandes, consultation des recettes et niveaux de stock.',
     defaultRoute: 'qr-orders',
     permissions: {
       'qr_orders:read': true,

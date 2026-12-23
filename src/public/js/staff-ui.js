@@ -23,7 +23,7 @@ const FALLBACK_PERMISSIONS = [
   { key: 'pos:read', label: 'Consulter la caisse POS & l’historique des ventes', group: '7. Ventes (POS)' },
   { key: 'pos:write', label: 'Créer et modifier des paniers / tickets', group: '7. Ventes (POS)' },
   { key: 'pos:pay', label: 'Encaisser, finaliser et annuler des ventes', group: '7. Ventes (POS)' },
-  { key: 'qr_orders:read', label: 'Consulter commandes QR & écran cuisine (KDS)', group: '8. Commandes & Cuisine' },
+  { key: 'qr_orders:read', label: 'Consulter les commandes QR et l’écran pour la cuisine', group: '8. Commandes & Cuisine' },
   { key: 'qr_orders:write', label: 'Traiter commandes cuisine & appels serveur', group: '8. Commandes & Cuisine' },
   { key: 'tables:read', label: 'Consulter le plan de salle & les QR Codes', group: '9. Tables & QR Codes' },
   { key: 'tables:write', label: 'Créer, modifier & configurer tables / menu QR', group: '9. Tables & QR Codes' },
@@ -83,7 +83,7 @@ const FALLBACK_PRESETS = [
   {
     code: 'kitchen',
     name: 'Responsable de cuisine',
-    description: 'Écran cuisine (KDS), préparation des commandes, consultation des recettes et niveaux de stock.',
+    description: 'Écran pour la cuisine, préparation des commandes, consultation des recettes et niveaux de stock.',
     permissions: {
       'qr_orders:read': true,
       'qr_orders:write': true,

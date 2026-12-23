@@ -1235,7 +1235,7 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
         🔔 Commandes QR en Direct (${orders.filter((o) => ['received', 'accepted', 'preparing', 'ready'].includes(o.status)).length})
       </button>
       <button type="button" class="subtab ${subtab === 'kds' ? 'active' : ''}" data-qro-subtab="kds">
-        👨‍🍳 Écran Cuisine (KDS)
+        👨‍🍳 Écran pour la cuisine
       </button>
       <button type="button" class="subtab ${subtab === 'analytics' ? 'active' : ''}" data-qro-subtab="analytics">
         📊 Rapports &amp; Statistiques Digitales
