@@ -133,7 +133,7 @@ export function renderKdsWorkflowStripHtml({ receivedCount = 0, preparingCount =
     <span class="rg-flow-arrow">→</span>
     <div class="rg-flow-step ${preparingCount > 0 ? 'is-active-amber' : ''}">
       <span class="rg-flow-dot" style="background:#f97316;"></span>
-      <span><strong>2. Cuisine KDS</strong> (${preparingCount} en prép.)</span>
+      <span><strong>2. Cuisine</strong> (${preparingCount} en prép.)</span>
     </div>
     <span class="rg-flow-arrow">→</span>
     <div class="rg-flow-step ${readyCount > 0 ? 'is-active-green' : ''}">

@@ -20,6 +20,7 @@
     "017_admin_security.sql": "3745dc7c9eee0907c23b51dcf67ec1bd2c0eb96da755146b5694b03288abf9f2",
     "018_admin_client_notes.sql": "4a69c48f06167bf75d1a7b1890346ad7b47957ae42c29e045ff4d3048fb6ffd1",
     "019_expense_sources_purchase_payments.sql": "7cc945168932b6cc99aed688c463fda4b19c29b2dea3abe7cff06026ecf5a690",
-    "020_catalog_order_and_availability.sql": "d7edb6144197c6680c7ce14f4e54ffd8b947964919baf83302498301ae39cb86"
+    "020_catalog_order_and_availability.sql": "d7edb6144197c6680c7ce14f4e54ffd8b947964919baf83302498301ae39cb86",
+    "021_plain_texts_subscription.sql": "5e56325f90c0aeabba755aa85f3126a3354d50fd59b08540edc96eaeecad3e38"
   }
 }

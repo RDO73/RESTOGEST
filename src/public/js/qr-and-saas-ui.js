@@ -1,5 +1,8 @@
 import { apiFetch, currencyLabel, esc, fmtDate, fmtMoney, getToken, phoneExample, showToast } from './api.js';
 
+/** Numéro WhatsApp de MyRestoGest, le même que sur la facture d'abonnement. */
+const MYRESTOGEST_WHATSAPP = '+221 78 897 93 42';
+
 /** Lot D (D5) : consignes de paiement (saisies par le support) en mots simples pour le restaurateur. */
 function plainPayText(text) {
   return String(text || '')
@@ -1235,7 +1238,7 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
         🔔 Commandes QR en Direct (${orders.filter((o) => ['received', 'accepted', 'preparing', 'ready'].includes(o.status)).length})
       </button>
       <button type="button" class="subtab ${subtab === 'kds' ? 'active' : ''}" data-qro-subtab="kds">
-        👨‍🍳 Écran Cuisine (KDS)
+        👨‍🍳 Écran pour la cuisine
       </button>
       <button type="button" class="subtab ${subtab === 'analytics' ? 'active' : ''}" data-qro-subtab="analytics">
         📊 Rapports &amp; Statistiques Digitales
@@ -1745,6 +1748,11 @@ function computeClientPlanPrice(plan, cycle, cur) {
   };
 }
 
+/** Date seule (jj/mm/aaaa), sans l'heure : la période d'abonnement comprend le dernier jour. */
+function dateOnlyFr(d) {
+  return String(fmtDate(d) || '').replace(/\s+\d{1,2}[:h]\d{2}.*$/, '');
+}
+
 export function printSaasInvoiceModal(invoice, merchant) {
   printHtmlWindow(
     `Facture Abonnement ${invoice.invoice_number}`,
@@ -1756,7 +1764,7 @@ export function printSaasInvoiceModal(invoice, merchant) {
             Exploitant &amp; Fondateur : <strong>Hadiry Dramé</strong><br/>
             <span style="font-size:11.5px;color:#64748b;">Activité en phase de lancement commercial (non constituée en société immatriculée)</span><br/>
             ${esc(merchant?.address || 'Sénégal & Guinée')}<br/>
-            Email : ${esc(merchant?.support_email && !['facturation@myrestogest.com', 'contact@myrestogest.com'].includes(merchant.support_email) ? merchant.support_email : 'hadirydrame@gmail.com')} • WhatsApp : +221 78 897 93 42
+            Email : ${esc(merchant?.support_email && !['facturation@myrestogest.com', 'contact@myrestogest.com'].includes(merchant.support_email) ? merchant.support_email : 'hadirydrame@gmail.com')} • WhatsApp : ${MYRESTOGEST_WHATSAPP}
           </div>
         </div>
         <div style="text-align:right;">
@@ -1789,7 +1797,7 @@ export function printSaasInvoiceModal(invoice, merchant) {
               Durée : ${esc(valueLabel(invoice.billing_period))}
             </td>
             <td style="padding:10px;border:1px solid #cbd5e1;">
-              Du ${esc(fmtDate(invoice.period_start))}<br/>au ${esc(fmtDate(invoice.period_end))}
+              du ${esc(dateOnlyFr(invoice.period_start))}<br/>au ${esc(dateOnlyFr(invoice.period_end))}
             </td>
             <td style="padding:10px;border:1px solid #cbd5e1;text-align:right;">
               ${esc(fmtMoney(invoice.subtotal_amount, invoice.currency))}
@@ -2212,12 +2220,16 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
             ra.method_code === methodCode ||
             (providerCode && ra.provider_code === providerCode)
         );
-        const list = matched.length > 0 ? matched : (methodCode === 'bank_transfer' ? [] : receptionAccounts);
-        if (methodCode === 'bank_transfer' && matched.length === 0) {
-          return '<span>MyRestoGest vous donne ses coordonnées bancaires après votre demande, ou sur WhatsApp.</span>';
-        }
+        // Un moyen sans compte enregistré n'affiche jamais le numéro d'un autre moyen.
+        const list = matched;
         if (list.length === 0) {
-          return '<span>MyRestoGest vérifie votre paiement, puis active votre abonnement.</span>';
+          // Moyen sans compte enregistré : le restaurateur sait où écrire pour recevoir le moyen de payer.
+          const label = methodCode === 'bank_transfer'
+            ? 'virement ou chèque'
+            : /card/.test(String(methodCode || ''))
+              ? 'carte bancaire'
+              : String(countryMethods.find((m) => m.method_code === methodCode)?.method_label || 'ce moyen');
+          return `<span>Pour payer par ${esc(label)}, écrivez à MyRestoGest sur WhatsApp au <strong class="mono">${esc(MYRESTOGEST_WHATSAPP)}</strong> : nous vous envoyons le moyen de payer.</span>`;
         }
         return list
           .map(
