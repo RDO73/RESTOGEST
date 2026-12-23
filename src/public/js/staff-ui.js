@@ -971,7 +971,7 @@ export function renderCustomersModule(state, cur, canWrite) {
   );
 
   return `
-    <div class="${canWrite ? 'two-col' : ''}">
+    <div class="${canWrite ? 'two-col wide-tables-layout' : ''}">
       ${
         canWrite
           ? `<div class="card">
