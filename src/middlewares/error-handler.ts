@@ -3,6 +3,9 @@ import { ZodError } from 'zod';
 import { describeErrorForLog, isConnectionLossError } from '../db/pg-resilience.js';
 import { friendlyBusinessMessage, isRewritableBusinessMessage, rewriteBusinessMessage } from './business-messages.js';
 
+/** Message affiché au restaurateur quand la base ne répond plus (l'écran réessaie tout seul). */
+export const DB_CONNECTION_LOST_MESSAGE = 'Connexion perdue, nouvel essai en cours…';
+
 /** Contraintes d'unicité de la base → champ du formulaire concerné et message en français clair. */
 const UNIQUE_CONSTRAINT_FIELDS: Record<string, { field: string; message: string }> = {
   uq_users_email_lower: { field: 'email', message: 'Un compte existe déjà avec cette adresse e-mail.' },
@@ -107,7 +110,7 @@ export function errorHandler(
     res.status(503).json({
       success: false,
       code: 'DB_CONNECTION_LOST',
-      error: 'Connexion au serveur perdue, réessayez.',
+      error: DB_CONNECTION_LOST_MESSAGE,
     });
     return;
   }

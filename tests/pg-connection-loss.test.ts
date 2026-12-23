@@ -16,7 +16,7 @@ import { errorHandler } from '../src/middlewares/error-handler.js';
 
 /**
  * Coupure de la connexion PostgreSQL en pleine requête (comme Neon qui ferme une connexion) :
- * le serveur répond 503 « Connexion au serveur perdue, réessayez », détruit la connexion abîmée
+ * le serveur répond 503 « Connexion perdue, nouvel essai en cours… », détruit la connexion abîmée
  * et continue de servir les requêtes suivantes. Sans le correctif, le processus s'arrêtait
  * (« Emitted 'error' event on Client instance »).
  *
@@ -136,7 +136,7 @@ describe('Coupure de la connexion PostgreSQL', () => {
     cutMode = 'fatal-57P01';
     const cut = await get('/data');
     expect(cut.status).toBe(503);
-    expect(cut.body).toEqual({ success: false, code: 'DB_CONNECTION_LOST', error: 'Connexion au serveur perdue, réessayez.' });
+    expect(cut.body).toEqual({ success: false, code: 'DB_CONNECTION_LOST', error: 'Connexion perdue, nouvel essai en cours…' });
 
     // La connexion abîmée n'est pas rendue au pool : la requête suivante en ouvre une neuve
     const after = await get('/data');
