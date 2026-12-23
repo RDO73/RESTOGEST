@@ -8,7 +8,6 @@ import {
   requireAuth,
 } from '../../middlewares/auth-middleware.js';
 import { adminPool, ensureDatabaseReady } from '../../db/pool.js';
-import { config } from '../../config/env.js';
 import { hashPassword } from '../../auth/password.js';
 import {
   ALL_PERMISSIONS,
@@ -235,15 +234,6 @@ staffRouter.post('/', guard.perm('staff:manage'), async (req, res, next) => {
     const data = createStaffSchema.parse(req.body);
 
     const normalizedEmail = data.email.trim().toLowerCase();
-    if (config.legacySuperAdmin.email && normalizedEmail === config.legacySuperAdmin.email) {
-      res.status(403).json({
-        success: false,
-        error: 'Ce compte système ne peut pas être rattaché comme employé.',
-        fields: [{ field: 'email', message: 'Ce compte système ne peut pas être rattaché comme employé.' }],
-      });
-      return;
-    }
-
     const preset = data.rolePreset ? getRolePreset(data.rolePreset) : undefined;
 
     if (!isActorOwner(req) && (preset?.code === 'owner' || (data.permissions as any)?.all === true)) {

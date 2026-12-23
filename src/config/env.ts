@@ -61,15 +61,4 @@ export const config = {
     secret: requireSecret('JWT_SECRET', 1),
     expiresIn: process.env.JWT_EXPIRES_IN || '24h',
   },
-  /**
-   * Ancien identifiant Super-Admin (variables d'environnement), sans valeur par défaut.
-   * Livraison A : il ne sert qu'UNE fois, à créer le premier compte administrateur nominatif
-   * (src/admin/auth.router.ts, POST /api/admin/auth/login) ; dès qu'un compte existe, il ne permet plus aucune connexion.
-   * Livraison B : supprimé du code.
-   */
-  legacySuperAdmin: {
-    email: process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase() || null,
-    password: process.env.SUPER_ADMIN_PASSWORD || null,
-    fullName: process.env.SUPER_ADMIN_NAME?.trim() || 'Propriétaire MyRestoGest',
-  },
 };

@@ -297,6 +297,26 @@ export async function probeServerConnection(opts = {}) {
   }
 }
 
+/** Message unique montré au restaurateur quand la connexion (Internet, serveur ou base) est perdue. */
+export const CONNECTION_LOST_MESSAGE = 'Connexion perdue, nouvel essai en cours…';
+
+/** Codes HTTP qui signifient « connexion perdue » et non une erreur de saisie : le même envoi pourra être refait. */
+const CONNECTION_LOSS_STATUSES = new Set([502, 503, 504]);
+
+/** Vrai si l'erreur vient d'une connexion perdue (Internet, serveur ou base) : rien n'a été refusé, il faut réessayer. */
+export function isConnectionLossError(err) {
+  return Boolean(err && (err.isNetworkError || err.connectionLost));
+}
+
+function emitConnectionEvent(name, detail) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(name, { detail }));
+  } catch {
+    // navigateur sans CustomEvent : l'appelant affiche quand même son message
+  }
+}
+
 export async function apiFetch(url, options = {}) {
   const {
     skipAuth = false,
@@ -330,6 +350,7 @@ export async function apiFetch(url, options = {}) {
     });
   } catch (rawErr) {
     if (timer) clearTimeout(timer);
+    emitConnectionEvent('restogest:connection-lost', { kind: isBrowserOffline() ? 'internet_offline' : 'server_unreachable' });
     if (isBrowserOffline()) {
       const offlineErr = new Error('Connexion Internet indisponible : vérifiez votre réseau Wi-Fi ou mobile.');
       offlineErr.isNetworkError = true;
@@ -362,6 +383,9 @@ export async function apiFetch(url, options = {}) {
 
   if (!res.ok) {
     const errCode = payload?.code || (typeof payload?.error === 'object' ? payload?.error?.code : undefined);
+    // Base injoignable (503 DB_CONNECTION_LOST) ou passerelle sans réponse (502, 504) : connexion perdue.
+    const connectionLost = CONNECTION_LOSS_STATUSES.has(res.status) && (res.status !== 503 || errCode === 'DB_CONNECTION_LOST' || !errCode);
+    if (connectionLost) emitConnectionEvent('restogest:connection-lost', { kind: 'database', status: res.status });
     if (!ignoreUnauthorized && onUnauthorizedHandler && isSessionLoss(res.status, errCode)) {
       onUnauthorizedHandler('Votre session a expiré. Veuillez vous reconnecter.');
     }
@@ -393,6 +417,10 @@ export async function apiFetch(url, options = {}) {
         // navigateur sans CustomEvent : le message d'erreur reste affiché par l'appelant
       }
     }
+    if (connectionLost) {
+      err.connectionLost = true;
+      err.message = CONNECTION_LOST_MESSAGE;
+    }
     if (res.status >= 500) {
       err.connectionState = 'service_degraded';
     } else {
@@ -400,6 +428,8 @@ export async function apiFetch(url, options = {}) {
     }
     throw err;
   }
+
+  emitConnectionEvent('restogest:connection-ok');
 
   // Écriture acceptée : l'application libère le formulaire qui vient d'être enregistré (rafraîchissement repris).
   if (method !== 'GET' && typeof window !== 'undefined') {

@@ -6,6 +6,7 @@ import {
   fmtMoney,
   fmtQty,
   getToken,
+  isConnectionLossError,
   phoneDial,
   phoneExample,
   probeServerConnection,
@@ -32,6 +33,7 @@ import {
   bindCustomersModule,
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
+import { installConnectionWatch, isConnectionLost, retryUntilConnected, savePosCart, loadPosCart, clearPosCart } from './connection-watch.js';
 import { valueLabel, companyCountry, paymentChannelsFor, paymentMethodLabel, paymentBreakdownRows, expenseSourcesFor, expenseSourceLabel, EXPENSE_CATEGORY_SUGGESTIONS } from './labels.js';
 import {
   productTypeLabel,
@@ -119,6 +121,11 @@ function createEmptyDraftCart() {
     customer: null,
     items: [],
   };
+}
+
+/** Panier de la caisse gardé sur l'appareil (articles + clé anti-doublon) : rien n'est perdu si la page est rechargée. */
+function persistPosCart() {
+  savePosCart(state.company?.id, state.user?.id, state.draftCart);
 }
 
 const state = {
@@ -1052,7 +1059,10 @@ function renderChrome() {
   const dbPill = document.getElementById('sidebar-db-pill');
   const isEphemeral = state.health?.database === 'pglite-ephemeral';
   if (dbPill) {
-    if (state.connectionState === 'internet_offline') {
+    if (isConnectionLost()) {
+      dbPill.textContent = '⚠️ Connexion perdue';
+      dbPill.classList.add('is-ephemeral');
+    } else if (state.connectionState === 'internet_offline') {
       dbPill.textContent = '⚠️ Internet indisponible';
       dbPill.classList.add('is-ephemeral');
     } else if (state.connectionState === 'server_unreachable') {
@@ -1286,7 +1296,7 @@ async function refreshAllData(opts = {}) {
         ? (err?.message || 'Le serveur répond, mais cette opération a rencontré une erreur temporaire.')
         : diag.message;
       renderChrome();
-      if (!silent) {
+      if (!silent && !isConnectionLost()) {
         showNetworkRetryBanner(state.networkError, resolvedState);
         if (manual) showToast(state.networkError, resolvedState === 'service_degraded' ? 'warning' : 'error');
       }
@@ -4142,6 +4152,7 @@ function bindPos() {
       receiptToAnimate = receipt.saleId; // ✓ puis ticket « imprimé », APRÈS la réponse du serveur (rendu final)
       state.activeSale = null;
       state.draftCart = createEmptyDraftCart();
+      persistPosCart();
       state.posTenderedOverride = null;
 
       showToast(
@@ -4154,10 +4165,12 @@ function bindPos() {
       );
       await refreshAllData();
     } catch (err) {
-      if (err?.isNetworkError) {
+      if (isConnectionLossError(err)) {
+        persistPosCart();
         showToast(
-          'Réponse du serveur non reçue : la vente a peut-être été enregistrée. Cliquez de nouveau sur « Encaisser » quand la connexion revient : aucun doublon ne sera créé.',
-          'warning'
+          'Connexion perdue : la vente n’est pas encore confirmée. Le panier est gardé. Quand la connexion revient, appuyez de nouveau sur « Encaisser et finaliser » : aucun doublon ne sera créé.',
+          'warning',
+          { duration: 9000 }
         );
       } else {
         showToast(err.message, 'error');
@@ -7590,6 +7603,25 @@ function initBackNavigation() {
 }
 
 async function init() {
+  installConnectionWatch({
+    isActive: () => Boolean(getToken()) && !document.getElementById('app-view')?.classList.contains('hidden'),
+    onLost: () => {
+      persistPosCart();
+      renderChrome();
+    },
+    onRestored: () => {
+      state.connectionState = 'server_ok';
+      state.networkError = null;
+      clearNetworkRetryBanner();
+      renderChrome();
+      showToast('Connexion rétablie.', 'success');
+      refreshAllData({ force: true });
+    },
+  });
+  window.addEventListener('pagehide', persistPosCart);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') persistPosCart();
+  });
   applyMotionPreference(); // Étape 3B : réglage de l’appareil ou option « Réduire les animations »
   initBackNavigation();
   setOnUnauthorized((reason) => {
@@ -7849,6 +7881,7 @@ async function init() {
   });
 
   document.getElementById('btn-logout')?.addEventListener('click', async () => {
+    clearPosCart(state.company?.id, state.user?.id);
     try {
       await apiFetch('/api/auth/logout', { method: 'POST', ignoreUnauthorized: true });
     } catch {
@@ -8063,12 +8096,18 @@ async function init() {
 
   // Vérifier silencieusement si un cookie de session HttpOnly est actif
   try {
-    const meRes = await apiFetch('/api/auth/me', { ignoreUnauthorized: true });
+    const meRes = await retryUntilConnected(() => apiFetch('/api/auth/me', { ignoreUnauthorized: true }), isConnectionLossError);
     if (meRes?.data?.user) {
       setToken('cookie-session');
       if (meRes.data.role) state.role = meRes.data.role;
       state.isDemo = Boolean(meRes.data.isDemo);
       applyMeProfile(meRes.data);
+      // Panier de la caisse gardé avant un rechargement (coupure, fermeture) : retrouvé tel quel, clé anti-doublon comprise.
+      const savedCart = loadPosCart(meRes.data.company?.id, meRes.data.user?.id);
+      if (savedCart && !(state.draftCart?.items || []).length) {
+        state.draftCart = { ...createEmptyDraftCart(), ...savedCart };
+        setTimeout(() => showToast('Panier de la caisse retrouvé : vérifiez-le, puis encaissez.', 'info', { duration: 7000 }), 1200);
+      }
       // Actualisation sur l'accueil du site atteint par « Retour » : on y reste, la session reste ouverte.
       if (backNav?.current()?.rg === 'site' && backNav.current().keep === true) {
         showSiteKeepingSession();

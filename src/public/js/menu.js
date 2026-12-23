@@ -17,7 +17,51 @@
     trackerIntervalId: null,
     pendingIdempotencyKey: null,
     isSubmittingOrder: false,
+    orderRetryTimer: null,
+    orderRetryCount: 0,
   };
+
+  // Connexion perdue (Internet, serveur ou base) : même message que dans l'application, nouvel essai tout seul.
+  const CONNECTION_LOST_MESSAGE = 'Connexion perdue, nouvel essai en cours…';
+  const RETRY_EVERY_MS = 4000;
+  const MAX_ORDER_RETRIES = 45; // environ 3 minutes
+  const isConnectionLossStatus = (status) => status === 502 || status === 503 || status === 504;
+
+  // Panier et clé anti-doublon gardés sur le téléphone : un rechargement pendant une coupure ne perd rien,
+  // et la commande renvoyée avec la même clé n'est jamais enregistrée deux fois.
+  const cartStoreKey = () => `rg_qr_cart_${state.qrToken}`;
+  function saveCartCopy() {
+    try {
+      if (state.cart.length > 0) {
+        sessionStorage.setItem(cartStoreKey(), JSON.stringify({ cart: state.cart, key: state.pendingIdempotencyKey }));
+      } else {
+        sessionStorage.removeItem(cartStoreKey());
+      }
+    } catch {
+      // stockage interdit : le panier reste en mémoire
+    }
+  }
+  function restoreCartCopy() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(cartStoreKey()) || 'null');
+      if (!saved || !Array.isArray(saved.cart) || saved.cart.length === 0 || state.cart.length > 0) return;
+      const known = new Set((state.products || []).map((p) => p.id));
+      state.cart = saved.cart.filter((line) => known.has(line.productId));
+      state.pendingIdempotencyKey = state.cart.length === saved.cart.length ? saved.key || null : null;
+    } catch {
+      // copie illisible : ignorée
+    }
+  }
+  function stopOrderRetry() {
+    if (state.orderRetryTimer) clearTimeout(state.orderRetryTimer);
+    state.orderRetryTimer = null;
+    state.orderRetryCount = 0;
+    const btn = document.getElementById('btn-submit-qr-order');
+    if (btn && !state.isSubmittingOrder) {
+      btn.disabled = false;
+      btn.textContent = '✅ Confirmer et envoyer en cuisine';
+    }
+  }
 
   function escapeHtml(str) {
     return String(str ?? '')
@@ -91,6 +135,7 @@
     const mainEl = document.getElementById('menu-main-content');
     try {
       const res = await fetch(`/api/public/qr/menu/${encodeURIComponent(state.qrToken)}`);
+      if (isConnectionLossStatus(res.status)) throw new Error('connexion perdue');
       const payload = await res.json();
 
       if (!res.ok) {
@@ -116,6 +161,7 @@
       renderHeader();
       renderCategories();
       renderProducts();
+      restoreCartCopy();
       // Exemple de téléphone avec l'indicatif du pays du restaurant (Guinée +224, Sénégal +221)
       const phoneInput = document.getElementById('cart-customer-phone');
       if (phoneInput) {
@@ -131,8 +177,9 @@
       }
     } catch (err) {
       if (mainEl) {
-        mainEl.innerHTML = `<p style="text-align:center;color:#fca5a5;padding:30px;">Erreur réseau : veuillez vérifier votre connexion.</p>`;
+        mainEl.innerHTML = `<p class="menu-connection-lost" role="status" aria-live="polite" style="text-align:center;color:#fde68a;padding:30px;">⏳ ${CONNECTION_LOST_MESSAGE}<br/><span style="color:var(--text-muted);font-size:0.86rem;">Le menu s’affichera tout seul dès que la connexion reviendra.</span></p>`;
       }
+      setTimeout(loadPublicMenu, RETRY_EVERY_MS);
     }
   }
 
@@ -514,6 +561,7 @@
 
     // Reset idempotency key whenever cart changes
     state.pendingIdempotencyKey = null;
+    stopOrderRetry();
 
     document.getElementById('modal-product-options')?.classList.add('hidden');
     updateCartUI();
@@ -521,6 +569,7 @@
   }
 
   function updateCartUI() {
+    saveCartCopy();
     const bar = document.getElementById('bottom-cart-bar');
     const countEl = document.getElementById('cart-bar-count');
     const totalEl = document.getElementById('cart-bar-total');
@@ -586,6 +635,7 @@
               state.cart.splice(idx, 1);
             }
             state.pendingIdempotencyKey = null;
+            stopOrderRetry();
             updateCartUI();
           });
         });
@@ -597,6 +647,7 @@
             if (!item) return;
             item.quantity += 1;
             state.pendingIdempotencyKey = null;
+            stopOrderRetry();
             updateCartUI();
           });
         });
@@ -604,7 +655,9 @@
     }
   }
 
-  async function submitQrOrder() {
+  async function submitQrOrder(event) {
+    // Appui du client (et non nouvel essai automatique) : on repart d'un compteur d'essais neuf.
+    if (event) stopOrderRetry();
     if (state.isSubmittingOrder || state.cart.length === 0) return;
 
     const customerName = (document.getElementById('cart-customer-name')?.value || '').trim();
@@ -631,8 +684,10 @@
     if (!state.pendingIdempotencyKey) {
       state.pendingIdempotencyKey = `qr_${state.qrToken.slice(0, 10)}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     }
+    saveCartCopy();
 
     const submitBtn = document.getElementById('btn-submit-qr-order');
+    let retryScheduled = false;
     state.isSubmittingOrder = true;
     if (submitBtn) {
       submitBtn.disabled = true;
@@ -659,6 +714,7 @@
         }),
       });
 
+      if (isConnectionLossStatus(res.status)) throw new Error('connexion perdue');
       const payload = await res.json();
       if (!res.ok) {
         // Erreur rattachée à un champ (nom, téléphone, note) : affichée sous ce champ.
@@ -678,6 +734,7 @@
       }
 
       const created = payload.data;
+      stopOrderRetry();
       state.cart = [];
       state.pendingIdempotencyKey = null;
       updateCartUI();
@@ -689,12 +746,24 @@
       }
       showToast(`🎉 Commande ${created.order_number} envoyée en cuisine !`);
     } catch (err) {
-      showToast('Erreur réseau lors de l’envoi de la commande.');
+      // Connexion perdue : le panier et sa clé restent ; même envoi refait tout seul (jamais en double).
+      if (state.orderRetryCount < MAX_ORDER_RETRIES) {
+        state.orderRetryCount += 1;
+        retryScheduled = true;
+        showToast(CONNECTION_LOST_MESSAGE);
+        state.orderRetryTimer = setTimeout(() => {
+          state.orderRetryTimer = null;
+          submitQrOrder();
+        }, RETRY_EVERY_MS);
+      } else {
+        stopOrderRetry();
+        showToast('Commande pas encore envoyée : vérifiez votre connexion, puis appuyez de nouveau sur « Confirmer ».');
+      }
     } finally {
       state.isSubmittingOrder = false;
       if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = '✅ Confirmer et envoyer en cuisine';
+        submitBtn.disabled = retryScheduled;
+        submitBtn.textContent = retryScheduled ? `⏳ ${CONNECTION_LOST_MESSAGE}` : '✅ Confirmer et envoyer en cuisine';
       }
     }
   }

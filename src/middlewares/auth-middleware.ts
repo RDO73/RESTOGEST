@@ -21,6 +21,8 @@ import {
   type PermissionsMap,
 } from '../auth/permissions.js';
 import { adminPool, ensureDatabaseReady } from '../db/pool.js';
+import { isConnectionLossError } from '../db/pg-resilience.js';
+import { DB_CONNECTION_LOST_MESSAGE } from './error-handler.js';
 import { ACCESS_COLUMNS_SQL, effectivePermissionsFromRow, resolveMaxDiscountPct } from '../auth/access.js';
 import { DEMO_TENANT_ID, evictHydratedSession } from '../db/demo-seed.js';
 import { resolveSpace } from '../auth/spaces.js';
@@ -103,6 +105,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       // Vérification persistante dans public.user_sessions + chargement temps réel du rôle & permissions
       let resolvedPermissions: PermissionsMap | null = null;
       let sessionLookupFailed = false;
+      let sessionLookupConnectionLost = false;
       let sessionRowFound = false;
       try {
         // Le schéma (migrations) doit être à jour avant de lire les colonnes de l'étape 2.
@@ -203,9 +206,11 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
             }
           }
         }
-      } catch {
+      } catch (lookupErr) {
         // Si la table n'est pas encore initialisée (ex. cold-start démo PGlite), repli contrôlé ci-dessous
         sessionLookupFailed = true;
+        // Base injoignable (coupure, Neon qui redémarre) : même réponse que toute requête coupée en route.
+        sessionLookupConnectionLost = isConnectionLossError(lookupErr);
       }
 
       // Lot 1 / étape 1 (L1) : le repli sur les permissions du jeton n'est conservé que pour la démo.
@@ -214,10 +219,11 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       const isDemoSession = session.isDemo === true || session.companyId === DEMO_TENANT_ID;
       if (!sessionRowFound && !isDemoSession) {
         if (sessionLookupFailed) {
-          res.status(503).json({
-            success: false,
-            error: 'Vérification de la session momentanément impossible. Réessayez dans un instant.',
-          });
+          res.status(503).json(
+            sessionLookupConnectionLost
+              ? { success: false, code: 'DB_CONNECTION_LOST', error: DB_CONNECTION_LOST_MESSAGE }
+              : { success: false, error: 'Vérification de la session momentanément impossible. Réessayez dans un instant.' }
+          );
           return;
         }
         markTokenRevoked(session.tokenHash);

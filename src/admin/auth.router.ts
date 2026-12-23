@@ -1,13 +1,11 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { config } from '../config/env.js';
 import { adminPool, ensureDatabaseReady } from '../db/pool.js';
 import { redactAuditValue } from '../audit/redact.js';
 import {
   adminPasswordProblem,
   clearAdminCookies,
   confirmedFactorCount,
-  countAdmins,
   createAdminSession,
   emailHash,
   findAdminByEmail,
@@ -22,7 +20,7 @@ import {
 } from './accounts.js';
 import { writeAdminAudit } from './audit.js';
 import { ADMIN_LIMITS, adminCookieNames } from './config.js';
-import { AdminCryptoUnavailableError, adminCryptoReady, timingSafeEqualText } from './crypto.js';
+import { AdminCryptoUnavailableError, adminCryptoReady } from './crypto.js';
 import { requestOrigin, type RequestOrigin } from './device.js';
 import { adminGuard } from './guard.js';
 import { isLockedOut, registerFailure } from './lockout.js';
@@ -75,15 +73,6 @@ function lockedResponse(res: Response): void {
   fail(res, 423, 'ADMIN_ACCOUNT_LOCKED', 'Trop d’échecs : connexion bloquée pendant 15 minutes.');
 }
 
-function legacyMatches(email: string, password: string): boolean {
-  const legacy = config.legacySuperAdmin;
-  if (!legacy.email || !legacy.password) return false;
-  // les deux comparaisons sont toujours faites (temps constant)
-  const e = timingSafeEqualText(email, legacy.email);
-  const p = timingSafeEqualText(password, legacy.password);
-  return e && p;
-}
-
 const loginSchema = z.object({
   email: z.string().trim().email().max(255),
   password: z.string().min(1).max(200),
@@ -110,44 +99,9 @@ adminAuthRouter.post(
       }
       const eh = await emailHash(email);
 
-      // Création unique du compte (Q1) : uniquement tant qu'aucun compte administrateur n'existe.
-      if ((await countAdmins()) === 0) {
-        if (legacyMatches(email, parsed.password)) {
-          const legacy = config.legacySuperAdmin;
-          const passwordHash = await hashAdminPassword(parsed.password);
-          const ins = await adminPool.query(
-            `INSERT INTO public.admin_users (email, full_name, password_hash, role, created_via)
-             SELECT $1, $2, $3, 'owner', 'bootstrap'
-              WHERE NOT EXISTS (SELECT 1 FROM public.admin_users)
-             RETURNING id, email, full_name`,
-            [email, legacy.fullName, passwordHash]
-          );
-          const created = ins.rows[0];
-          if (created) {
-            const admin = { id: created.id, email: created.email, fullName: created.full_name };
-            await recordAttempt({ kind: 'password', success: true, adminUserId: admin.id, emailHash: eh, ip: origin.ip });
-            const { token, sessionId } = await createAdminSession(admin.id, 'enroll', origin);
-            await writeAdminAudit({
-              adminUserId: admin.id,
-              sessionId,
-              action: 'admin.account.bootstrap',
-              targetType: 'admin_user',
-              targetId: admin.id,
-              details: { via: 'ancien identifiant (création unique)', role: 'owner' },
-              ip: origin.ip,
-              userAgentShort: origin.userAgentShort,
-            });
-            await sendAdminAlert('account_created', admin.email, alertCtx(admin, origin));
-            setAdminCookies(res, token);
-            res.json({ success: true, data: { state: 'enroll', user: { email: admin.email, fullName: admin.fullName, role: 'owner' } } });
-            return;
-          }
-        }
-        await registerFailure('password', { admin: null, emailHash: eh, origin });
-        invalidCredentials(res);
-        return;
-      }
-
+      // Livraison B : un seul accès, les comptes administrateurs nominatifs (admin_users). L'ancien
+      // identifiant (variables SUPER_ADMIN_*) n'existe plus dans le code : il ne crée ni n'ouvre plus rien.
+      // Un nouveau compte se crée uniquement avec scripts/admin-creer.mts.
       const row = await findAdminByEmail(email);
       const admin = row ? { id: row.id, email: row.email, fullName: row.full_name, lockedUntil: row.locked_until ? new Date(row.locked_until) : null } : null;
       if (await isLockedOut(admin, eh)) {
@@ -157,21 +111,6 @@ adminAuthRouter.post(
       const ok = await verifyAdminPassword(row?.password_hash ?? null, parsed.password);
       if (!ok || !row || row.is_active !== true) {
         await registerFailure('password', { admin, emailHash: eh, origin });
-        // Ancien identifiant après la création du compte : refus et alerte (Q1).
-        if (legacyMatches(email, parsed.password)) {
-          await writeAdminAudit({
-            adminUserId: admin?.id || null,
-            action: 'admin.legacy_login.refused',
-            success: false,
-            details: { reason: 'un compte administrateur nominatif existe' },
-            ip: origin.ip,
-            userAgentShort: origin.userAgentShort,
-          });
-          const owners = await adminPool.query(`SELECT id, email, full_name FROM public.admin_users WHERE role = 'owner' AND is_active`);
-          for (const o of owners.rows) {
-            await sendAdminAlert('legacy_login_refused', o.email, alertCtx({ id: o.id, fullName: o.full_name }, origin));
-          }
-        }
         invalidCredentials(res);
         return;
       }
