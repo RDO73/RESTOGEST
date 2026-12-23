@@ -315,7 +315,8 @@ describe('Migration 016 — journal générique', () => {
 describe('rollback_016 puis réapplication', () => {
   it('le schéma revient exactement à celui de la 015, sans perte de données, puis la 016 se réapplique', async () => {
     const before = (await q(COUNTS_SQL))[0];
-    // Retour arrière dans l'ordre inverse : la 020 (lot D), la 019 (lot C), la 018 (Super-Admin lot 2), la 017 (lot 1), puis la 016.
+    // Retour arrière dans l'ordre inverse : la 021 (textes), la 020 (lot D), la 019 (lot C), la 018 (Super-Admin lot 2), la 017 (lot 1), puis la 016.
+    await db.exec(fs.readFileSync(path.join(migrationsDir, 'rollback_021_plain_texts_subscription.sql'), 'utf-8'));
     await db.exec(fs.readFileSync(path.join(migrationsDir, 'rollback_020_catalog_order_and_availability.sql'), 'utf-8'));
     await db.exec(fs.readFileSync(path.join(migrationsDir, 'rollback_019_expense_sources_purchase_payments.sql'), 'utf-8'));
     await db.exec(fs.readFileSync(path.join(migrationsDir, 'rollback_018_admin_client_notes.sql'), 'utf-8'));
