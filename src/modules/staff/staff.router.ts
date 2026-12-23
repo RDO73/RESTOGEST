@@ -1641,7 +1641,7 @@ staffRouter.post('/:userId/sessions/revoke', guard.perm('staff:manage', { readOn
     }
     res.json({
       success: true,
-      message: count > 0 ? `${count} session(s) fermée(s).` : 'Aucune session ouverte.',
+      message: count > 0 ? `${count} ${count > 1 ? 'sessions fermées' : 'session fermée'}.` : 'Aucune session ouverte.',
       data: { revoked: count },
     });
   } catch (error) {

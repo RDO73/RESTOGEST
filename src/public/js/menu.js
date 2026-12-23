@@ -343,7 +343,7 @@
         <section class="cat-section">
           <div class="cat-title">
             <span>${escapeHtml(catName)}</span>
-            <span style="font-size:0.78rem;color:var(--text-muted);">${prods.length} produit(s)</span>
+            <span style="font-size:0.78rem;color:var(--text-muted);">${prods.length} ${prods.length > 1 ? 'produits' : 'produit'}</span>
           </div>
           <div class="products-grid">${cardsHtml}</div>
         </section>
@@ -491,7 +491,7 @@
       }
       if (count > maxAllowed) {
         const msg = `${maxAllowed} choix au maximum.`;
-        if (!showInlineError(firstChoice, msg)) showToast(`Maximum ${maxAllowed} choix autorisé(s) pour "${grp.name}".`);
+        if (!showInlineError(firstChoice, msg)) showToast(`Maximum ${maxAllowed} choix pour « ${grp.name} ».`);
         return;
       }
     }

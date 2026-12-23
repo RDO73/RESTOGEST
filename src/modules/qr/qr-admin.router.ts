@@ -192,10 +192,23 @@ qrAdminRouter.get('/tables', guard.perm(['tables:read', 'qr_orders:read', 'catal
                   WHERE qo.status IN ('received', 'accepted', 'preparing', 'ready')
                     AND qo.closed_at IS NULL
                 )::INT AS active_orders_count,
+                -- Lot D (D5) : une commande déjà payée (elle-même ou son ticket validé en caisse)
+                -- ne compte plus dans le montant en cours ; la table attend seulement d'être libérée.
                 COALESCE(SUM(qo.total_amount) FILTER (
                   WHERE qo.status NOT IN ('rejected', 'cancelled')
                     AND qo.closed_at IS NULL
+                    AND NOT (qo.payment_status = 'paid' OR COALESCE(ls.status, '') = 'completed')
                 ), 0) AS session_amount,
+                COUNT(qo.id) FILTER (
+                  WHERE qo.status NOT IN ('rejected', 'cancelled')
+                    AND qo.closed_at IS NULL
+                    AND (qo.payment_status = 'paid' OR COALESCE(ls.status, '') = 'completed')
+                )::INT AS paid_open_orders_count,
+                COALESCE(SUM(qo.total_amount) FILTER (
+                  WHERE qo.status NOT IN ('rejected', 'cancelled')
+                    AND qo.closed_at IS NULL
+                    AND (qo.payment_status = 'paid' OR COALESCE(ls.status, '') = 'completed')
+                ), 0) AS paid_open_amount,
                 MAX(qo.created_at) AS last_order_at,
                 (
                   SELECT qo2.order_number
@@ -213,6 +226,7 @@ qrAdminRouter.get('/tables', guard.perm(['tables:read', 'qr_orders:read', 'catal
                 ) AS pending_requests_count
          FROM public.dining_tables dt
          LEFT JOIN public.qr_orders qo ON qo.table_id = dt.id AND qo.company_id = dt.company_id
+         LEFT JOIN public.sales ls ON ls.id = qo.linked_sale_id AND ls.company_id = qo.company_id
          WHERE dt.company_id = $1
          GROUP BY dt.id
          ORDER BY dt.table_type ASC, dt.code ASC`,
@@ -324,7 +338,7 @@ qrAdminRouter.post('/tables/batch', guard.perm('tables:write'), async (req, res,
       });
     });
 
-    res.status(201).json({ success: true, data: created, message: `${created.length} table(s) ajoutée(s)` });
+    res.status(201).json({ success: true, data: created, message: `${created.length} ${created.length > 1 ? 'tables ajoutées' : 'table ajoutée'}` });
   } catch (error) {
     next(error);
   }
@@ -482,7 +496,15 @@ qrAdminRouter.post('/tables/:id/close-session', guard.perm(['tables:write', 'pos
         `UPDATE public.qr_orders
          SET closed_at = NOW()
          WHERE table_id = $1 AND company_id = $2 AND closed_at IS NULL
-           AND status IN ('served', 'rejected', 'cancelled')`,
+           AND (
+             status IN ('served', 'rejected', 'cancelled')
+             -- Lot D (D5) : une commande payée (elle-même ou son ticket validé en caisse) part avec la table
+             OR payment_status = 'paid'
+             OR EXISTS (
+               SELECT 1 FROM public.sales s
+               WHERE s.id = qr_orders.linked_sale_id AND s.company_id = qr_orders.company_id AND s.status = 'completed'
+             )
+           )`,
         [tableId, req.auth!.companyId]
       );
 
@@ -535,7 +557,7 @@ qrAdminRouter.delete('/tables/:id', guard.perm('tables:write'), async (req, res,
         success: false,
         error: {
           code: 'TABLE_HAS_HISTORY',
-          message: `Suppression refusée : ${result.count} commande(s) sont rattachées à l'historique de cette table. Désactivez la table pour conserver l'intégrité de l'historique.`,
+          message: `Suppression refusée : ${Number(result.count) > 1 ? `${result.count} commandes sont rattachées` : '1 commande est rattachée'} à l'historique de cette table. Désactivez la table pour conserver l'intégrité de l'historique.`,
         },
       });
       return;
@@ -1133,7 +1155,7 @@ qrAdminRouter.post('/orders/:id/status', guard.perm('qr_orders:write'), async (r
       const order = ordRes.rows[0];
 
       if (order.status === 'rejected' || order.status === 'cancelled') {
-        throw createHttpError(409, `Cette commande est déjà au statut ${order.status}`, 'INVALID_ORDER_STATUS');
+        throw createHttpError(409, `Cette commande est déjà ${order.status === 'rejected' ? 'refusée' : 'annulée'}.`, 'INVALID_ORDER_STATUS');
       }
 
       let linkedSaleId: string | null = order.linked_sale_id;
@@ -1158,7 +1180,7 @@ qrAdminRouter.post('/orders/:id/status', guard.perm('qr_orders:write'), async (r
         if (sCheck.rows[0]?.status && sCheck.rows[0].status !== 'cancelled') {
           await client.query(`SELECT public.cancel_sale($1::UUID, $2::TEXT)`, [
             linkedSaleId,
-            data.reason || `Commande QR ${data.status}`,
+            data.reason || (data.status === 'rejected' ? 'Commande QR refusée' : 'Commande QR annulée'),
           ]);
           if (sCheck.rows[0].status === 'completed') {
             nextPaymentStatus = 'refunded';

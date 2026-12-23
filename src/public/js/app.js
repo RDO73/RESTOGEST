@@ -206,17 +206,18 @@ const ROUTE_META = {
   finance: { title: 'Finances', sub: 'Chiffre d’affaires, remboursements, dépenses et solde par période' },
   audit: { title: 'Historique des actions', sub: 'Qui a fait quoi, quand et où : filtres et export' },
   account: { title: 'Mon compte', sub: 'Profil et mot de passe' },
-  dashboard: { title: 'Tableau de bord', sub: 'Indicateurs clés et alertes en temps réel' },
-  tables: { title: 'Tables & QR Codes', sub: 'Plan de salle, QR code de chaque table, menu QR et options' },
-  'qr-orders': { title: 'Commandes QR & Cuisine', sub: 'Réception en direct, écran cuisine (KDS), encaissement et statistiques' },
-  pos: { title: 'Caisse & POS', sub: 'Prise de commande, livraison WhatsApp et encaissement' },
-  catalog: { title: 'Catalogue & Recettes', sub: 'Catégories, articles et fiches recettes anti-coulage' },
-  inventory: { title: 'Stocks & Alertes', sub: 'Niveaux, valorisation PMP, alertes et ajustements', subNoCost: 'Niveaux, alertes et ajustements' },
-  purchases: { title: 'Achats & Fournisseurs', sub: 'Approvisionnement, réception et calcul automatique du PMP' },
-  cash: { title: 'Trésorerie & Caisse', sub: 'Ouverture, dépenses et clôture Z détaillée' },
-  customers: { title: 'Fichier Clients', sub: 'Répertoire clients, historique de commandes et points de fidélité' },
-  staff: { title: 'Équipe & Employés', sub: 'Comptes individuels, rôles métiers, autorisations et suivi d’activité' },
-  subscription: { title: 'Abonnement & Licence', sub: 'Comparateur des plans, souscription SaaS et factures FCFA / GNF' },
+  // Lot D (D5) : sous-titres courts, en mots simples (ils tiennent dans l'en-tête).
+  dashboard: { title: 'Tableau de bord', sub: 'Ventes du jour et alertes' },
+  tables: { title: 'Tables & QR Codes', sub: 'Plan de salle, QR codes et menu QR' },
+  'qr-orders': { title: 'Commandes QR & Cuisine', sub: 'Commandes des clients, cuisine et encaissement' },
+  pos: { title: 'Caisse & POS', sub: 'Prendre une commande et encaisser' },
+  catalog: { title: 'Catalogue & Recettes', sub: 'Catégories, produits et recettes' },
+  inventory: { title: 'Stocks & Alertes', sub: 'Quantités en stock, valeur et alertes', subNoCost: 'Quantités en stock et alertes' },
+  purchases: { title: 'Achats & Fournisseurs', sub: 'Commandes aux fournisseurs et réception' },
+  cash: { title: 'Trésorerie & Caisse', sub: 'Ouverture, dépenses et clôture de la caisse' },
+  customers: { title: 'Fichier Clients', sub: 'Vos clients et leurs commandes' },
+  staff: { title: 'Équipe & Employés', sub: 'Comptes de l’équipe et leurs droits' },
+  subscription: { title: 'Abonnement & Licence', sub: 'Votre formule, vos paiements et vos factures' },
   'saas-admin': { title: 'Finances MyRestoGest', sub: 'Pilotage des revenus SaaS, abonnements clients, factures et reversements' },
 };
 
@@ -970,14 +971,14 @@ function renderChrome() {
     const sub = state.subscriptionData?.subscription || state.subscriptionStatus;
     if (sub?.isReadOnly || sub?.status === 'expired') {
       licPill.className = 'status-pill status-closed hide-xs';
-      licPill.textContent = 'Mode Lecture Seule (Expiré)';
+      licPill.textContent = 'Abonnement terminé : consultation seule';
     } else if (sub?.status === 'active') {
       licPill.className = 'status-pill status-open hide-xs';
-      licPill.textContent = `Licence : ${sub.plan_name || sub.planName || sub.plan_code}`;
+      licPill.textContent = `Formule : ${sub.plan_name || sub.planName || 'en cours'}`;
     } else if (sub?.status === 'trial') {
       licPill.className = 'status-pill status-pending hide-xs';
       const daysLeft = sub.daysRemaining ?? 14;
-      licPill.textContent = `Essai ${sub.plan_name || sub.planName || 'Pro'} (${daysLeft}j)`;
+      licPill.textContent = `Essai gratuit : ${daysLeft > 1 ? `${daysLeft} jours` : daysLeft === 1 ? '1 jour' : 'dernier jour'}`;
     } else if (sub?.status === 'pending_payment') {
       licPill.className = 'status-pill status-pending hide-xs';
       licPill.textContent = 'Paiement en vérification';
@@ -1772,7 +1773,7 @@ function renderSvgTrendChart(series, cur, opts = {}) {
         .map((c, idx) => {
           const showDot = pts.length <= 10 || Number(c.revenue || 0) > 0;
           const showLbl = idx % labelStep === 0 || idx === coords.length - 1;
-          return `${showDot ? `<circle cx="${c.x}" cy="${c.y}" r="${pts.length <= 10 ? 3.5 : 2.6}" fill="#fff" stroke="${accent}" stroke-width="2"><title>${esc(c.label)} : ${esc(fmtMoney(c.revenue, cur))} (${c.tickets} ticket(s))</title></circle>` : ''}
+          return `${showDot ? `<circle cx="${c.x}" cy="${c.y}" r="${pts.length <= 10 ? 3.5 : 2.6}" fill="#fff" stroke="${accent}" stroke-width="2"><title>${esc(c.label)} : ${esc(fmtMoney(c.revenue, cur))} (${plural(Number(c.tickets) || 0, 'ticket', 'tickets')})</title></circle>` : ''}
             ${showLbl ? `<text x="${c.x}" y="${height - 6}" text-anchor="middle" fill="#64748b" font-size="10" font-family="inherit">${esc(c.label)}</text>` : ''}`;
         })
         .join('')}
@@ -1887,9 +1888,9 @@ function renderDashboard() {
   if (dm?.serviceBreakdown) {
     const sb = dm.serviceBreakdown;
     serviceBars = [
-      { label: 'Sur place', sub: `${sb.dine_in?.count || 0} ticket(s)`, value: sb.dine_in?.revenue === null ? null : Number(sb.dine_in?.revenue || 0), barValue: sb.dine_in?.revenue === null ? sb.dine_in?.count || 0 : undefined, color: '#ea580c' },
-      { label: 'À emporter', sub: `${sb.takeaway?.count || 0} ticket(s)`, value: sb.takeaway?.revenue === null ? null : Number(sb.takeaway?.revenue || 0), barValue: sb.takeaway?.revenue === null ? sb.takeaway?.count || 0 : undefined, color: '#0284c7' },
-      { label: 'Livraison', sub: `${sb.delivery?.count || 0} ticket(s)`, value: sb.delivery?.revenue === null ? null : Number(sb.delivery?.revenue || 0), barValue: sb.delivery?.revenue === null ? sb.delivery?.count || 0 : undefined, color: '#059669' },
+      { label: 'Sur place', sub: plural(Number(sb.dine_in?.count || 0), 'ticket', 'tickets'), value: sb.dine_in?.revenue === null ? null : Number(sb.dine_in?.revenue || 0), barValue: sb.dine_in?.revenue === null ? sb.dine_in?.count || 0 : undefined, color: '#ea580c' },
+      { label: 'À emporter', sub: plural(Number(sb.takeaway?.count || 0), 'ticket', 'tickets'), value: sb.takeaway?.revenue === null ? null : Number(sb.takeaway?.revenue || 0), barValue: sb.takeaway?.revenue === null ? sb.takeaway?.count || 0 : undefined, color: '#0284c7' },
+      { label: 'Livraison', sub: plural(Number(sb.delivery?.count || 0), 'ticket', 'tickets'), value: sb.delivery?.revenue === null ? null : Number(sb.delivery?.revenue || 0), barValue: sb.delivery?.revenue === null ? sb.delivery?.count || 0 : undefined, color: '#059669' },
     ].filter((r) => (r.value === null ? r.barValue > 0 : r.value > 0));
   } else {
     const serviceTotals = { dine_in: { total: 0, count: 0 }, takeaway: { total: 0, count: 0 }, delivery: { total: 0, count: 0 } };
@@ -1900,9 +1901,9 @@ function renderDashboard() {
       serviceTotals[key].count += 1;
     }
     serviceBars = [
-      { label: 'Sur place', sub: `${serviceTotals.dine_in.count} ticket(s)`, value: serviceTotals.dine_in.total, color: '#ea580c' },
-      { label: 'À emporter', sub: `${serviceTotals.takeaway.count} ticket(s)`, value: serviceTotals.takeaway.total, color: '#0284c7' },
-      { label: 'Livraison', sub: `${serviceTotals.delivery.count} ticket(s)`, value: serviceTotals.delivery.total, color: '#059669' },
+      { label: 'Sur place', sub: plural(Number(serviceTotals.dine_in.count), 'ticket', 'tickets'), value: serviceTotals.dine_in.total, color: '#ea580c' },
+      { label: 'À emporter', sub: plural(Number(serviceTotals.takeaway.count), 'ticket', 'tickets'), value: serviceTotals.takeaway.total, color: '#0284c7' },
+      { label: 'Livraison', sub: plural(Number(serviceTotals.delivery.count), 'ticket', 'tickets'), value: serviceTotals.delivery.total, color: '#059669' },
     ].filter((r) => r.value > 0);
   }
 
@@ -2049,7 +2050,7 @@ function renderDashboard() {
           </span>
         </div>
         <div class="kpi-value" ${onEnter('data-count')}>${state.alerts.length}</div>
-        <div class="kpi-foot">${state.invSummary?.out_of_stock_count || 0} rupture(s) critique(s)</div>
+        <div class="kpi-foot">${Number(state.invSummary?.out_of_stock_count || 0) > 0 ? plural(Number(state.invSummary.out_of_stock_count), 'rupture critique', 'ruptures critiques') : 'Aucune rupture'}</div>
       </div>
     </div>
 
@@ -2087,7 +2088,7 @@ function renderDashboard() {
         ${state.cashCurrent || !can('cash:write')
           ? `<button class="btn btn-outline" data-jump="cash" type="button">${state.cashCurrent ? 'Fermer la caisse (Z)' : 'Ouvrir la caisse'}</button>`
           : '<button class="btn btn-outline" id="btn-dash-open-cash" type="button">Ouvrir la caisse</button>'}
-        ${can('subscription:manage') ? `<button class="btn btn-outline" data-jump="subscription" type="button">Licence (${esc(currencyLabel(cur))})</button>` : ''}
+        ${can('subscription:manage') ? `<button class="btn btn-outline" data-jump="subscription" type="button">Abonnement</button>` : ''}
       </div>
     </div>
 
@@ -2445,8 +2446,9 @@ function fmtMovementTypeLabel(type) {
     loss: 'Perte / Casse',
     adjustment: 'Ajustement stock',
     production_in: 'Entrée production',
+    sale_reversal: "Retour d'annulation",
   };
-  return map[type] || type || '—';
+  return map[type] || (type ? 'Autre mouvement' : '—');
 }
 
 function fmtSourceTypeLabel(source) {
@@ -2455,8 +2457,9 @@ function fmtSourceTypeLabel(source) {
     purchase: 'Achat fournisseur',
     manual: 'Ajustement manuel',
     cancel: 'Annulation',
+    sale_cancellation: 'Annulation de vente',
   };
-  return map[source] || source || '—';
+  return map[source] || '—';
 }
 
 /**
@@ -5468,8 +5471,8 @@ function openStarterPacksModal() {
         await refreshAllData();
         showToast(
           failures.length > 0
-            ? `Pack appliqué : ${createdCount} ajouté(s), ${failures.length} erreur(s)`
-            : `Pack « ${pack.name} » ajouté : ${createdCount} produit(s) (${skippedCount} déjà présent(s))`,
+            ? `Pack appliqué : ${plural(createdCount, 'produit ajouté', 'produits ajoutés')}, ${plural(failures.length, 'erreur', 'erreurs')}`
+            : `Pack « ${pack.name} » ajouté : ${plural(createdCount, 'produit', 'produits')}${skippedCount ? ` (${plural(skippedCount, 'déjà présent', 'déjà présents')})` : ''}`,
           failures.length > 0 ? 'warning' : 'success'
         );
       } catch (err) {
@@ -6137,7 +6140,7 @@ function renderInventory() {
       </div>
     </div>
 
-    <div class="two-col">
+    <div class="two-col wide-tables-layout">
       <div class="card">
         <div class="section-head"><h3>Ajustement manuel de stock</h3></div>
         <form id="inv-adjust-form" class="form-stack">
@@ -6404,7 +6407,7 @@ function purchaseRemainingHtml(p, cur) {
       ? '<span class="muted-text">Payé, source non renseignée</span>'
       : '<span class="status-pill status-completed">Payé</span>';
   }
-  return `<strong class="mono" style="color:var(--danger);">${esc(fmtMoney(p.remaining_amount, cur))}</strong>`;
+  return `<strong class="mono" style="color:var(--danger);">${esc(catalogMoneyText(fmtMoney(p.remaining_amount, cur)))}</strong>`;
 }
 
 /** Lot C, étape 2 : paiements d'un achat (acompte puis solde) et formulaire « Payer le fournisseur ». */
@@ -6462,7 +6465,7 @@ const MARKET_PURCHASE_LABEL = 'Achat au marché, sans fournisseur';
 function purchaseSupplierHtml(name, phone, block = false) {
   if (!name) return `<span class="muted-text">${esc(MARKET_PURCHASE_LABEL)}</span>`;
   const tel = phone ? `<a href="tel:${esc(String(phone).replace(/[^0-9+]/g, ''))}" style="white-space:nowrap;">${esc(phone)}</a>` : '';
-  if (block) return `${esc(name)}${tel ? `<div class="muted-text" style="font-size:12px;margin-top:2px;">Tél. ${tel}</div>` : ''}`;
+  if (block) return `<div class="purch-sup">${esc(name)}${tel ? `<div class="muted-text" style="font-size:12px;margin-top:2px;">Tél. ${tel}</div>` : ''}</div>`;
   return `<strong>${esc(name)}</strong>${tel ? ` · Tél. ${tel}` : ''}`;
 }
 
@@ -6550,7 +6553,7 @@ function renderPurchases() {
     </div>
 
     ${sub === 'orders'
-      ? `<div class="two-col">
+      ? `<div class="two-col purchases-layout">
             <div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
               <div class="card">
                 <div class="section-head"><h3>Nouvelle commande fournisseur</h3></div>
@@ -6581,7 +6584,7 @@ function renderPurchases() {
               <div class="card">
                 <div class="section-head"><h3>Commandes enregistrées</h3></div>
                 <div class="table-wrap">
-                  <table class="responsive-table">
+                  <table id="purchases-table" class="responsive-table table-compact">
                     <thead><tr><th>Réf.</th><th>Fournisseur</th><th>Total</th><th>Statut</th><th>Action</th></tr></thead>
                     <tbody>
                       ${state.purchases.length === 0
@@ -6591,7 +6594,7 @@ function renderPurchases() {
             (p) => `<tr>
                                   <td data-label="Référence" class="mono"><strong>${esc(p.reference)}</strong></td>
                                   <td data-label="Fournisseur">${purchaseSupplierHtml(p.supplier_name, p.supplier_phone, true)}</td>
-                                  <td data-label="Total"><span class="mono">${esc(fmtMoney(p.total_amount, cur))}</span>${p.remaining_amount === null || p.remaining_amount === undefined ? '' : `<div style="font-size:12px;margin-top:2px;">${Number(p.remaining_amount) > 0 ? 'Reste : ' : ''}${purchaseRemainingHtml(p, cur)}</div>`}</td>
+                                  <td data-label="Total"><span class="mono">${esc(catalogMoneyText(fmtMoney(p.total_amount, cur)))}</span>${p.remaining_amount === null || p.remaining_amount === undefined ? '' : `<div style="font-size:12px;margin-top:2px;">${Number(p.remaining_amount) > 0 ? 'Reste : ' : ''}${purchaseRemainingHtml(p, cur)}</div>`}</td>
                                   <td data-label="Statut">${statusBadge(p.status)}</td>
                                   <td data-label="Action"><button class="btn btn-outline btn-sm" data-open-purch="${esc(p.id)}" type="button">Gérer</button></td>
                                 </tr>`
@@ -6614,7 +6617,7 @@ function renderPurchases() {
         : `
                     <p class="muted-text" style="margin-bottom:12px;">Fournisseur : ${purchaseSupplierHtml(ap.supplier_name, ap.supplier_phone)} • Total : <strong class="mono">${esc(fmtMoney(ap.total_amount, cur))}</strong>${Number(ap.paid_amount || 0) > 0 || ap.status === 'received' ? ` • Reste à payer : ${purchaseRemainingHtml(ap, cur)}` : ''}</p>
                     <div class="table-wrap" style="margin-bottom:14px;">
-                      <table class="responsive-table">
+                      <table id="purchase-items-table" class="responsive-table table-compact">
                         <thead><tr><th>Produit</th><th>Qté</th><th>Prix unitaire</th><th>Sous-total</th><th></th></tr></thead>
                         <tbody>
                           ${(ap.items || []).length === 0
@@ -6622,12 +6625,12 @@ function renderPurchases() {
           : ap.items
             .map(
               (it) => `<tr>
-                                      <td data-label="Produit"><strong>${esc(it.product_name)}</strong>${purchaseItemTypeHtml(it)}</td>
+                                      <td data-label="Produit"><div class="purch-sup"><strong>${esc(it.product_name)}</strong>${purchaseItemTypeHtml(it)}</div></td>
                                       <td data-label="Qté" class="mono">${esc(fmtQty(it.quantity))} ${esc(unitFor(it.quantity, it.unit))}</td>
-                                      <td data-label="Prix unitaire" class="mono">${esc(fmtMoney(it.unit_cost, cur))}</td>
-                                      <td data-label="Sous-total" class="mono">${esc(fmtMoney(it.subtotal, cur))}</td>
+                                      <td data-label="Prix unitaire" class="mono">${esc(catalogMoneyText(fmtMoney(it.unit_cost, cur)))}</td>
+                                      <td data-label="Sous-total" class="mono">${esc(catalogMoneyText(fmtMoney(it.subtotal, cur)))}</td>
                                       <td data-label="Action">${(ap.status === 'ordered' || ap.status === 'draft') && can('purchases:write')
-                  ? `<div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-outline btn-sm" data-edit-purch-item="${esc(it.id)}" type="button">Modifier</button><button class="btn btn-danger btn-sm" data-del-purch-item="${esc(it.id)}" type="button">Supprimer</button></div>`
+                  ? `<div class="row-actions"><button class="btn btn-outline btn-sm" data-edit-purch-item="${esc(it.id)}" type="button">Modifier</button><button class="btn btn-danger btn-sm" data-del-purch-item="${esc(it.id)}" type="button">Supprimer</button></div>`
                   : '—'
                 }</td>
                                     </tr>`
@@ -6667,7 +6670,7 @@ function renderPurchases() {
       }
             </div>
           </div>`
-      : `<div class="two-col">
+      : `<div class="two-col narrow-tables-layout">
             <div class="card">
               <div class="section-head"><h3>Nouveau fournisseur</h3></div>
               <form id="supplier-create-form" class="form-stack">
@@ -7263,7 +7266,7 @@ function renderCash() {
             <div class="card kpi-card">
               <div class="kpi-label">Chiffre d'affaires Net</div>
               <div class="kpi-value">${esc(cs.blindCount ? fmtBlind(null, cur) : fmtMoney(z?.netSales || 0, cur))}</div>
-              <div class="kpi-foot">${z?.ticketsCount || 0} ticket(s) validé(s)</div>
+              <div class="kpi-foot">${plural(Number(z?.ticketsCount || 0), 'ticket validé', 'tickets validés')}</div>
             </div>
             <div class="card kpi-card">
               <div class="kpi-label">Total Encaissé</div>
@@ -7339,7 +7342,7 @@ function renderCash() {
           </div>`
     }
 
-    <div class="two-col">
+    <div class="two-col wide-tables-layout">
       <div class="card">
         <div class="section-head"><h3>Historique des Z de caisse</h3></div>
         <div class="table-wrap">

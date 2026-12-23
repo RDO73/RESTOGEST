@@ -3,6 +3,11 @@ import { renderIllustratedEmptyState } from './illustrations.js';
 import { setPasswordVisibility } from './password-toggle.js';
 
 // Catalogue intégré de secours (garantit que la matrice des 14 domaines s'affiche toujours, même avant réponse réseau)
+/** Lot D (D5) : nom d'un droit en français (« catalog:write » → « Créer et modifier produits & catégories »). */
+export function permissionLabel(key) {
+  return FALLBACK_PERMISSIONS.find((p) => p.key === key)?.label || null;
+}
+
 const FALLBACK_PERMISSIONS = [
   { key: 'dashboard:read', label: 'Consulter le tableau de bord', group: '1. Tableau de bord' },
   { key: 'reports:read', label: 'Consulter les rapports & statistiques', group: '2. Rapports & statistiques' },
@@ -195,6 +200,23 @@ const AUDIT_ACTION_LABELS = {
   'settings.stock_rule_changed': 'Réglage « stock insuffisant » modifié',
   'company.country_changed': 'Pays et devise modifiés',
   SUPER_ADMIN_COUNTRY_UNLOCKED: 'Changement de pays autorisé (support)',
+  'catalog.category_created': 'Catégorie créée',
+  'catalog.category_updated': 'Catégorie modifiée',
+  'catalog.categories_reordered': 'Ordre des catégories modifié',
+  'catalog.category_deleted': 'Catégorie supprimée',
+  'catalog.product_created': 'Produit créé',
+  'catalog.product_updated': 'Produit modifié',
+  'catalog.product_archived': 'Produit archivé',
+  'catalog.product_restored': 'Produit restauré',
+  'catalog.product_availability': 'Disponibilité modifiée',
+  'catalog.cost_corrected': 'PMP corrigé',
+  'catalog.product_deleted': 'Produit supprimé',
+  'catalog.products_imported': 'Produits importés',
+  'catalog.recipe_created': 'Recette créée',
+  'catalog.recipe_updated': 'Recette modifiée',
+  'catalog.recipe_archived': 'Recette désactivée',
+  'catalog.recipe_deleted': 'Recette supprimée',
+  'demo.cash_auto_closed': 'Clôture automatique de la démo',
 };
 
 const TABLE_NAME_LABELS = {
@@ -226,14 +248,23 @@ const TABLE_NAME_LABELS = {
   product_option_groups: 'Options produits',
   company_subscriptions: 'Abonnement',
   saas_subscription_transactions: 'Abonnement',
+  purchase_payments: 'Paiements d’achats',
+  suppliers: 'Fournisseurs',
+  inventory: 'Stock',
+  customers: 'Clients',
 };
 
 function fmtAuditAction(action) {
-  return AUDIT_ACTION_LABELS[action] || action;
+  if (AUDIT_ACTION_LABELS[action]) return AUDIT_ACTION_LABELS[action];
+  const a = String(action || '').toLowerCase();
+  if (/(created|added|insert)$/.test(a)) return 'Création';
+  if (/(updated|changed|update)$/.test(a)) return 'Modification';
+  if (/(deleted|removed|delete)$/.test(a)) return 'Suppression';
+  return 'Autre action';
 }
 
 function fmtAuditModule(tbl) {
-  return TABLE_NAME_LABELS[tbl] || tbl || '—';
+  return tbl ? TABLE_NAME_LABELS[tbl] || 'Autre' : '—';
 }
 
 function resolveCatalog(state) {
@@ -382,7 +413,7 @@ export function renderStaffModule(state) {
       <div class="card kpi-card">
         <div class="kpi-label">Membres de l'équipe</div>
         <div class="kpi-value">${staff.length}</div>
-        <div class="kpi-foot">${staff.filter((m) => m.isActive).length} actif(s) • ${staff.filter((m) => !m.isActive).length} suspendu(s)</div>
+        <div class="kpi-foot">${staff.filter((m) => m.isActive).length} ${staff.filter((m) => m.isActive).length > 1 ? 'actifs' : 'actif'} • ${staff.filter((m) => !m.isActive).length} ${staff.filter((m) => !m.isActive).length > 1 ? 'suspendus' : 'suspendu'}</div>
       </div>
       <div class="card kpi-card">
         <div class="kpi-label">Contrôle granulaire</div>
@@ -396,7 +427,7 @@ export function renderStaffModule(state) {
       </div>
     </div>
 
-    <div class="two-col" style="margin-bottom:16px;">
+    <div class="two-col wide-tables-layout" style="margin-bottom:16px;">
       <div class="card">
         <div class="section-head">
           <div>
@@ -496,17 +527,17 @@ export function renderStaffModule(state) {
                         const isSelf = m.id === state.user?.id;
                         const permCount = m.permissions?.all
                           ? `Accès complet (${permDefs.length}/${permDefs.length})`
-                          : `${Object.values(m.permissions || {}).filter(Boolean).length} / ${permDefs.length} autorisation(s)`;
+                          : `${Object.values(m.permissions || {}).filter(Boolean).length} / ${permDefs.length} autorisations`;
                         return `<tr>
-                          <td data-label="Employé">
+                          <td data-label="Employé"><div class="cell-wrap">
                             <strong>${esc(m.fullName)}</strong> ${isSelf ? '<span class="status-pill status-info">Vous</span>' : ''}
                             <div class="muted-text" style="font-size:11px;">${esc(m.email)}</div>
                             ${m.lastActivityAt ? `<div class="muted-text" style="font-size:10px;">Dernière activité : ${esc(fmtDate(m.lastActivityAt))}</div>` : ''}
-                          </td>
-                          <td data-label="Rôle">
+                          </div></td>
+                          <td data-label="Rôle"><div class="cell-wrap">
                             <strong>${esc(staffRoleLabel(m.roleName, state.staffMembers))}</strong>
                             <div class="muted-text" style="font-size:11px;">${esc(permCount)} • ${m.hasPin ? '<span style="color:#059669;font-weight:600;">PIN 4 chiffres actif</span>' : 'Sans PIN rapide'}</div>
-                          </td>
+                          </div></td>
                           <td data-label="Statut">
                             <span class="status-pill ${m.isActive ? 'status-open' : 'status-closed'}">${m.isActive ? 'Actif' : 'Suspendu'}</span>${m.mustChangePassword ? ' <span class="status-pill status-pending" title="La personne doit choisir son mot de passe à la première connexion">Mot de passe provisoire</span>' : ''}${!m.isActive && m.suspensionReason ? `<div class="muted-text" style="font-size:12px;margin-top:4px;">Motif : ${esc(m.suspensionReason)}</div>` : ''}
                           </td>

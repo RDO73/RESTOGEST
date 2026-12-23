@@ -3,11 +3,15 @@
 // n'affiche que ce que l'API renvoie (portée, groupes, établissements).
 import { apiFetch, currencyLabel, esc, fmtDate, fmtMoney, fmtQty, roleLabel, showToast } from './api.js';
 import { fieldLabel, valueLabel } from './labels.js';
+import { permissionLabel } from './staff-ui.js';
 import { skeletonHtml, reducedByDevice, reducedByUser, setReduceMotion } from './motion.js';
 
 // -------------------------------------------------------------
 // État local du module
 // -------------------------------------------------------------
+/** Accord simple : « 1 ticket », « 2 tickets ». */
+const pl = (n, one, many) => `${n} ${Number(n) > 1 ? many : one}`;
+
 function freshState(companyKey, tab = 'equipe') {
   return {
     overview: null,
@@ -138,7 +142,7 @@ export function renderOverview(state) {
         <div class="card kpi-card">
           <div class="kpi-label">Chiffre d’affaires du jour${totals.length > 1 ? ` (${esc(currencyLabel(cur))})` : ''}</div>
           <div class="kpi-value">${fmtMoney(t.todayRevenue, cur)}</div>
-          <div class="kpi-foot">${esc(t.todayTickets)} ticket(s) · ${establishments.length} établissement(s)</div>
+          <div class="kpi-foot">${esc(pl(t.todayTickets, 'ticket', 'tickets'))} · ${pl(establishments.length, 'établissement', 'établissements')}</div>
         </div>
         <div class="card kpi-card">
           <div class="kpi-label">30 derniers jours${totals.length > 1 ? ` (${esc(currencyLabel(cur))})` : ''}</div>
@@ -150,7 +154,7 @@ export function renderOverview(state) {
       <div class="card kpi-card">
         <div class="kpi-label">Équipe active</div>
         <div class="kpi-value">${establishments.reduce((a, e) => a + e.activeStaff, 0)}</div>
-        <div class="kpi-foot">${establishments.reduce((a, e) => a + e.openCashSessions, 0)} caisse(s) ouverte(s)</div>
+        <div class="kpi-foot">${pl(establishments.reduce((a, e) => a + e.openCashSessions, 0), 'caisse ouverte', 'caisses ouvertes')}</div>
       </div>
     </div>
 
@@ -261,7 +265,7 @@ export function renderFinance(state) {
       <div class="card" style="margin-bottom:12px;">
         <div class="section-head"><h3>${esc(r.name)}</h3></div>
         <div class="kpi-grid cc-kpis">
-          <div class="kpi-card"><div class="kpi-label">Chiffre d’affaires</div><div class="kpi-value">${fmtMoney(r.revenue, r.currency)}</div><div class="kpi-foot">${esc(r.tickets)} ticket(s) · panier moyen ${fmtMoney(r.averageBasket, r.currency)}</div></div>
+          <div class="kpi-card"><div class="kpi-label">Chiffre d’affaires</div><div class="kpi-value">${fmtMoney(r.revenue, r.currency)}</div><div class="kpi-foot">${esc(pl(r.tickets, 'ticket', 'tickets'))} · panier moyen ${fmtMoney(r.averageBasket, r.currency)}</div></div>
           <div class="kpi-card"><div class="kpi-label">Remboursements</div><div class="kpi-value">${fmtMoney(r.refunds, r.currency)}</div></div>
           <div class="kpi-card"><div class="kpi-label">Dépenses</div><div class="kpi-value">${fmtMoney(r.expenses, r.currency)}</div></div>
           <div class="kpi-card"><div class="kpi-label">Achats réceptionnés</div><div class="kpi-value">${fmtMoney(r.purchases, r.currency)}</div></div>
@@ -357,8 +361,16 @@ function fmtDetail(obj) {
       let val = v;
       if ((typeof v === 'number' || (typeof v === 'string' && NUMERIC.test(v))) && MONEY_KEY.test(k) && !/pct|rate/i.test(k)) val = fmtMoney(v, detailCurrency);
       else if ((typeof v === 'number' || (typeof v === 'string' && NUMERIC.test(v))) && QTY_KEY.test(k)) val = fmtQty(v);
-      else if (Array.isArray(v)) val = (/role/i.test(k) ? v.map((x) => roleLabel(x)) : v).join(', ');
-      else if (v && typeof v === 'object') val = Object.keys(v).filter((x) => v[x] === true).join(', ') || JSON.stringify(v);
+      else if (Array.isArray(v)) val = (/role/i.test(k) ? v.map((x) => roleLabel(x)) : v.map((x) => (typeof x === 'string' ? permissionLabel(x) || valueLabel(x) : x))).join(', ');
+      else if (v && typeof v === 'object') {
+        // Lot D (D5) : jamais de données brutes : droits par leur nom, autres réglages « Nom : valeur ».
+        const entries = Object.entries(v);
+        if (entries.length && entries.every(([, x]) => typeof x === 'boolean')) {
+          val = entries.filter(([, x]) => x).map(([x]) => permissionLabel(x) || fieldLabel(x)).join(', ') || 'aucun';
+        } else {
+          val = entries.map(([x, y]) => `${fieldLabel(x)} : ${y === true ? 'oui' : y === false ? 'non' : y && typeof y === 'object' ? '…' : valueLabel(y)}`).join(', ') || '—';
+        }
+      }
       else if (/^role(_?code)?$/i.test(k) && ROLE_CODE_LABELS[v]) val = ROLE_CODE_LABELS[v];
       else if (/role_?name/i.test(k) && typeof v === 'string') val = roleLabel(v);
       else if (typeof v === 'string') val = valueLabel(v);

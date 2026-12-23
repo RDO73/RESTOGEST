@@ -677,6 +677,9 @@ const expressCheckoutBodySchema = z.object({
 });
 
 const SALE_META_PREFIX = 'RG_META:';
+/** Lot D (D5) : statut d'une vente en français dans les messages (jamais le code anglais). */
+const SALE_STATUS_FR: Record<string, string> = { draft: 'brouillon', pending: 'en attente', completed: 'validée', cancelled: 'annulée' };
+const saleStatusFr = (s: unknown) => SALE_STATUS_FR[String(s)] || 'inconnu';
 
 /** Ajoute la clé d'idempotence aux métadonnées RG_META de la vente (aucune colonne supplémentaire). */
 function attachExpressKeyToNotes(notes: string | null | undefined, key: string): string {
@@ -716,7 +719,7 @@ async function applyMultiOrSinglePaymentsAndComplete(
   if (locked.sale.status !== 'pending') {
     throw createHttpError(
       409,
-      `Impossible d'encaisser cette vente (statut actuel : ${locked.sale.status}).`,
+      `Impossible d'encaisser cette vente : elle est ${saleStatusFr(locked.sale.status)}.`,
       'SALE_NOT_PENDING'
     );
   }
@@ -857,7 +860,7 @@ salesRouter.post('/express', guard.perm(['pos:pay', 'cash:write']), async (req, 
           }
           throw createHttpError(
             409,
-            `Ce panier a déjà été enregistré (vente ${existing.invoice_number}, statut ${existing.status}). Vérifiez l’historique des ventes avant de réencaisser.`,
+            `Ce panier a déjà été enregistré (vente ${existing.invoice_number}, statut : ${saleStatusFr(existing.status)}). Vérifiez l’historique des ventes avant de réencaisser.`,
             'EXPRESS_ALREADY_PROCESSED'
           );
         }
@@ -1211,7 +1214,7 @@ salesRouter.post('/:id/payments', guard.perm(['pos:pay', 'cash:write']), async (
       if (locked.sale.status !== 'pending') {
         throw createHttpError(
           409,
-          `Impossible d'encaisser un paiement sur une vente au statut « ${locked.sale.status} ».`,
+          `Impossible d'encaisser un paiement sur une vente ${saleStatusFr(locked.sale.status)}.`,
           'SALE_NOT_PENDING'
         );
       }

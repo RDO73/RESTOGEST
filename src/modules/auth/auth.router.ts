@@ -1379,7 +1379,7 @@ authRouter.post('/pin-switch', requireAuth, guard.auth('bascule par PIN : règle
           code: shouldLock ? 'PIN_LOCKED' : 'INVALID_PIN',
           message: shouldLock
             ? 'Code PIN bloqué pendant 5 minutes après 5 tentatives erronées.'
-            : `Code PIN incorrect (${5 - nextFails} tentative(s) restante(s)).`,
+            : `Code PIN incorrect (${5 - nextFails > 1 ? `${5 - nextFails} essais restants` : `${5 - nextFails} essai restant`}).`,
         },
       });
       return;

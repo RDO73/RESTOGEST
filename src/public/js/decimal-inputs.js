@@ -45,6 +45,20 @@ export function enhanceDecimalInput(el) {
     },
   });
   nativeValue.set.call(el, displayDecimalText(current));
+  // Lot D (D5) : la virgule reste à l'écran quoi qu'il arrive (clavier avec un point, navigateur,
+  // remplissage automatique) : un point qui apparaît est aussitôt affiché en virgule, curseur conservé.
+  const keepComma = () => {
+    const shown = nativeValue.get.call(el);
+    if (!shown.includes('.')) return;
+    const pos = el.selectionStart;
+    nativeValue.set.call(el, shown.replace(/\./g, ','));
+    if (pos !== null && document.activeElement === el) {
+      try { el.setSelectionRange(pos, pos); } catch { /* case non sélectionnable */ }
+    }
+  };
+  el.addEventListener('input', keepComma);
+  el.addEventListener('change', keepComma);
+  el.addEventListener('blur', keepComma);
 }
 
 function enhanceWithin(root) {
