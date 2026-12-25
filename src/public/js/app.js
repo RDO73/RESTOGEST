@@ -23,8 +23,6 @@ import {
   bindQrOrdersAndKdsModule,
   renderSubscriptionModuleV12,
   bindSubscriptionModuleV12,
-  renderSaasFinancesAdminModule,
-  bindSaasFinancesAdminModule,
 } from './qr-and-saas-ui.js';
 import {
   renderStaffModule,
@@ -158,7 +156,6 @@ const state = {
     purchases: 'orders',
     tables: 'floor',
     qrOrders: 'live',
-    saasAdmin: 'transactions',
   },
   tableZone: 'all',
   billingCycle: 'monthly',
@@ -201,7 +198,6 @@ const state = {
   qrOrderStatusFilter: 'active',
   qrSoundEnabled: true,
   knownQrOrderIds: null,
-  saasAdminOverview: null,
   posFilter: { search: '', categoryId: '' },
   invFilter: { search: '', lowStockOnly: false },
   catalogKind: 'sale', // Lot B : « À vendre » / « Matières premières » / « Tout »
@@ -225,7 +221,6 @@ const ROUTE_META = {
   customers: { title: 'Fichier Clients', sub: 'Vos clients et leurs commandes' },
   staff: { title: 'Équipe & Employés', sub: 'Comptes de l’équipe et leurs droits' },
   subscription: { title: 'Abonnement & Licence', sub: 'Votre formule, vos paiements et vos factures' },
-  'saas-admin': { title: 'Finances MyRestoGest', sub: 'Pilotage des revenus SaaS, abonnements clients, factures et reversements' },
 };
 
 // Repli seulement (avant la première réponse de /api/auth/me) : la liste qui fait foi est state.nav.
@@ -245,7 +240,6 @@ const ROUTE_PERMISSIONS = {
   customers: ['customers:read', 'customers:write'],
   staff: ['staff:manage'],
   subscription: ['settings:manage', 'subscription:manage'],
-  'saas-admin': ['__super_admin_only__'],
 };
 
 // Lot 1 / étape 1 : sans catalog:cost, le serveur renvoie null pour les coûts / PMP / valorisations.
@@ -346,7 +340,6 @@ function can(required) {
 
 function canAccessRoute(route) {
   if (state.mustChangePassword) return route === 'account';
-  if (route === 'saas-admin') return can(ROUTE_PERMISSIONS['saas-admin']);
   if (Array.isArray(state.nav) && state.nav.length) return state.nav.includes(route);
   const req = ROUTE_PERMISSIONS[route];
   if (!req) return true;
@@ -1626,10 +1619,6 @@ function renderRouteContent(root, uiHelpers) {
     case 'subscription':
       root.innerHTML = renderSubscriptionModuleV12(state, uiHelpers);
       bindSubscriptionModuleV12(state, uiHelpers);
-      break;
-    case 'saas-admin':
-      root.innerHTML = renderSaasFinancesAdminModule(state, uiHelpers);
-      bindSaasFinancesAdminModule(state, uiHelpers);
       break;
   }
 }
