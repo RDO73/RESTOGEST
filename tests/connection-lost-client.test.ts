@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Coupure de la connexion côté écran (src/public/js/api.js et connection-watch.js), avec un navigateur
@@ -105,5 +105,159 @@ describe('Panier de la caisse gardé sur l’appareil', () => {
     watch.savePosCart('resto-1', 'user-1', cart);
     watch.clearPosCart('resto-1', 'user-1');
     expect(watch.loadPosCart('resto-1', 'user-1')).toBeNull();
+  });
+});
+
+/* ---------- Bandeau : un seul message, à une place qui ne cache rien ---------- */
+
+class FakeEl {
+  id = '';
+  className = '';
+  innerHTML = '';
+  textContent = '';
+  dataset: Record<string, string> = {};
+  children: FakeEl[] = [];
+  parentElement: FakeEl | null = null;
+  classList = {
+    toggle: (c: string, on?: boolean) => {
+      const has = this.className.split(/\s+/).includes(c);
+      const want = on === undefined ? !has : on;
+      if (want && !has) this.className = `${this.className} ${c}`.trim();
+      if (!want && has) this.className = this.className.split(/\s+/).filter((x) => x !== c).join(' ');
+    },
+    add: (c: string) => this.classList.toggle(c, true),
+    remove: (c: string) => this.classList.toggle(c, false),
+    contains: (c: string) => this.className.split(/\s+/).includes(c),
+  };
+  constructor(id = '', className = '') {
+    this.id = id;
+    this.className = className;
+  }
+  setAttribute() {}
+  addEventListener() {}
+  appendChild(c: FakeEl) {
+    c.remove();
+    this.children.push(c);
+    c.parentElement = this;
+    return c;
+  }
+  remove() {
+    if (!this.parentElement) return;
+    this.parentElement.children = this.parentElement.children.filter((x) => x !== this);
+    this.parentElement = null;
+  }
+}
+
+describe('Bandeau « Connexion perdue » : seul message, sans rien cacher', () => {
+  const POS_LINE =
+    'La vente n’est pas encore confirmée. Le panier est gardé. Quand la connexion revient, appuyez de nouveau sur « Encaisser et finaliser » : aucun doublon ne sera créé.';
+  let body: FakeEl;
+  let footer: FakeEl;
+  let toasts: FakeEl;
+  let desktop = true;
+  const previousDocument = (globalThis as any).document;
+
+  const find = (root: FakeEl, id: string): FakeEl | null => {
+    if (root.id === id) return root;
+    for (const c of root.children) {
+      const hit = find(c, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const banner = () => find(body, 'connection-lost-banner');
+
+  beforeAll(() => {
+    (globalThis as any).window.matchMedia = () => ({ matches: desktop, addEventListener: () => {} });
+    watch.installConnectionWatch({ isActive: () => true, onLost: () => {}, onRestored: () => {} });
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    body = new FakeEl('body');
+    const sidebar = body.appendChild(new FakeEl('app-sidebar', 'sidebar'));
+    footer = sidebar.appendChild(new FakeEl('', 'sidebar-footer'));
+    toasts = body.appendChild(new FakeEl('toast-container', 'toast-container'));
+    (globalThis as any).document = {
+      cookie: '',
+      body,
+      getElementById: (id: string) => find(body, id),
+      querySelector: (sel: string) => (sel === '#app-sidebar .sidebar-footer' ? footer : null),
+      createElement: () => new FakeEl(),
+    };
+    desktop = true;
+  });
+
+  // Retour à l'état « connecté » entre deux essais, et à la page minimale des autres tests.
+  afterEach(() => {
+    watch.markConnectionRestored();
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+    (globalThis as any).document = previousDocument;
+  });
+
+  it('ordinateur : le bandeau est dans la barre latérale, au-dessus du voyant (rien par-dessus le panier ni le titre)', () => {
+    watch.markConnectionLost('database');
+    const el = banner()!;
+    expect(el).not.toBeNull();
+    expect(el.parentElement).toBe(footer);
+    expect(el.classList.contains('connection-lost-banner--sidebar')).toBe(true);
+    expect(el.innerHTML).toContain('Connexion perdue, nouvel essai en cours…');
+    expect(el.innerHTML).toContain('MyRestoGest se reconnecte tout seul.');
+  });
+
+  it('téléphone : le bandeau reste en bas de l’écran (hors de la barre latérale)', () => {
+    desktop = false;
+    watch.markConnectionLost('database');
+    const el = banner()!;
+    expect(el.parentElement).toBe(body);
+    expect(el.classList.contains('connection-lost-banner--sidebar')).toBe(false);
+  });
+
+  it('caisse : la deuxième ligne dit que la vente n’est pas confirmée et qu’il n’y aura aucun doublon', () => {
+    watch.markConnectionLost('database');
+    watch.setConnectionLostDetail(POS_LINE);
+    const html = banner()!.innerHTML;
+    expect(html).toContain('Connexion perdue, nouvel essai en cours…');
+    expect(html).toContain('La vente n’est pas encore confirmée.');
+    expect(html).toContain('aucun doublon ne sera créé');
+    expect(html).not.toContain('MyRestoGest se reconnecte tout seul.');
+  });
+
+  it('pendant la coupure, aucun message noir de connexion en double ; les vraies erreurs restent affichées', async () => {
+    watch.markConnectionLost('database');
+    api.showToast('Connexion perdue, nouvel essai en cours…', 'error');
+    api.showToast('Connexion perdue, nouvel essai en cours…', 'warning');
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    }) as any;
+    const net: any = await api.apiFetch('/api/sales').catch((e) => e);
+    api.showToast(net.message, 'error');
+    globalThis.fetch = vi.fn(async () => jsonResponse(503, { success: false, code: 'DB_CONNECTION_LOST', error: 'x' })) as any;
+    const db: any = await api.apiFetch('/api/sales').catch((e) => e);
+    api.showToast(db.message, 'error');
+    expect(toasts.children).toHaveLength(0);
+    api.showToast('Stock insuffisant pour Coca-Cola.', 'error');
+    expect(toasts.children).toHaveLength(1);
+  });
+
+  it('hors coupure, les messages de connexion s’affichent normalement (aucun bandeau)', () => {
+    api.showToast('Connexion perdue, nouvel essai en cours…', 'warning');
+    expect(toasts.children).toHaveLength(1);
+  });
+
+  it('retour : le même cadre passe au vert « Connexion rétablie. », puis disparaît ; la ligne de la caisse est effacée', () => {
+    watch.markConnectionLost('database');
+    watch.setConnectionLostDetail(POS_LINE);
+    watch.markConnectionRestored();
+    const el = banner()!;
+    expect(el.parentElement).toBe(footer);
+    expect(el.classList.contains('is-restored')).toBe(true);
+    expect(el.innerHTML).toContain('Connexion rétablie.');
+    expect(toasts.children).toHaveLength(0);
+    vi.advanceTimersByTime(3100);
+    expect(banner()).toBeNull();
+    watch.markConnectionLost('database');
+    expect(banner()!.innerHTML).toContain('MyRestoGest se reconnecte tout seul.');
   });
 });

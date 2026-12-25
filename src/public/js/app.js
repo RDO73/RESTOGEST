@@ -31,7 +31,7 @@ import {
   bindCustomersModule,
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
-import { installConnectionWatch, isConnectionLost, retryUntilConnected, savePosCart, loadPosCart, clearPosCart } from './connection-watch.js';
+import { installConnectionWatch, isConnectionLost, retryUntilConnected, savePosCart, loadPosCart, clearPosCart, setConnectionLostDetail } from './connection-watch.js';
 import { valueLabel, companyCountry, paymentChannelsFor, paymentMethodLabel, paymentBreakdownRows, expenseSourcesFor, expenseSourceLabel, EXPENSE_CATEGORY_SUGGESTIONS } from './labels.js';
 import {
   productTypeLabel,
@@ -122,6 +122,10 @@ function createEmptyDraftCart() {
 }
 
 /** Panier de la caisse gardé sur l'appareil (articles + clé anti-doublon) : rien n'est perdu si la page est rechargée. */
+/** Caisse, coupure pendant l'encaissement : deuxième ligne du bandeau « Connexion perdue ». */
+const POS_SALE_NOT_CONFIRMED_MESSAGE =
+  'La vente n’est pas encore confirmée. Le panier est gardé. Quand la connexion revient, appuyez de nouveau sur « Encaisser et finaliser » : aucun doublon ne sera créé.';
+
 function persistPosCart() {
   savePosCart(state.company?.id, state.user?.id, state.draftCart);
 }
@@ -4156,11 +4160,12 @@ function bindPos() {
     } catch (err) {
       if (isConnectionLossError(err)) {
         persistPosCart();
-        showToast(
-          'Connexion perdue : la vente n’est pas encore confirmée. Le panier est gardé. Quand la connexion revient, appuyez de nouveau sur « Encaisser et finaliser » : aucun doublon ne sera créé.',
-          'warning',
-          { duration: 9000 }
-        );
+        // Un seul message : la deuxième ligne du bandeau jaune (aucun message noir par-dessus le panier).
+        if (isConnectionLost()) {
+          setConnectionLostDetail(POS_SALE_NOT_CONFIRMED_MESSAGE);
+        } else {
+          showToast(`Connexion perdue : ${POS_SALE_NOT_CONFIRMED_MESSAGE}`, 'warning', { duration: 9000 });
+        }
       } else {
         showToast(err.message, 'error');
       }
@@ -7603,7 +7608,7 @@ async function init() {
       state.networkError = null;
       clearNetworkRetryBanner();
       renderChrome();
-      showToast('Connexion rétablie.', 'success');
+      // « Connexion rétablie. » est dit par le bandeau lui-même (vert, au même endroit), pas par un message par-dessus l'écran.
       refreshAllData({ force: true });
     },
   });

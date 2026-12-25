@@ -54,6 +54,22 @@ export function attachServerFieldErrors(err, payload) {
   return err;
 }
 
+/** Textes des erreurs de connexion (Internet, serveur, base) : déjà dits par le bandeau « Connexion perdue ». */
+const CONNECTION_LOSS_TEXTS = new Set([
+  'Connexion perdue, nouvel essai en cours…',
+  'Connexion Internet indisponible : vérifiez votre réseau Wi-Fi ou mobile.',
+  'Délai d’attente dépassé : le serveur MyRestoGest met trop de temps à répondre.',
+  'Internet actif, mais le serveur MyRestoGest ne répond pas actuellement. Veuillez réessayer.',
+]);
+
+function isConnectionLossText(message) {
+  return CONNECTION_LOSS_TEXTS.has(String(message ?? ''));
+}
+
+function isConnectionBannerShown() {
+  return typeof document !== 'undefined' && Boolean(document.getElementById?.('connection-lost-banner'));
+}
+
 function isAlreadyShownInline(message) {
   const now = Date.now();
   for (const [msg, exp] of inlineErrorMessages) {
@@ -111,6 +127,8 @@ export function showToast(message, type = 'info', { force = false, duration = 45
   // Erreur déjà affichée sous le champ concerné : pas de notification en double en haut de l'écran.
   // force : l'écran va être redessiné, le message sous le champ disparaîtrait avec lui.
   if (!force && (type === 'error' || type === 'warning') && isAlreadyShownInline(message)) return;
+  // Connexion perdue : le bandeau jaune est le seul message ; pas de message noir en double par-dessus l'écran.
+  if ((type === 'error' || type === 'warning') && isConnectionLossText(message) && isConnectionBannerShown()) return;
   const container = document.getElementById('toast-container');
   if (!container) return;
   // Un même message déjà à l'écran (double appel, double écouteur) n'est jamais affiché une seconde fois.

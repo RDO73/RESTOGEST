@@ -2808,6 +2808,33 @@ html.rg-reduce-motion .m-halo::after { display: none; }
   font-size: 13px;
   line-height: 1.4;
 }
+/* Ordinateur et tablette : dans la barre latérale, juste au-dessus du voyant de connexion, posé par-dessus
+   la fin du menu (position absolue : rien ne bouge). Il ne cache ni le titre, ni les produits, ni le panier. */
+.sidebar-footer { position: relative; }
+.connection-lost-banner.connection-lost-banner--sidebar {
+  position: absolute;
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 10px);
+  transform: none;
+  width: auto;
+  z-index: 5;
+  align-items: flex-start;
+  padding: 12px;
+  font-size: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.connection-lost-banner--sidebar .connection-lost-spinner { margin-top: 2px; }
+.connection-lost-banner--sidebar .connection-lost-text strong { font-size: 13px; }
+/* Retour de la connexion : même cadre, au même endroit, en vert, quelques secondes. */
+.connection-lost-banner.is-restored {
+  background: var(--success-bg, #ecfdf5);
+  border-color: #6ee7b7;
+  color: #065f46;
+  align-items: center;
+}
+.connection-restored-mark { flex: 0 0 auto; font-weight: 800; font-size: 16px; line-height: 1; }
 .connection-lost-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .connection-lost-text strong { font-size: 14px; }
 .connection-lost-spinner {
@@ -2848,5 +2875,10 @@ html.rg-reduce-motion .m-halo::after { display: none; }
   .connection-lost-banner {
     top: auto;
     bottom: calc(68px + env(safe-area-inset-bottom));
+  }
+  /* Pendant la coupure : place en fin de page de la hauteur du bandeau, pour pouvoir faire défiler
+     « Encaisser et finaliser » au-dessus de lui (rien ne bouge tout seul). */
+  body.connection-banner-open .content-pad {
+    padding-bottom: calc(92px + env(safe-area-inset-bottom) + var(--connection-banner-room, 160px));
   }
 }
