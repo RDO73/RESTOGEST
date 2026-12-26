@@ -95,6 +95,21 @@
       border-radius: 999px; background: #f59e0b; color: #111; font-size: 12px; font-weight: 700;
     }
     .pa-count.zero { background: rgba(148, 163, 184, 0.25); color: inherit; }
+    /* Lot 2 (suite), livraison 1 : paiement en attente depuis plus de 24 heures */
+    .pa-count.late { background: var(--danger); color: #fff; }
+    .pa-alert-overdue {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px 16px;
+      border: 2px solid var(--danger); border-radius: 12px; background: var(--danger-bg); color: #7f1d1d;
+    }
+    .pa-alert-overdue-text { display: flex; flex-direction: column; gap: 4px; flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+    .pa-alert-overdue-text strong { font-size: 16px; color: var(--danger); }
+    .pa-alert-overdue-text span { font-size: 14px; }
+    .pa-alert-overdue .btn { min-height: 44px; }
+    .pa-card-item.pa-overdue { border: 2px solid var(--danger); }
+    .pa-late {
+      align-self: flex-start; padding: 2px 10px; border-radius: 999px; background: var(--danger); color: #fff;
+      font-size: 13px; font-weight: 700; white-space: nowrap;
+    }
     .pa-shell textarea, .pa-modal-card textarea { font: inherit; font-size: 15px; width: 100%; }
     .pa-bottomnav { display: none; }
     .pa-main { display: flex; flex-direction: column; gap: 16px; }
@@ -150,6 +165,7 @@
       .pa-shell { padding: 10px 10px calc(84px + env(safe-area-inset-bottom)); }
       .pa-topbar { padding: 10px 12px; border-radius: 12px; margin-bottom: 12px; }
       .pa-tabs { display: none; }
+      .pa-alert-overdue .btn { width: 100%; }
       .pa-bottomnav {
         display: grid; grid-template-columns: repeat(var(--pa-nav-cols, 4), 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
         background: var(--bg-surface); border-top: 1px solid var(--border); padding: 4px 4px calc(4px + env(safe-area-inset-bottom));

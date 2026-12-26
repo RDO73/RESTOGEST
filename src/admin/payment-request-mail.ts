@@ -21,10 +21,10 @@ export interface PaymentRequestMail {
 
 export const paymentRequestOutbox: PaymentRequestMail[] = [];
 
-const COUNTRY_NAMES: Record<string, string> = { SN: 'Sénégal', GN: 'Guinée' };
+export const COUNTRY_NAMES: Record<string, string> = { SN: 'Sénégal', GN: 'Guinée' };
 const PLAN_NAMES: Record<string, string> = { ESSENTIEL: 'Essentiel', PRO: 'Pro', ENTREPRISE: 'Entreprise' };
 const PERIOD_NAMES: Record<string, string> = { monthly: 'mensuel', quarterly: 'trimestriel', semiannual: 'semestriel', yearly: 'annuel' };
-const METHOD_NAMES: Record<string, string> = {
+export const METHOD_NAMES: Record<string, string> = {
   wave: 'Wave',
   orange_money: 'Orange Money',
   mtn_momo: 'MTN MoMo',
@@ -35,15 +35,15 @@ const METHOD_NAMES: Record<string, string> = {
   manual: 'Paiement manuel',
 };
 
-function isReservedAddress(to: string): boolean {
+export function isReservedAddress(to: string): boolean {
   return /\.(invalid|example|test|localhost)$/i.test(to.split('@')[1] || '');
 }
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 }
 
-function formatDakar(d: Date): string {
+export function formatDakar(d: Date): string {
   try {
     return `${new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Dakar', dateStyle: 'full', timeStyle: 'short' }).format(d)} (heure de Dakar)`;
   } catch {
@@ -89,6 +89,39 @@ ${rows.map(([k, v]) => `<tr><td style="padding:6px 8px;color:#6b7280;border-bott
   return { to, subject, text, html };
 }
 
+/**
+ * Envoi d'un e-mail d'administration par Resend (même règle pour la demande de paiement et le rappel du
+ * matin) : en test (NODE_ENV=test) ou vers une adresse réservée, rien ne part ; un échec est journalisé
+ * (admin.alert.not_sent) et n'interrompt jamais l'appelant.
+ */
+export async function deliverAdminMail(mail: PaymentRequestMail, kind: string): Promise<'sent' | 'skipped' | 'not_configured' | 'failed'> {
+  if (process.env.NODE_ENV === 'test' || isReservedAddress(mail.to)) return 'skipped';
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  if (!resendKey) {
+    console.warn(`[ADMIN] RESEND_API_KEY absente : e-mail « ${kind} » non envoyé.`);
+    await writeAdminAuditSafe({ adminUserId: null, action: 'admin.alert.not_sent', success: false, details: { kind, reason: 'resend_not_configured' } });
+    return 'not_configured';
+  }
+  const mailFrom = process.env.MAIL_FROM?.trim() || 'MyRestoGest <no-reply@myrestogest.com>';
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${resendKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: mailFrom, to: [mail.to], subject: mail.subject, text: mail.text, html: mail.html }),
+    });
+    if (!res.ok) {
+      console.error(`[ADMIN] Resend a refusé l’e-mail « ${kind} » (HTTP ${res.status}).`);
+      await writeAdminAuditSafe({ adminUserId: null, action: 'admin.alert.not_sent', success: false, details: { kind, httpStatus: res.status } });
+      return 'failed';
+    }
+    return 'sent';
+  } catch (err) {
+    console.error(`[ADMIN] Envoi de l’e-mail « ${kind} » impossible :`, (err as Error)?.message || err);
+    await writeAdminAuditSafe({ adminUserId: null, action: 'admin.alert.not_sent', success: false, details: { kind, reason: 'network' } });
+    return 'failed';
+  }
+}
+
 export async function notifyPaymentRequest(companyId: string, tx: Record<string, any> | null | undefined): Promise<void> {
   if (!tx) return;
   try {
@@ -101,28 +134,8 @@ export async function notifyPaymentRequest(companyId: string, tx: Record<string,
       const mail = renderPaymentRequestMail(a.email, a.full_name, companyName, tx);
       paymentRequestOutbox.push(mail);
       if (paymentRequestOutbox.length > 200) paymentRequestOutbox.shift();
-      if (process.env.NODE_ENV === 'test' || isReservedAddress(a.email)) continue;
-      const resendKey = process.env.RESEND_API_KEY?.trim();
-      if (!resendKey) {
-        console.warn('[ADMIN] RESEND_API_KEY absente : e-mail « paiement à valider » non envoyé.');
-        await writeAdminAuditSafe({ adminUserId: null, action: 'admin.alert.not_sent', success: false, details: { kind: 'payment_request', reason: 'resend_not_configured' } });
-        return;
-      }
-      const mailFrom = process.env.MAIL_FROM?.trim() || 'MyRestoGest <no-reply@myrestogest.com>';
-      try {
-        const res = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${resendKey}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ from: mailFrom, to: [a.email], subject: mail.subject, text: mail.text, html: mail.html }),
-        });
-        if (!res.ok) {
-          console.error(`[ADMIN] Resend a refusé l’e-mail « paiement à valider » (HTTP ${res.status}).`);
-          await writeAdminAuditSafe({ adminUserId: null, action: 'admin.alert.not_sent', success: false, details: { kind: 'payment_request', httpStatus: res.status } });
-        }
-      } catch (err) {
-        console.error('[ADMIN] Envoi de l’e-mail « paiement à valider » impossible :', (err as Error)?.message || err);
-        await writeAdminAuditSafe({ adminUserId: null, action: 'admin.alert.not_sent', success: false, details: { kind: 'payment_request', reason: 'network' } });
-      }
+      // Sans clé Resend, inutile d'essayer les adresses suivantes (une seule ligne au journal, comme avant).
+      if ((await deliverAdminMail(mail, 'payment_request')) === 'not_configured') return;
     }
   } catch (err) {
     console.error('[ADMIN] Préparation de l’e-mail « paiement à valider » impossible :', (err as Error)?.message || err);

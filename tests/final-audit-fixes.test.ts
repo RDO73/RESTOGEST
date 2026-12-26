@@ -466,14 +466,17 @@ describe('Audit Global & Pré-Production — Corrections Complètes MyRestoGest'
     // Super-Admin lot 1 : le domaine de test admin.localhost n'existe pas en mode production (NODE_ENV forcé au test 4).
     const envDuringTest = process.env.NODE_ENV;
     process.env.NODE_ENV = originalNodeEnv;
-    const estList = await superAdminToken.api('/api/admin/establishments', {});
+    // Lot 2 (suite) : l'ancienne liste /api/admin/establishments est retirée ; la recherche des clients la remplace.
+    const oldList = await superAdminToken.api('/api/admin/establishments', {});
+    const estList = await superAdminToken.api(`/api/admin/clients?q=${encodeURIComponent(ownerEmail)}`, {});
     process.env.NODE_ENV = envDuringTest;
+    expect(oldList.status).toBe(404);
     expect(estList.status).toBe(200);
-    const found = estList.body.data.find((c: any) => c.id === companyId);
+    const found = estList.body.data.items.find((c: any) => c.companyId === companyId);
     expect(found).toBeDefined();
-    expect(found.owner_email).toBe(ownerEmail);
-    expect(found.owner_name).toBe('Cheikh Diop Propriétaire');
-    expect(found.subscription_status).toBe('expired');
+    expect(found.ownerEmail).toBe(ownerEmail);
+    expect(found.ownerName).toBe('Cheikh Diop Propriétaire');
+    expect(found.category).toBe('expired');
 
     // Aucune table n'existe encore sur cet établissement expiré : GET /api/qr/tables ne doit PAS insérer de tables !
     const tablesCountBefore = await adminPoolRef!.query(

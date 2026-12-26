@@ -657,7 +657,8 @@ describe('DEMO et Super-Admin', () => {
   it('les écrans Super-Admin autrefois en requêtes parallèles répondent (garde de séquence actif en test)', async () => {
     // Super-Admin lot 1 : session d'administration nominative (mot de passe + code), domaine d'administration.
     const admin = await adminTestSession(baseUrl, adminPoolRef!);
-    expect((await admin.api('/api/admin/alerts', {})).status).toBe(200);
+    // Lot 2 (suite), livraison 1 : les anciennes alertes sont retirées (l'Accueil les remplace).
+    expect((await admin.api('/api/admin/alerts', {})).status).toBe(404);
     // Super-Admin lot 2 : fiche client (nombre de comptes seulement) et tableau de bord
     const detail = await admin.api(`/api/admin/clients/${companyA}`, {});
     expect(detail.status).toBe(200);

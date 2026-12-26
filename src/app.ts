@@ -22,6 +22,7 @@ import { superAdminRouter } from './modules/admin/super-admin.router.js';
 import { pilotageRouter } from './modules/admin/pilotage.router.js';
 import { adminAuthRouter } from './admin/auth.router.js';
 import { createHostGate } from './admin/host-gate.js';
+import { pendingPaymentsCronHandler } from './admin/pending-payments-reminder.js';
 import { subscriptionsAdminRouter } from './modules/subscriptions/subscriptions.router.js';
 import { staffRouter } from './modules/staff/staff.router.js';
 import { customersRouter } from './modules/customers/customers.router.js';
@@ -265,6 +266,11 @@ app.get('/health', guard.public('état du service (sans secret)'), async (_req, 
     });
   }
 });
+
+// Lot 2 (suite), livraison 1 : rappel du matin des paiements en attente depuis plus de 24 heures, lancé
+// par la tâche quotidienne Vercel (vercel.json). Publique au sens de la garde des restaurants (aucune session),
+// mais le gestionnaire exige la clé CRON_SECRET : sans elle, 401 et rien n'est envoyé.
+app.get('/api/cron/rappel-paiements', guard.public('tâche quotidienne Vercel, clé CRON_SECRET exigée par le gestionnaire'), pendingPaymentsCronHandler);
 
 // Enregistrement des modules API
 // Administration (domaine d'administration seulement ; garde unique adminGuard sur chaque route)

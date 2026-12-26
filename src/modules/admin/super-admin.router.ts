@@ -1,13 +1,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { adminPool, appPool, ensureDatabaseReady } from '../../db/pool.js';
-import { runSequentially } from '../../db/sequential-guard.js';
 import { hashPassword } from '../../auth/password.js';
 import { adminActorForTenantAudit, adminGuard } from '../../admin/guard.js';
 import { recordUserTermsAcceptance } from '../subscriptions/subscription-guard.service.js';
 
 /**
- * Routes de la plateforme (établissements, utilisateurs, journaux, alertes), servies uniquement sur le
+ * Routes de la plateforme (création d'un compte de démonstration, suspension ou réactivation d'un
+ * établissement), servies uniquement sur le
  * domaine d'administration. Super-Admin lot 1 : chaque route porte la garde unique adminGuard
  * (session en base + double authentification + droit du rôle + code pour les actions sensibles) ;
  * la connexion est dans src/admin/auth.router.ts. Chaque écriture est journalisée avec son auteur
@@ -18,83 +18,6 @@ export const superAdminRouter = Router();
 export const SUPER_ADMIN_USER_ID = '00000000-0000-0000-0000-000000000001';
 export const SUPER_ADMIN_PLATFORM_ID = '00000000-0000-0000-0000-000000000000';
 
-
-// Liste complète des établissements inscrits (Sénégal & Guinée) avec leur statut d'abonnement
-superAdminRouter.get('/establishments', adminGuard({ access: 'session', perm: 'clients:read' }), async (req, res, next) => {
-  try {
-
-    const countryFilter = req.query.countryCode ? String(req.query.countryCode).toUpperCase() : null;
-    const statusFilter = req.query.status ? String(req.query.status).toLowerCase() : null;
-
-    const client = await adminPool.connect();
-    try {
-      const params: any[] = [];
-      const where: string[] = [`c.id <> '00000000-0000-0000-0000-000000000000'::UUID`];
-
-      const effectiveSubStatusSql = `
-        CASE
-          WHEN cs.status IN ('trial', 'active') AND COALESCE(cs.current_period_end, cs.trial_ends_at) < NOW() THEN 'expired'
-          ELSE COALESCE(cs.status, 'trial')
-        END
-      `;
-
-      if (countryFilter) {
-        params.push(countryFilter);
-        where.push(`COALESCE(c.country_code, 'SN') = $${params.length}`);
-      }
-      if (statusFilter) {
-        params.push(statusFilter);
-        where.push(`(${effectiveSubStatusSql}) = $${params.length}`);
-      }
-
-      const result = await client.query(
-        `SELECT c.id, c.name, c.business_type, COALESCE(c.country_code, 'SN') AS country_code,
-                c.currency, c.is_active, c.created_at,
-                cs.id AS subscription_id, COALESCE(cs.plan_code, 'PRO') AS plan_code,
-                (${effectiveSubStatusSql}) AS subscription_status,
-                COALESCE(cs.billing_period, 'monthly') AS billing_period,
-                cs.current_period_end,
-                cs.last_payment_method,
-                cs.last_payment_ref,
-                cs.last_payment_amount,
-                (
-                  SELECT u.email
-                  FROM public.company_users cu
-                  JOIN public.users u ON u.id = cu.user_id
-                  LEFT JOIN public.roles r ON r.id = cu.role_id AND r.company_id = cu.company_id
-                  WHERE cu.company_id = c.id
-                  ORDER BY COALESCE((r.permissions->>'all')::boolean, FALSE) DESC, cu.joined_at ASC
-                  LIMIT 1
-                ) AS owner_email,
-                (
-                  SELECT u.full_name
-                  FROM public.company_users cu
-                  JOIN public.users u ON u.id = cu.user_id
-                  LEFT JOIN public.roles r ON r.id = cu.role_id AND r.company_id = cu.company_id
-                  WHERE cu.company_id = c.id
-                  ORDER BY COALESCE((r.permissions->>'all')::boolean, FALSE) DESC, cu.joined_at ASC
-                  LIMIT 1
-                ) AS owner_name,
-                (
-                  SELECT COUNT(*)::INT
-                  FROM public.saas_subscription_transactions tx
-                  WHERE tx.company_id = c.id AND tx.status = 'pending'
-                ) AS pending_payments_count
-         FROM public.companies c
-         LEFT JOIN public.company_subscriptions cs ON cs.company_id = c.id
-         WHERE ${where.join(' AND ')}
-         ORDER BY c.created_at DESC`,
-        params
-      );
-
-      res.json({ success: true, data: result.rows });
-    } finally {
-      client.release();
-    }
-  } catch (err) {
-    next(err);
-  }
-});
 
 const createDemoEstablishmentSchema = z.object({
   companyName: z.string().min(2).max(160),
@@ -348,123 +271,6 @@ superAdminRouter.post(
 // des restaurants — liste de tous les comptes (/users) et suspension d'un employé précis (/users/:id/status),
 // journal des restaurants et ancienne table admin_security_events (/audit-logs), et l'ancienne fiche
 // (/establishments/:id : ventes, caisses, journal du restaurant). La fiche client est dans pilotage.router.ts.
-
-// Notifications & alertes opérationnelles de la plateforme pour le Propriétaire
-superAdminRouter.get('/alerts', adminGuard({ access: 'session', perm: 'clients:read' }), async (_req, res, next) => {
-  try {
-    await ensureDatabaseReady();
-    const client = await adminPool.connect();
-    try {
-      const [pendingPayRes, expiringRes, suspendedRes, failedLoginsRes] = await runSequentially([
-        () => client.query(
-          `SELECT COUNT(*)::INT AS cnt
-           FROM public.saas_subscription_transactions
-           WHERE status = 'pending'`
-        ),
-        () => client.query(
-          `SELECT c.id, c.name, cs.status, cs.current_period_end
-           FROM public.companies c
-           JOIN public.company_subscriptions cs ON cs.company_id = c.id
-           WHERE c.id <> '00000000-0000-0000-0000-000000000000'::UUID
-             AND c.is_active = TRUE
-             AND (
-               cs.status IN ('expired', 'past_due')
-               OR (cs.current_period_end IS NOT NULL AND cs.current_period_end <= NOW() + INTERVAL '7 days')
-             )
-           ORDER BY cs.current_period_end ASC NULLS FIRST
-           LIMIT 20`
-        ),
-        () => client.query(
-          `SELECT id, name, updated_at
-           FROM public.companies
-           WHERE id <> '00000000-0000-0000-0000-000000000000'::UUID
-             AND is_active = FALSE
-           ORDER BY updated_at DESC
-           LIMIT 20`
-        ),
-        () => client.query(
-          `SELECT COUNT(*)::INT AS cnt
-           FROM public.audit_logs
-           WHERE action = 'AUTH_LOGIN_FAILED'
-             AND created_at >= NOW() - INTERVAL '24 hours'`
-        ),
-      ]);
-
-      const alerts: Array<{
-        level: 'warning' | 'danger' | 'info';
-        code: string;
-        title: string;
-        detail: string;
-        targetTab: string;
-      }> = [];
-
-      const pendingCount = Number(pendingPayRes.rows[0]?.cnt || 0);
-      if (pendingCount > 0) {
-        alerts.push({
-          level: 'warning',
-          code: 'PENDING_PAYMENTS',
-          title: `${pendingCount} paiement(s) d’abonnement en attente de validation`,
-          detail: 'Vérifiez la réception Wave / Orange Money / UBA avant d’activer la licence.',
-          targetTab: 'pending',
-        });
-      }
-
-      if (expiringRes.rows.length > 0) {
-        alerts.push({
-          level: 'warning',
-          code: 'EXPIRING_SUBSCRIPTIONS',
-          title: `${expiringRes.rows.length} établissement(s) expiré(s) ou à échéance proche (≤ 7 jours)`,
-          detail: expiringRes.rows
-            .slice(0, 3)
-            .map((r) => r.name)
-            .join(', '),
-          targetTab: 'establishments',
-        });
-      }
-
-      if (suspendedRes.rows.length > 0) {
-        alerts.push({
-          level: 'info',
-          code: 'SUSPENDED_ESTABLISHMENTS',
-          title: `${suspendedRes.rows.length} établissement(s) actuellement suspendu(s)`,
-          detail: suspendedRes.rows
-            .slice(0, 3)
-            .map((r) => r.name)
-            .join(', '),
-          targetTab: 'establishments',
-        });
-      }
-
-      const failed24h = Number(failedLoginsRes.rows[0]?.cnt || 0);
-      if (failed24h >= 5) {
-        alerts.push({
-          level: 'danger',
-          code: 'LOGIN_FAILURES_24H',
-          title: `${failed24h} échecs de connexion détectés sur les dernières 24h`,
-          detail: 'Consultez les journaux d’activité pour surveiller d’éventuelles tentatives abusives.',
-          targetTab: 'audit',
-        });
-      }
-
-      res.json({
-        success: true,
-        data: {
-          alerts,
-          counts: {
-            pendingPayments: pendingCount,
-            expiringSubscriptions: expiringRes.rows.length,
-            suspendedEstablishments: suspendedRes.rows.length,
-            failedLogins24h: failed24h,
-          },
-        },
-      });
-    } finally {
-      client.release();
-    }
-  } catch (err) {
-    next(err);
-  }
-});
-
-
-
+// Lot 2 (suite), livraison 1 (26/12/2026) : retirés aussi, car l'écran ne les utilisait plus : l'ancienne liste
+// des établissements (GET /establishments, remplacée par GET /clients) et les anciennes alertes (GET /alerts,
+// qui comptaient les échecs de connexion dans le journal des restaurants ; l'Accueil les remplace).
