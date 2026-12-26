@@ -216,10 +216,12 @@ describe('RESTOGEST V1.3 — Marché Africain, Multi-Devises & Wave SN (+2217889
     // Authentification exclusive Super-Admin
     superAdminToken = await adminTestSession(baseUrl, adminPoolRef!);
 
-    // Liste des établissements SN & GN dans l'espace Super-Admin
-    const estRes = await superAdminToken.api('/api/admin/establishments', {});
+    // Liste des établissements SN & GN dans l'espace Super-Admin. Lot 2 (suite) : l'ancienne liste
+    // /api/admin/establishments est retirée (404) ; la liste des clients (/api/admin/clients) la remplace.
+    expect((await superAdminToken.api('/api/admin/establishments', {})).status).toBe(404);
+    const estRes = await superAdminToken.api('/api/admin/clients', {});
     expect(estRes.status).toBe(200);
-    expect(estRes.body.data.length).toBeGreaterThanOrEqual(2);
+    expect(estRes.body.data.total).toBeGreaterThanOrEqual(2);
 
     // Validation réelle par le Super-Administrateur -> active l'abonnement & émet la facture
     const confirmRes = await superAdminToken.api(`/api/subscriptions/admin/transactions/${waveSnTxId}/confirm`, {

@@ -507,10 +507,11 @@ describe('Recette complète — Persistance, Multi-utilisateurs RBAC, Isolation 
     const saToken = await adminTestSession(baseUrl, adminPoolRef!);
     const saCookie = saToken.cookieHeader();
 
-    const alertsRes = await saToken.api('/api/admin/alerts', {});
-    expect(alertsRes.status).toBe(200);
-    expect(Array.isArray(alertsRes.body.data.alerts)).toBe(true);
-    expect(typeof alertsRes.body.data.counts.pendingPayments).toBe('number');
+    // Lot 2 (suite), livraison 1 : les anciennes alertes sont retirées (404) ; l'Accueil les remplace.
+    expect((await saToken.api('/api/admin/alerts', {})).status).toBe(404);
+    const dashRes = await saToken.api('/api/admin/dashboard', {});
+    expect(dashRes.status).toBe(200);
+    expect(Array.isArray(dashRes.body.data.pendingPayments)).toBe(true);
 
     // Super-Admin lot 2 : fiche client = abonnement et usage seulement (aucune vente, aucun employé nommé)
     expect((await saToken.api(`/api/admin/establishments/${companyAId}`, {})).status).toBe(404);

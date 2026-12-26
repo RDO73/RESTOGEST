@@ -118,7 +118,7 @@ describe('Phase 6 — Sécurité HTTP, Rate-Limiting & Contrôle Exclusif Propri
     }
     expect((await api('/api/sales')).status).toBe(401);
     // Domaine d'administration : anonyme → 401
-    for (const url of ['/api/admin/auth/me', '/api/admin/establishments', '/api/admin/finance/overview']) {
+    for (const url of ['/api/admin/auth/me', '/api/admin/clients', '/api/admin/finance/overview']) {
       expect((await hostRequest(baseUrl, url)).status, `Anonyme (admin) sur ${url}`).toBe(401);
     }
 
@@ -144,7 +144,6 @@ describe('Phase 6 — Sécurité HTTP, Rate-Limiting & Contrôle Exclusif Propri
     // Un restaurateur authentifié n'ouvre rien : 404 sur le domaine principal, 401 sur le domaine d'administration
     for (const reqSpec of [
       { method: 'GET', url: '/api/admin/auth/me' },
-      { method: 'GET', url: '/api/admin/establishments' },
       { method: 'GET', url: '/api/admin/dashboard' },
       { method: 'GET', url: '/api/admin/clients' },
       { method: 'GET', url: `/api/admin/clients/${companyId}` },
@@ -166,7 +165,7 @@ describe('Phase 6 — Sécurité HTTP, Rate-Limiting & Contrôle Exclusif Propri
     // Un jeton signé portant role='SUPER_ADMIN' n'ouvre ni l'administration ni les routes des restaurants
     const { generateSessionToken } = await import('../src/auth/jwt.js');
     const spoofed = generateSessionToken(userId, companyId, { role: 'SUPER_ADMIN', email: 'fake@restogest.test' });
-    expect((await hostRequest(baseUrl, '/api/admin/establishments', { headers: { Authorization: `Bearer ${spoofed.token}` } })).status).toBe(401);
+    expect((await hostRequest(baseUrl, '/api/admin/clients', { headers: { Authorization: `Bearer ${spoofed.token}` } })).status).toBe(401);
     expect((await api('/api/auth/me', { token: spoofed.token })).status).toBe(401);
   });
 
@@ -194,9 +193,12 @@ describe('Phase 6 — Sécurité HTTP, Rate-Limiting & Contrôle Exclusif Propri
     expect(meRes.status).toBe(200);
     expect(meRes.body.data.state).toBe('active');
 
-    const estRes = await admin.api('/api/admin/establishments');
+    // Lot 2 (suite), livraison 1 : l'ancienne liste /api/admin/establishments est retirée (404) ; la liste des
+    // clients la remplace.
+    expect((await admin.api('/api/admin/establishments')).status).toBe(404);
+    const estRes = await admin.api('/api/admin/clients');
     expect(estRes.status).toBe(200);
-    expect(estRes.body.data.some((c: any) => c.id === targetCompanyId)).toBe(true);
+    expect(estRes.body.data.items.some((c: any) => c.companyId === targetCompanyId)).toBe(true);
 
     // Super-Admin lot 2 : plus de liste de tous les comptes des restaurants (Q2) ; recherche de clients à la place
     expect((await admin.api('/api/admin/users')).status).toBe(404);

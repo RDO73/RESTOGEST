@@ -144,11 +144,11 @@ describe('ADM-AUTH — connexion en 2 étapes', () => {
     expect(r1.body.data).toEqual({ state: 'pending_mfa' });
     expect(r1.text).not.toMatch(/token/i);
     // défi : rien d'autre n'est accessible
-    expect((await s.api('/api/admin/establishments')).status).toBe(403);
+    expect((await s.api('/api/admin/clients')).status).toBe(403);
     const r2 = await s.raw('/api/admin/auth/mfa', { method: 'POST', body: { code: await freshCode(pool, admin) } });
     expect(r2.status).toBe(200);
     expect(r2.text).not.toMatch(/token/i);
-    expect((await s.api('/api/admin/establishments')).status).toBe(200);
+    expect((await s.api('/api/admin/clients')).status).toBe(200);
     const me = await s.api('/api/admin/auth/me');
     expect(me.body.data.state).toBe('active');
     expect(me.body.data.user.email).toBe(admin.email);
@@ -312,7 +312,7 @@ describe('ADM-APPAREILS — 3 appareils au plus', () => {
 
 // ---------------------------------------------------------------------------------------------
 describe('ADM-DOMAINE — adresse séparée', () => {
-  const adminPaths = ['/admin', '/admin.html', '/admin/', '/js/admin.js', '/admin.js', '/api/admin/auth/me', '/api/admin/establishments', '/api/subscriptions/admin/overview', '/api/admin/finance/overview'];
+  const adminPaths = ['/admin', '/admin.html', '/admin/', '/js/admin.js', '/admin.js', '/api/admin/auth/me', '/api/admin/clients', '/api/subscriptions/admin/overview', '/api/admin/finance/overview'];
 
   it('toute adresse d’administration répond 404 sur le domaine principal', async () => {
     for (const p of adminPaths) {
@@ -396,7 +396,7 @@ describe('ADM-SESSION — durées et fermeture', () => {
   it('30 min d’inactivité : refusée et révoquée', async () => {
     const s = await adminTestSession(baseUrl, pool);
     await pool.query(`UPDATE public.admin_sessions SET last_seen_at = NOW() - INTERVAL '31 minutes' WHERE admin_user_id = $1`, [s.admin.id]);
-    expect((await s.api('/api/admin/establishments')).status).toBe(401);
+    expect((await s.api('/api/admin/clients')).status).toBe(401);
     const row = await pool.query(`SELECT revoked_reason FROM public.admin_sessions WHERE admin_user_id = $1 AND state = 'active'`, [s.admin.id]);
     expect(row.rows[0].revoked_reason).toBe('idle');
   });
@@ -404,18 +404,18 @@ describe('ADM-SESSION — durées et fermeture', () => {
   it('8 h au plus, même actif', async () => {
     const s = await adminTestSession(baseUrl, pool);
     await pool.query(`UPDATE public.admin_sessions SET created_at = NOW() - INTERVAL '8 hours 1 minute' WHERE admin_user_id = $1`, [s.admin.id]);
-    expect((await s.api('/api/admin/establishments')).status).toBe(401);
+    expect((await s.api('/api/admin/clients')).status).toBe(401);
   });
 
   it('dernière activité écrite au plus une fois par minute', async () => {
     const s = await adminTestSession(baseUrl, pool);
     await pool.query(`UPDATE public.admin_sessions SET last_seen_at = NOW() - INTERVAL '30 seconds' WHERE admin_user_id = $1`, [s.admin.id]);
     const before = (await pool.query(`SELECT last_seen_at FROM public.admin_sessions WHERE admin_user_id = $1 AND revoked_at IS NULL`, [s.admin.id])).rows[0].last_seen_at;
-    await s.api('/api/admin/alerts');
+    await s.api('/api/admin/dashboard');
     const mid = (await pool.query(`SELECT last_seen_at FROM public.admin_sessions WHERE admin_user_id = $1 AND revoked_at IS NULL`, [s.admin.id])).rows[0].last_seen_at;
     expect(new Date(mid).getTime()).toBe(new Date(before).getTime());
     await pool.query(`UPDATE public.admin_sessions SET last_seen_at = NOW() - INTERVAL '2 minutes' WHERE admin_user_id = $1`, [s.admin.id]);
-    await s.api('/api/admin/alerts');
+    await s.api('/api/admin/dashboard');
     const after = (await pool.query(`SELECT last_seen_at FROM public.admin_sessions WHERE admin_user_id = $1 AND revoked_at IS NULL`, [s.admin.id])).rows[0].last_seen_at;
     expect(Date.now() - new Date(after).getTime()).toBeLessThan(30_000);
   });
@@ -432,8 +432,8 @@ describe('ADM-SESSION — durées et fermeture', () => {
     expect((await s.raw('/api/admin/security/sessions/revoke-all', { method: 'POST', body: {} })).status).toBe(428);
     const r = await s.api('/api/admin/security/sessions/revoke-all', { method: 'POST', body: {} });
     expect(r.body.data.revoked).toBe(1);
-    expect((await other.api('/api/admin/establishments')).status).toBe(401);
-    expect((await s.api('/api/admin/establishments')).status).toBe(200);
+    expect((await other.api('/api/admin/clients')).status).toBe(401);
+    expect((await s.api('/api/admin/clients')).status).toBe(200);
     expect(adminMailOutbox.some((m) => m.kind === 'sessions_revoked_all')).toBe(true);
   });
 
@@ -441,7 +441,7 @@ describe('ADM-SESSION — durées et fermeture', () => {
     const s = await adminTestSession(baseUrl, pool);
     const cookie = s.cookieHeader();
     expect((await s.api('/api/admin/auth/logout', { method: 'POST', body: {} })).status).toBe(200);
-    const replay = await hostRequest(baseUrl, '/api/admin/establishments', { headers: { Cookie: cookie } });
+    const replay = await hostRequest(baseUrl, '/api/admin/clients', { headers: { Cookie: cookie } });
     expect(replay.status).toBe(401);
   });
 });
@@ -541,8 +541,9 @@ describe('ADM-GARDE — refus par défaut', () => {
   it('chaque route /api/admin porte une règle adminGuard ; seules connexion, mot de passe oublié, défi et enrôlement sont partiels', () => {
     const routes = listRoutes(appRef).filter((r) => r.fullPath.startsWith('/api/admin'));
     // 40 au lot 1 ; lot 2 : 4 retirées (/users, /users/:id/status, /audit-logs, /establishments/:id), 11 ajoutées ;
-    // lot C : 1 ajoutée (/clients/:companyId/country-unlock)
-    expect(routes.length).toBe(48);
+    // lot C : 1 ajoutée (/clients/:companyId/country-unlock) ; lot 2 (suite), livraison 1 : 2 retirées
+    // (/alerts et la liste /establishments, remplacées par l'Accueil et /clients)
+    expect(routes.length).toBe(46);
     const partial: string[] = [];
     for (const r of routes) {
       expect(r.guardTags, r.id).toHaveLength(1);
@@ -635,7 +636,7 @@ describe('ADM-GARDE — un jeton d’administration n’ouvre AUCUNE route des r
       const r = await mainRequest(p, { headers: { Authorization: `Bearer ${legacy}` } });
       expect(r.status, p).toBe(401);
     }
-    const viaAdmin = await hostRequest(baseUrl, '/api/admin/establishments', { headers: { Authorization: `Bearer ${legacy}`, Cookie: `restogest_admin_session=${legacy}` } });
+    const viaAdmin = await hostRequest(baseUrl, '/api/admin/clients', { headers: { Authorization: `Bearer ${legacy}`, Cookie: `restogest_admin_session=${legacy}` } });
     expect(viaAdmin.status).toBe(401);
   });
 });
@@ -728,7 +729,7 @@ describe('ADM-ALERTES — e-mails', () => {
       const admin = await seedAdmin(pool, { email: `alerte.${Date.now()}@restogest-test.sn` });
       const s = new AdminTestSession(baseUrl, pool, admin);
       await s.login();
-      expect((await s.api('/api/admin/alerts')).status).toBe(200);
+      expect((await s.api('/api/admin/dashboard')).status).toBe(200);
       const j = await pool.query(`SELECT 1 FROM public.admin_audit_log WHERE admin_user_id = $1 AND action = 'admin.alert.not_sent'`, [admin.id]);
       expect(j.rows.length).toBeGreaterThan(0);
     } finally {
@@ -752,7 +753,7 @@ describe('ADM-URGENCE — procédure en ligne de commande', () => {
     expect(res.revokedFactors).toBe(1);
     expect(res.revokedRecoveryCodes).toBe(10);
     expect(res.revokedSessions).toBeGreaterThanOrEqual(1);
-    expect((await s.api('/api/admin/establishments')).status).toBe(401);
+    expect((await s.api('/api/admin/clients')).status).toBe(401);
     const u = (await pool.query(`SELECT password_hash, mfa_reset_required FROM public.admin_users WHERE id = $1`, [s.admin.id])).rows[0];
     expect(u.password_hash).toBe(before);
     expect(u.mfa_reset_required).toBe(true);
@@ -761,13 +762,13 @@ describe('ADM-URGENCE — procédure en ligne de commande', () => {
     const again = new AdminTestSession(baseUrl, pool, s.admin);
     const r = await again.raw('/api/admin/auth/login', { method: 'POST', body: { email: s.admin.email, password: s.admin.password } });
     expect(r.body.data.state).toBe('enroll');
-    expect((await again.api('/api/admin/establishments')).body.code).toBe('ADMIN_ENROLL_REQUIRED');
+    expect((await again.api('/api/admin/clients')).body.code).toBe('ADMIN_ENROLL_REQUIRED');
     const start = await again.api('/api/admin/auth/enroll/start', { method: 'POST', body: { label: 'Nouveau téléphone' } });
     const sec = base32Decode(start.body.data.secretText);
     const done = await again.api('/api/admin/auth/enroll/confirm', { method: 'POST', body: { factorId: start.body.data.factorId, code: totpAt(sec, currentStep()) } });
     expect(done.status).toBe(200);
     expect(done.body.data.recoveryCodes).toHaveLength(10);
-    expect((await again.api('/api/admin/establishments')).status).toBe(200);
+    expect((await again.api('/api/admin/clients')).status).toBe(200);
     expect((await pool.query(`SELECT mfa_reset_required FROM public.admin_users WHERE id = $1`, [s.admin.id])).rows[0].mfa_reset_required).toBe(false);
   });
 
