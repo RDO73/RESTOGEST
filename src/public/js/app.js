@@ -23,8 +23,6 @@ import {
   bindQrOrdersAndKdsModule,
   renderSubscriptionModuleV12,
   bindSubscriptionModuleV12,
-  renderSaasFinancesAdminModule,
-  bindSaasFinancesAdminModule,
 } from './qr-and-saas-ui.js';
 import {
   renderStaffModule,
@@ -33,7 +31,7 @@ import {
   bindCustomersModule,
 } from './staff-ui.js';
 import { renderIllustratedEmptyState } from './illustrations.js';
-import { installConnectionWatch, isConnectionLost, retryUntilConnected, savePosCart, loadPosCart, clearPosCart } from './connection-watch.js';
+import { installConnectionWatch, isConnectionLost, retryUntilConnected, savePosCart, loadPosCart, clearPosCart, setConnectionLostDetail } from './connection-watch.js';
 import { valueLabel, companyCountry, paymentChannelsFor, paymentMethodLabel, paymentBreakdownRows, expenseSourcesFor, expenseSourceLabel, EXPENSE_CATEGORY_SUGGESTIONS } from './labels.js';
 import {
   productTypeLabel,
@@ -124,6 +122,10 @@ function createEmptyDraftCart() {
 }
 
 /** Panier de la caisse gardé sur l'appareil (articles + clé anti-doublon) : rien n'est perdu si la page est rechargée. */
+/** Caisse, coupure pendant l'encaissement : deuxième ligne du bandeau « Connexion perdue ». */
+const POS_SALE_NOT_CONFIRMED_MESSAGE =
+  'La vente n’est pas encore confirmée. Le panier est gardé. Quand la connexion revient, appuyez de nouveau sur « Encaisser et finaliser » : aucun doublon ne sera créé.';
+
 function persistPosCart() {
   savePosCart(state.company?.id, state.user?.id, state.draftCart);
 }
@@ -158,7 +160,6 @@ const state = {
     purchases: 'orders',
     tables: 'floor',
     qrOrders: 'live',
-    saasAdmin: 'transactions',
   },
   tableZone: 'all',
   billingCycle: 'monthly',
@@ -201,7 +202,6 @@ const state = {
   qrOrderStatusFilter: 'active',
   qrSoundEnabled: true,
   knownQrOrderIds: null,
-  saasAdminOverview: null,
   posFilter: { search: '', categoryId: '' },
   invFilter: { search: '', lowStockOnly: false },
   catalogKind: 'sale', // Lot B : « À vendre » / « Matières premières » / « Tout »
@@ -225,7 +225,6 @@ const ROUTE_META = {
   customers: { title: 'Fichier Clients', sub: 'Vos clients et leurs commandes' },
   staff: { title: 'Équipe & Employés', sub: 'Comptes de l’équipe et leurs droits' },
   subscription: { title: 'Abonnement & Licence', sub: 'Votre formule, vos paiements et vos factures' },
-  'saas-admin': { title: 'Finances MyRestoGest', sub: 'Pilotage des revenus SaaS, abonnements clients, factures et reversements' },
 };
 
 // Repli seulement (avant la première réponse de /api/auth/me) : la liste qui fait foi est state.nav.
@@ -245,7 +244,6 @@ const ROUTE_PERMISSIONS = {
   customers: ['customers:read', 'customers:write'],
   staff: ['staff:manage'],
   subscription: ['settings:manage', 'subscription:manage'],
-  'saas-admin': ['__super_admin_only__'],
 };
 
 // Lot 1 / étape 1 : sans catalog:cost, le serveur renvoie null pour les coûts / PMP / valorisations.
@@ -346,7 +344,6 @@ function can(required) {
 
 function canAccessRoute(route) {
   if (state.mustChangePassword) return route === 'account';
-  if (route === 'saas-admin') return can(ROUTE_PERMISSIONS['saas-admin']);
   if (Array.isArray(state.nav) && state.nav.length) return state.nav.includes(route);
   const req = ROUTE_PERMISSIONS[route];
   if (!req) return true;
@@ -1626,10 +1623,6 @@ function renderRouteContent(root, uiHelpers) {
     case 'subscription':
       root.innerHTML = renderSubscriptionModuleV12(state, uiHelpers);
       bindSubscriptionModuleV12(state, uiHelpers);
-      break;
-    case 'saas-admin':
-      root.innerHTML = renderSaasFinancesAdminModule(state, uiHelpers);
-      bindSaasFinancesAdminModule(state, uiHelpers);
       break;
   }
 }
@@ -4167,11 +4160,12 @@ function bindPos() {
     } catch (err) {
       if (isConnectionLossError(err)) {
         persistPosCart();
-        showToast(
-          'Connexion perdue : la vente n’est pas encore confirmée. Le panier est gardé. Quand la connexion revient, appuyez de nouveau sur « Encaisser et finaliser » : aucun doublon ne sera créé.',
-          'warning',
-          { duration: 9000 }
-        );
+        // Un seul message : la deuxième ligne du bandeau jaune (aucun message noir par-dessus le panier).
+        if (isConnectionLost()) {
+          setConnectionLostDetail(POS_SALE_NOT_CONFIRMED_MESSAGE);
+        } else {
+          showToast(`Connexion perdue : ${POS_SALE_NOT_CONFIRMED_MESSAGE}`, 'warning', { duration: 9000 });
+        }
       } else {
         showToast(err.message, 'error');
       }
@@ -7614,7 +7608,7 @@ async function init() {
       state.networkError = null;
       clearNetworkRetryBanner();
       renderChrome();
-      showToast('Connexion rétablie.', 'success');
+      // « Connexion rétablie. » est dit par le bandeau lui-même (vert, au même endroit), pas par un message par-dessus l'écran.
       refreshAllData({ force: true });
     },
   });

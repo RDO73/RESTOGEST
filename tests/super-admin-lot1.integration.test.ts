@@ -339,6 +339,39 @@ describe('ADM-DOMAINE — adresse séparée', () => {
     expect((await hostRequest(baseUrl, '/health')).status).toBe(200);
   });
 
+  it('polices de la page d’administration : Inter, Plus Jakarta Sans et JetBrains Mono, fichier par fichier', async () => {
+    const css = fs.readFileSync(path.resolve('src/public/styles.css'), 'utf8');
+    const fonts = Array.from(css.matchAll(/url\('(\/fonts\/[^']+\.woff2)'\)/g)).map((m) => m[1]);
+    expect(fonts.length).toBe(3);
+    for (const f of fonts) {
+      const r = await hostRequest(baseUrl, f);
+      expect(r.status, f).toBe(200);
+      expect(String(r.headers['cache-control'] || ''), f).toContain('immutable');
+    }
+    // Tout le reste du dossier et du site reste introuvable sur ce domaine.
+    for (const p of [
+      '/fonts/',
+      '/fonts',
+      '/fonts/LICENCES.txt',
+      '/fonts/space-grotesk-latin.06408904.woff2',
+      '/fonts/inter-latin.00000000.woff2',
+      '/fonts/inter-latin.7607354f.woff2.map',
+      '/index.html.bak',
+      '/menu.html',
+      '/sw.js',
+      '/app-version.json',
+      '/js/app.js',
+      '/js/connection-watch.js',
+      '/js/qr-and-saas-ui.js',
+      '/landing.css',
+      '/404.html',
+      '/favicon.ico',
+    ]) {
+      const r = await hostRequest(baseUrl, p);
+      expect(r.status, p).toBe(404);
+    }
+  });
+
   it('noindex partout, en-têtes stricts, robots.txt des deux domaines, sitemap', async () => {
     const r = await hostRequest(baseUrl, '/api/admin/auth/me');
     expect(r.headers['x-robots-tag']).toContain('noindex');

@@ -34,6 +34,12 @@ const ADMIN_UI_FILES: Record<string, string> = {
 /** Fichiers communs du site principal autorisés sur le domaine d'administration (liste fermée). */
 const SHARED_PUBLIC_FILES = new Set(['/styles.css', '/favicon.svg', '/js/api.js', '/js/form-errors.js', '/js/password-toggle.js']);
 
+/**
+ * Polices utilisées par styles.css sur la page d'administration : Inter, Plus Jakarta Sans et JetBrains Mono,
+ * fichier par fichier (nom exact, avec son empreinte). Le reste du dossier /fonts reste introuvable.
+ */
+const ADMIN_FONT_FILE = /^\/fonts\/(inter|plus-jakarta-sans|jetbrains-mono)-latin\.[0-9a-f]{8}\.woff2$/;
+
 const MAIN_HOST_ADMIN_PATHS = [
   /^\/admin(\/|\.html$|$)/i,
   /^\/js\/admin\.js$/i,
@@ -107,6 +113,13 @@ export function createHostGate(publicDir: string | undefined) {
     }
     if (SHARED_PUBLIC_FILES.has(p) && publicDir && fs.existsSync(path.join(publicDir, p))) {
       sendFresh(res, path.join(publicDir, p));
+      return;
+    }
+    if (ADMIN_FONT_FILE.test(p) && publicDir && fs.existsSync(path.join(publicDir, p))) {
+      // Nom avec empreinte : même mise en cache longue que sur le domaine principal.
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.type('font/woff2');
+      res.sendFile(path.join(publicDir, p));
       return;
     }
     notFoundHtml(res);
