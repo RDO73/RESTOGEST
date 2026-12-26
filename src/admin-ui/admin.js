@@ -215,11 +215,47 @@ function updateNav() {
   document.title = `${PAGE_TITLES[state.page] || 'Administration'} — MyRestoGest Admin`;
 }
 
-function setPendingCount(n) {
+/** Compteur « À valider » : rouge dès qu'un paiement attend depuis plus de 24 heures (lot 2 suite, livraison 1). */
+function setPendingCount(n, late = 0) {
   document.querySelectorAll('[data-pa-pending-count]').forEach((el) => {
     el.textContent = String(n);
     el.classList.toggle('zero', !n);
+    el.classList.toggle('late', late > 0);
+    if (late > 0) el.setAttribute('title', `${n} à valider, dont ${late} en retard (plus de 24 heures)`);
+    else el.removeAttribute('title');
   });
+}
+
+const overdueOf = (list) => (list || []).filter((p) => p.overdue);
+const daysText = (n) => (n <= 1 ? '1 jour' : `${n} jours`);
+
+/** Bandeau rouge de l'Accueil : paiements en attente depuis plus de 24 heures, avec un bouton qui y mène. */
+function overdueBanner(list) {
+  const late = overdueOf(list);
+  if (!late.length) return '';
+  const oldest = Math.max(1, ...late.map((p) => p.waitingDays || 1));
+  const title = late.length === 1
+    ? `1 paiement attend depuis ${daysText(oldest)}`
+    : `${late.length} paiements attendent depuis plus de 24 heures (le plus ancien depuis ${daysText(oldest)})`;
+  return `
+    <div class="pa-alert-overdue" role="alert" data-pa-overdue-banner>
+      <div class="pa-alert-overdue-text">
+        <strong><span aria-hidden="true">⚠</span> ${esc(title)}</strong>
+        <span>Vérifiez la réception sur Wave ou Orange Money, puis validez ou refusez.</span>
+      </div>
+      <button type="button" class="btn btn-danger" data-pa-nav="pending">Voir les paiements à valider</button>
+    </div>`;
+}
+
+/** Après la connexion, sur une autre page que l'Accueil ou « À valider » : le compteur est quand même à jour. */
+async function refreshPendingCount() {
+  if (!canSeePending()) return;
+  try {
+    const list = (await saFetch('/api/admin/payments/pending')).data || [];
+    setPendingCount(list.length, overdueOf(list).length);
+  } catch {
+    // le compteur sera mis à jour à la prochaine ouverture de l'Accueil
+  }
 }
 
 async function go(page, id = null, { replace = false } = {}) {
@@ -265,7 +301,8 @@ function loading(text) {
 // ---------------------------------------------------------------------------------------------
 function paymentCard(p) {
   return `
-    <div class="pa-card-item" data-pa-tx="${esc(p.id)}">
+    <div class="pa-card-item${p.overdue ? ' pa-overdue' : ''}" data-pa-tx="${esc(p.id)}">
+      ${p.overdue ? `<span class="pa-late">en retard : ${esc(String(Math.max(1, p.waitingDays || 1)))} j</span>` : ''}
       <div class="pa-row">
         <strong>${esc(methodLabel(p.paymentMethod))}</strong>
         <span class="pa-amount">${p.amount === null ? '—' : esc(fmtMoney(p.amount, p.currency))}</span>
@@ -363,7 +400,7 @@ async function loadPending() {
     root.innerHTML = `<div class="card"><p>${esc(err.message)}</p></div>`;
     return;
   }
-  setPendingCount(state.pending.length);
+  setPendingCount(state.pending.length, overdueOf(state.pending).length);
   root.innerHTML = `
     <section class="card">
       <div class="pa-section-title"><h3>⏳ Paiements à valider (${state.pending.length})</h3><span class="pa-meta">le plus ancien en premier</span></div>
@@ -389,7 +426,7 @@ async function loadDashboard() {
   if (isStale(root)) return;
   state.dashboard = d;
   const pending = d.pendingPayments;
-  if (pending) setPendingCount(pending.length);
+  if (pending) setPendingCount(pending.length, overdueOf(pending).length);
   const month = new Date().toLocaleDateString('fr-FR', { month: 'long' });
   const prevMonth = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1).toLocaleDateString('fr-FR', { month: 'short' });
   const k = d.clients || {};
@@ -408,6 +445,7 @@ async function loadDashboard() {
   };
   const shown = pending ? pending.slice(0, 5) : [];
   root.innerHTML = `
+    ${pending ? overdueBanner(pending) : ''}
     ${pending
       ? `<section class="card">
           <div class="pa-section-title">
@@ -1126,6 +1164,7 @@ async function enterApp() {
   showView('admin-app-view');
   const { page, id } = pageFromHash(location.hash);
   await go(page, id, { replace: true });
+  if (page !== 'home' && page !== 'pending') await refreshPendingCount();
 }
 
 async function logout() {

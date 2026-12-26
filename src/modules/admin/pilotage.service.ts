@@ -172,12 +172,27 @@ export async function loadDashboard(db: IDbClient, opts: DashboardOptions) {
   };
 }
 
+/**
+ * Lot 2 (suite), livraison 1 : un paiement est « en retard » au-delà de 24 heures d'attente. La même règle
+ * sert à l'Accueil (bandeau, carte rouge, compteur) et à l'e-mail du matin (pending-payments-reminder.ts).
+ * La durée est calculée par la base (NOW()), jamais par l'horloge du navigateur.
+ */
+export const PAYMENT_OVERDUE_HOURS = 24;
+const OVERDUE_SECONDS = PAYMENT_OVERDUE_HOURS * 3600;
+
+/** Durée d'attente d'un paiement : secondes, heures et jours entiers, et « en retard » (strictement plus de 24 h). */
+export function waitingInfo(seconds: unknown) {
+  const s = Math.max(0, Math.floor(num(seconds)));
+  return { waitingHours: Math.floor(s / 3600), waitingDays: Math.floor(s / 86_400), overdue: s > OVERDUE_SECONDS };
+}
+
 /** File « Paiements à valider » : les plus anciens d'abord, avec la durée d'attente. */
 export async function loadPendingPayments(db: IDbClient, withAmounts: boolean) {
   const res = await db.query(
     `SELECT tx.id, tx.transaction_ref, tx.manual_reference, tx.provider_transaction_id, tx.payment_method,
             tx.payment_provider, tx.gross_amount, tx.currency, tx.plan_code, tx.billing_period,
             tx.payer_name, tx.payer_phone, tx.manual_proof_note, tx.created_at,
+            GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - tx.created_at))))::BIGINT AS waiting_seconds,
             c.id AS company_id, c.name AS company_name, COALESCE(c.country_code, 'SN') AS country_code
      FROM public.saas_subscription_transactions tx
      JOIN public.companies c ON c.id = tx.company_id
@@ -199,6 +214,7 @@ export async function loadPendingPayments(db: IDbClient, withAmounts: boolean) {
     payerPhone: r.payer_phone || null,
     proofNote: r.manual_proof_note || null,
     createdAt: r.created_at,
+    ...waitingInfo(r.waiting_seconds),
     companyId: r.company_id,
     companyName: r.company_name,
     countryCode: r.country_code,
