@@ -84,14 +84,14 @@ describe('Livraison B — l’ancien accès SUPER_ADMIN_* n’existe plus', () =
     const r = await loginOld();
     expect(r.status).toBe(401);
     const cookies = r.setCookies.map((c) => c.split(';')[0]).join('; ');
-    const est = await hostRequest(baseUrl, '/api/admin/establishments', { headers: cookies ? { Cookie: cookies } : {} });
+    const est = await hostRequest(baseUrl, '/api/admin/clients', { headers: cookies ? { Cookie: cookies } : {} });
     expect([401, 403]).toContain(est.status);
     expect(await countAdmins()).toBe(1);
     expect(outbox).toHaveLength(0);
     // le compte nominatif, lui, entre avec mot de passe + code
     const s = new AdminTestSession(baseUrl, pool, owner);
     await s.login();
-    expect((await s.api('/api/admin/establishments')).status).toBe(200);
+    expect((await s.api('/api/admin/clients')).status).toBe(200);
   });
 
   it('le mot de passe seul ne suffit pas : sans le code, l’administration reste fermée', async () => {
@@ -100,6 +100,6 @@ describe('Livraison B — l’ancien accès SUPER_ADMIN_* n’existe plus', () =
     const step1 = await s.raw('/api/admin/auth/login', { method: 'POST', body: { email: owner.email, password: owner.password } });
     expect(step1.status).toBe(200);
     expect(step1.body.data.state).toBe('pending_mfa');
-    expect((await s.api('/api/admin/establishments')).status).toBe(403);
+    expect((await s.api('/api/admin/clients')).status).toBe(403);
   });
 });
