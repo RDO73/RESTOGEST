@@ -297,10 +297,12 @@ async function desktopRun(browser) {
   const before = await page.locator('[data-pa-tx]').count();
   if ((await mine().count()) >= 2) {
     await mine().last().locator('[data-pa-reject]').click();
-    await page.waitForSelector('#sa-modal-backdrop:not(.hidden)');
+    await page.waitForSelector('#sa-modal-backdrop:not(.hidden) [data-pa-review="reject"]');
+    check('refus : fenêtre de comparaison « Déclaré par le client » / « Ce que vous attendez »', (await page.locator('.pa-rv-col').count()) === 2 && /Déclaré par le client/.test(await page.textContent('#sa-modal-body')) && /Ce que vous attendez/.test(await page.textContent('#sa-modal-body')));
+    check('refus : liste fermée de 5 motifs', (await page.locator('input[name="pa-reject-code"]').count()) === 5);
     await page.click('#pa-reject-go');
     check('refus sans motif : bloqué avant le code', await page.locator('#sa-confirm-backdrop.hidden').count() === 1);
-    await page.click('[data-pa-quick="Référence introuvable"]');
+    await page.check('input[name="pa-reject-code"][value="reference_not_found"]');
     await shot(page, 'ordinateur-3-refus-motif');
     await page.click('#pa-reject-go');
     await page.waitForSelector('#sa-confirm-backdrop:not(.hidden)');
@@ -310,6 +312,10 @@ async function desktopRun(browser) {
     check('refus : la carte disparaît', true);
 
     await mine().first().locator('[data-pa-confirm]').click();
+    await page.waitForSelector('#sa-modal-backdrop:not(.hidden) [data-pa-review="validate"]');
+    check('validation : « Valider » bloqué tant que la réception n’est pas cochée', await page.locator('#pa-validate-go').isDisabled());
+    await page.check('#pa-rv-checked');
+    await page.click('#pa-validate-go');
     await page.waitForSelector('#sa-confirm-backdrop:not(.hidden)');
     const summary = await page.textContent('#sa-confirm-summary');
     check('validation : résumé (client, montant, référence) avant le code', /FCFA|GNF/.test(summary) && (await page.textContent('#sa-confirm-title')) === 'Valider ce paiement ?', summary.trim());
@@ -445,6 +451,11 @@ async function phoneRun(browser) {
   const phoneCards = mode === 'local' ? page.locator('[data-pa-tx]') : page.locator('[data-pa-tx]').filter({ hasText: QA_MARK });
   if (await phoneCards.count()) {
     await phoneCards.first().locator('[data-pa-confirm]').click();
+    await page.waitForSelector('#sa-modal-backdrop:not(.hidden) [data-pa-review="validate"]');
+    await layoutAudit(page, 'fenêtre de comparaison (360)', { mobile: true });
+    await page.screenshot({ path: path.join(outDir, 'telephone-360-3-fenetre-de-comparaison.png') });
+    await page.check('#pa-rv-checked');
+    await page.click('#pa-validate-go');
     await page.waitForSelector('#sa-confirm-backdrop:not(.hidden)');
     await layoutAudit(page, 'fenêtre de code (360)', { mobile: true });
     await page.screenshot({ path: path.join(outDir, 'telephone-360-3-fenetre-de-code.png') });

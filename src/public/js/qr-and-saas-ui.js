@@ -1855,8 +1855,25 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
   const daysLeft = Number(sub?.daysRemaining ?? 14);
   const planNameOf = (code) => plans.find((p) => p.code === code)?.name || 'Formule';
   const limitText = (n, one, many, unlimitedAt) => (Number(n) >= unlimitedAt ? `${many.charAt(0).toUpperCase()}${many.slice(1)} sans limite` : `${n} ${Number(n) > 1 ? many : one}`);
+  // Super-Admin lot 2, livraison 2 : dernier paiement refusé par MyRestoGest, avec le motif et quoi faire.
+  const rej = state.subscriptionData?.lastRejection || null;
+  const rejectionBanner = rej
+    ? `<div class="sub-rejection-banner" role="alert" data-sub-rejection="${esc(rej.reasonCode)}" style="margin-bottom:16px;padding:14px 16px;border-radius:12px;border:2px solid #dc2626;background:#fef2f2;color:#7f1d1d;">
+        <div style="font-weight:800;font-size:15px;margin-bottom:6px;">Votre paiement n’a pas été validé</div>
+        <div style="font-size:13px;margin-bottom:8px;color:#991b1b;">
+          ${esc(planNameOf(rej.planCode))} (${esc(valueLabel(rej.billingPeriod))}) • ${esc(fmtMoney(rej.amount, rej.currency))} • ${esc(rej.methodName)}${rej.reference ? ` • référence ${esc(rej.reference)}` : ''} • envoyé le ${esc(dateOnly(rej.createdAt))}
+        </div>
+        <div style="font-size:14px;margin-bottom:4px;"><strong>Motif :</strong> <span data-sub-rejection-reason>${esc(rej.reason)}</span></div>
+        <div style="font-size:14px;margin-bottom:12px;"><strong>Ce que vous pouvez faire :</strong> ${esc(rej.advice)}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${plans.some((p) => p.code === rej.planCode) ? `<button type="button" class="btn btn-primary" data-open-sub-wizard="${esc(rej.planCode)}" data-sub-cycle="${esc(rej.billingPeriod)}" style="min-height:44px;">Payer à nouveau</button>` : ''}
+          ${rej.whatsappUrl ? `<a class="btn btn-outline" href="${esc(rej.whatsappUrl)}" target="_blank" rel="noopener noreferrer" data-sub-rejection-whatsapp style="min-height:44px;display:inline-flex;align-items:center;">Nous écrire sur WhatsApp</a>` : ''}
+        </div>
+      </div>`
+    : '';
 
   return `
+    ${rejectionBanner}
     <div class="license-hero">
       <div>
         <div class="brand-badge" style="margin-bottom:8px;">
@@ -2183,6 +2200,8 @@ export function bindSubscriptionModuleV12(state, { cur, openModal, closeModal, r
   document.querySelectorAll('[data-open-sub-wizard]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const planCode = btn.dataset.openSubWizard;
+      // « Payer à nouveau » (bandeau de refus) : même formule et même durée que le paiement refusé.
+      if (btn.dataset.subCycle) state.billingCycle = btn.dataset.subCycle;
       const plans = state.subscriptionData?.plans || [];
       const plan = plans.find((p) => p.code === planCode);
       if (!plan) return;

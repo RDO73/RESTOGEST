@@ -82,7 +82,6 @@ const ACTION_LABELS = {
   'finance.subscription.status': 'Abonnement modifié (écran avancé)',
   'establishment.status': 'Statut de l’établissement modifié',
 };
-const REJECT_REASONS = ['Référence introuvable', 'Montant incorrect', 'Doublon'];
 
 const plural = (n, word) => `${n || 0} ${word}${(n || 0) > 1 ? 's' : ''}`;
 const flag = (cc) => (cc === 'GN' ? '🇬🇳' : '🇸🇳');
@@ -127,6 +126,7 @@ function openSaModal(title, html) {
   const bodyEl = document.getElementById('sa-modal-body');
   if (titleEl) titleEl.textContent = title;
   if (bodyEl) bodyEl.innerHTML = html;
+  document.querySelector('#sa-modal-backdrop .pa-modal-card')?.classList.remove('pa-modal-wide');
   document.getElementById('sa-modal-backdrop')?.classList.remove('hidden');
   return bodyEl;
 }
@@ -349,40 +349,168 @@ async function confirmPayment(p) {
   }
 }
 
-function rejectPayment(p) {
-  const body = openSaModal('Refuser ce paiement', `
-    <div class="form-stack">
-      <div class="pa-confirm-summary"><strong>${esc(p.companyName)}</strong>${esc(p.amount === null ? '' : fmtMoney(p.amount, p.currency))} · ${esc(methodLabel(p.paymentMethod))} · ${esc(p.clientReference || p.transactionRef)}</div>
-      ${reasonField('pa-reject-reason', REJECT_REASONS)}
-      <p class="muted-text" style="margin:0;font-size:13px;">Le motif est montré au client. Votre code sera demandé ensuite.</p>
-      <div class="pa-confirm-actions">
-        <button type="button" class="btn btn-outline" data-pa-close>Annuler</button>
-        <button type="button" class="btn btn-danger" id="pa-reject-go">Refuser le paiement</button>
-      </div>
-    </div>`);
-  wireQuickReasons(body, 'pa-reject-reason');
-  body.querySelector('#pa-reject-go')?.addEventListener('click', async () => {
-    const reason = readReason(body, 'pa-reject-reason');
-    if (!reason) return;
-    try {
-      await saFetch(`/api/admin/finance/transactions/${encodeURIComponent(p.id)}/reject`, {
-        method: 'POST',
-        body: { reason },
-        confirmSummary: { title: 'Refuser ce paiement ?', lines: [p.companyName, `Motif : ${reason}`] },
-      });
+// ---------------------------------------------------------------------------------------------
+// Livraison 2 : fenêtre de comparaison avant de valider ou de refuser
+// ---------------------------------------------------------------------------------------------
+async function copyText(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch { /* le texte reste sélectionnable à l'écran */ }
+    ta.remove();
+  }
+  showToast(`Copié : ${value}`, 'success');
+}
+
+function reviewRow(label, value, { copy = null, mono = false, strong = false, nowrap = false } = {}) {
+  const shown = value === null || value === undefined || value === '' ? '—' : String(value);
+  const text = strong ? `<strong>${esc(shown)}</strong>` : esc(shown);
+  return `<div class="pa-rv-row">
+      <span class="pa-rv-label">${esc(label)}</span>
+      <span class="pa-rv-value${mono ? ' mono' : ''}${nowrap ? ' pa-rv-nowrap' : ''}">${text}</span>
+      ${copy ? `<button type="button" class="btn btn-outline btn-sm pa-rv-copy" data-pa-copy="${esc(copy)}" aria-label="Copier : ${esc(label)}">Copier</button>` : '<span></span>'}
+    </div>`;
+}
+
+function reviewColumns(r) {
+  const d = r.declared;
+  const e = r.expected;
+  const money = (n) => fmtMoney(n, r.currency);
+  const match = r.amountsMatch
+    ? '<div class="pa-rv-match ok" data-pa-rv-match="ok">✓ Le montant annoncé correspond au prix de la formule. Vérifiez maintenant la réception sur votre téléphone.</div>'
+    : `<div class="pa-rv-match ko" data-pa-rv-match="ko" role="alert">⚠ Écart de ${esc(money(Math.abs(r.difference)))} : le montant annoncé est ${r.difference > 0 ? 'plus élevé' : 'plus bas'} que le prix attendu.</div>`;
+  return `<div class="pa-rv-grid">
+      <section class="pa-rv-col" aria-label="Déclaré par le client">
+        <h4>Déclaré par le client</h4>
+        ${reviewRow('Montant', money(d.amount), { copy: String(Math.round(d.amount)), strong: true, nowrap: true })}
+        ${reviewRow('Moyen', d.methodName)}
+        ${reviewRow('Référence', d.reference, { copy: d.reference, mono: true, strong: true })}
+        ${reviewRow('Numéro du payeur', d.payerPhone, { copy: d.payerPhone, mono: true })}
+        ${d.payerName ? reviewRow('Nom du payeur', d.payerName) : ''}
+        ${d.note ? reviewRow('Note', d.note) : ''}
+        ${reviewRow('Envoyé', ago(d.createdAt))}
+      </section>
+      <section class="pa-rv-col pa-rv-expected" aria-label="Ce que vous attendez">
+        <h4>Ce que vous attendez</h4>
+        ${reviewRow('Formule', `${e.planName} (${e.periodName})`)}
+        ${reviewRow(e.priceSource === 'grid' ? 'Prix de la formule' : 'Prix au moment de la demande', money(e.formulaPrice), { nowrap: true })}
+        ${e.setupFee > 0 ? reviewRow('Mise en route', `+ ${money(e.setupFee)}`) : ''}
+        ${e.discount > 0 ? reviewRow(`Remise${e.promoCode ? ` (${e.promoCode})` : ''}`, `− ${money(e.discount)}`) : ''}
+        ${reviewRow('À recevoir', money(e.total), { copy: String(Math.round(e.total)), strong: true, nowrap: true })}
+        ${reviewRow('Sur le numéro', e.receptionNumber ? `${e.receptionNumber}${e.receptionLabel ? ` (${e.receptionLabel})` : ''}` : 'non renseigné', { copy: e.receptionNumber, mono: Boolean(e.receptionNumber) })}
+      </section>
+    </div>
+    ${match}`;
+}
+
+const REJECT_NOTICE_TEXT = {
+  sent: 'Paiement refusé. Le restaurant est prévenu sur son écran Abonnement et par e-mail.',
+  test_account: 'Paiement refusé. Compte de test : aucun e-mail envoyé.',
+};
+
+async function openPaymentReview(p, mode = 'validate') {
+  const body = openSaModal(mode === 'reject' ? 'Refuser ce paiement' : 'Vérifier ce paiement', '<p class="muted-text" role="status">Chargement du paiement…</p>');
+  document.querySelector('#sa-modal-backdrop .pa-modal-card')?.classList.add('pa-modal-wide');
+  let review;
+  try {
+    review = (await saFetch(`/api/admin/payments/${encodeURIComponent(p.id)}/review`)).data;
+  } catch (err) {
+    closeSaModal();
+    reportError(err);
+    return;
+  }
+  if (!body || !body.isConnected) return;
+  renderPaymentReview(body, p, review, mode);
+}
+
+function renderPaymentReview(body, p, r, mode) {
+  const titleEl = document.getElementById('sa-modal-title');
+  if (titleEl) titleEl.textContent = mode === 'reject' ? 'Refuser ce paiement' : 'Vérifier ce paiement';
+  const head = `<div class="pa-confirm-summary"><strong>${esc(r.companyName)} ${flag(r.countryCode)}</strong>${esc(r.transactionRef)}</div>`;
+  if (mode === 'validate') {
+    body.innerHTML = `
+      <div class="form-stack pa-review" data-pa-review="validate">
+        ${head}
+        ${reviewColumns(r)}
+        <label class="pa-rv-check"><input type="checkbox" id="pa-rv-checked" /><span>J’ai vérifié la réception sur ${esc(r.declared.methodName)} : bon montant, bonne référence.</span></label>
+        <div class="pa-confirm-actions">
+          <button type="button" class="btn btn-outline" data-pa-rv-mode="reject">Refuser…</button>
+          <button type="button" class="btn btn-success" id="pa-validate-go" disabled>Valider ✓</button>
+        </div>
+      </div>`;
+    const box = body.querySelector('#pa-rv-checked');
+    const go = body.querySelector('#pa-validate-go');
+    box?.addEventListener('change', () => { if (go) go.disabled = !box.checked; });
+    go?.addEventListener('click', () => {
+      if (!box?.checked) return;
       closeSaModal();
-      showToast('Paiement refusé.', 'info');
-      await openPage(state.page, state.sheetId);
-    } catch (err) {
-      reportError(err);
-    }
-  });
+      confirmPayment(p);
+    });
+  } else {
+    body.innerHTML = `
+      <div class="form-stack pa-review" data-pa-review="reject">
+        ${head}
+        ${reviewColumns(r)}
+        <fieldset class="pa-rv-reasons">
+          <legend>Motif du refus (obligatoire)</legend>
+          ${(r.rejectReasons || []).map((x) => `<label class="pa-rv-reason"><input type="radio" name="pa-reject-code" value="${esc(x.code)}" /><span>${esc(x.label)}</span></label>`).join('')}
+          <textarea id="pa-reject-details" class="hidden" rows="2" maxlength="300" placeholder="Écrivez le motif en une phrase : il sera montré au restaurant."></textarea>
+        </fieldset>
+        <p class="muted-text pa-rv-note">Le motif est montré au client sur son écran Abonnement et envoyé par e-mail au propriétaire du restaurant (jamais à un compte de test). Votre code sera demandé ensuite.</p>
+        <div class="pa-confirm-actions">
+          <button type="button" class="btn btn-outline" data-pa-rv-mode="validate">Retour</button>
+          <button type="button" class="btn btn-danger" id="pa-reject-go">Refuser le paiement</button>
+        </div>
+      </div>`;
+    const details = body.querySelector('#pa-reject-details');
+    body.querySelectorAll('input[name="pa-reject-code"]').forEach((radio) => radio.addEventListener('change', () => {
+      const other = radio.checked && radio.value === 'other';
+      details?.classList.toggle('hidden', !other);
+      if (other) details?.focus();
+    }));
+    body.querySelector('#pa-reject-go')?.addEventListener('click', async () => {
+      const code = body.querySelector('input[name="pa-reject-code"]:checked')?.value || '';
+      if (!code) {
+        showToast('Choisissez le motif du refus dans la liste.', 'error');
+        body.querySelector('input[name="pa-reject-code"]')?.focus();
+        return;
+      }
+      const text = details?.value.trim() || '';
+      if (code === 'other' && text.length < 10) {
+        showToast('Pour « Autre », écrivez le motif en une phrase (10 caractères au moins).', 'error');
+        details?.focus();
+        return;
+      }
+      const label = code === 'other' ? text : (r.rejectReasons || []).find((x) => x.code === code)?.label || code;
+      try {
+        const res = await saFetch(`/api/admin/finance/transactions/${encodeURIComponent(p.id)}/reject`, {
+          method: 'POST',
+          body: code === 'other' ? { reasonCode: code, details: text } : { reasonCode: code },
+          confirmSummary: { title: 'Refuser ce paiement ?', lines: [r.companyName, `Motif : ${label}`] },
+        });
+        closeSaModal();
+        showToast(REJECT_NOTICE_TEXT[res?.data?.restaurantNotice] || 'Paiement refusé. Le motif est visible sur l’écran Abonnement du restaurant.', 'info');
+        await openPage(state.page, state.sheetId);
+      } catch (err) {
+        reportError(err);
+      }
+    });
+  }
+  body.querySelectorAll('[data-pa-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.dataset.paCopy)));
+  body.querySelectorAll('[data-pa-rv-mode]').forEach((b) => b.addEventListener('click', () => renderPaymentReview(body, p, r, b.dataset.paRvMode)));
 }
 
 function wirePayments(root, list) {
   const byId = new Map(list.map((p) => [p.id, p]));
-  root.querySelectorAll('[data-pa-confirm]').forEach((b) => b.addEventListener('click', () => confirmPayment(byId.get(b.dataset.paConfirm))));
-  root.querySelectorAll('[data-pa-reject]').forEach((b) => b.addEventListener('click', () => rejectPayment(byId.get(b.dataset.paReject))));
+  root.querySelectorAll('[data-pa-confirm]').forEach((b) => b.addEventListener('click', () => openPaymentReview(byId.get(b.dataset.paConfirm), 'validate')));
+  root.querySelectorAll('[data-pa-reject]').forEach((b) => b.addEventListener('click', () => openPaymentReview(byId.get(b.dataset.paReject), 'reject')));
 }
 
 function wireClientLinks(root) {
