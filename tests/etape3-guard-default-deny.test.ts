@@ -57,7 +57,8 @@ const SUPER_ADMIN_PROFILE = 'super-admin';
 // Lot D (D3) : POST /api/qr/tables/batch et /api/qr/tables/delete-many (tables:write, testés dans lot-d-d3.integration.test.ts).
 // Lot 2 du Super-Admin (suite), livraison 1 : GET /api/cron/rappel-paiements (tâche quotidienne Vercel, sans session,
 // clé CRON_SECRET exigée par le gestionnaire ; testée dans pending-payments-reminder.integration.test.ts).
-const NEW_ROUTES_PREFIX = /^(GET|POST|PUT|DELETE) \/api\/(cron\/rappel-paiements$|audit|overview|auth\/change-password|auth\/logout-all|staff\/(:userId\/(assignments|sessions)|sessions)|cash\/sessions\/current\/drawer$|inventory\/stock-rule$|catalog\/products\/:id\/(cost-correction|availability)$|catalog\/categories\/order$|cash\/expenses\/:id\/receipt$|purchases\/:id\/payments$|qr\/tables\/(batch|delete-many)$)/;
+// Lot 2 (suite), livraison 2 : GET /api/qr/general-menu/link (adresse du menu, mêmes droits que l'affiche du QR).
+const NEW_ROUTES_PREFIX = /^(GET|POST|PUT|DELETE) \/api\/(cron\/rappel-paiements$|audit|overview|auth\/change-password|auth\/logout-all|staff\/(:userId\/(assignments|sessions)|sessions)|cash\/sessions\/current\/drawer$|inventory\/stock-rule$|catalog\/products\/:id\/(cost-correction|availability)$|catalog\/categories\/order$|cash\/expenses\/:id\/receipt$|purchases\/:id\/payments$|qr\/tables\/(batch|delete-many)$|qr\/general-menu\/link$)/;
 
 describe('D1 — tout est refusé par défaut', () => {
   it('chaque route de l’application déclare exactement une règle guard()', () => {

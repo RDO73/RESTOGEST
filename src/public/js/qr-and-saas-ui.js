@@ -77,6 +77,108 @@ async function fetchQrSvg(tableId) {
   return res.text();
 }
 
+// Affiche du QR : impression, image PNG haute définition, fichier SVG (partagés par le plan de salle,
+// « Gérer les tables » et l'affiche de chaque table).
+function printQrPoster(svgText, codeLabel) {
+  printHtmlWindow(`QR code ${codeLabel}`, `<div style="text-align:center;">${svgText}</div>`);
+}
+
+function downloadQrSvg(svgText, codeLabel) {
+  const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `QR-${codeLabel}.svg`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function downloadQrPng(svgText, codeLabel) {
+  const svgBlob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+  const svgUrl = URL.createObjectURL(svgBlob);
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080;
+    canvas.height = 1500;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((pngBlob) => {
+        if (!pngBlob) return;
+        const pngUrl = URL.createObjectURL(pngBlob);
+        const a = document.createElement('a');
+        a.href = pngUrl;
+        a.download = `QR-${codeLabel}-HD.png`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
+      }, 'image/png');
+    }
+    URL.revokeObjectURL(svgUrl);
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(svgUrl);
+    showToast('Utilisez le téléchargement .SVG sur cet appareil.', 'warning');
+  };
+  img.src = svgUrl;
+}
+
+// Lot 2 (suite), livraison 2 : lien du menu (le même que le QR) à copier ou à partager sur WhatsApp.
+async function fetchGeneralMenuLink() {
+  const res = await apiFetch('/api/qr/general-menu/link');
+  return res.data;
+}
+
+async function copyGeneralMenuLink() {
+  try {
+    const { url } = await fetchGeneralMenuLink();
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch { /* lien affiché dans le message */ }
+      ta.remove();
+    }
+    showToast(`Lien du menu copié : ${url}`, 'success');
+    return url;
+  } catch (err) {
+    showToast(err.message || 'Impossible de copier le lien du menu.', 'error');
+    return null;
+  }
+}
+
+function generalMenuShareText(companyName, url) {
+  return `Découvrez le menu de ${companyName || 'notre restaurant'} et commandez ici : ${url}`;
+}
+
+async function shareGeneralMenuOnWhatsApp() {
+  // Fenêtre ouverte tout de suite (au clic), puis dirigée vers WhatsApp : les navigateurs bloquent sinon l'ouverture.
+  const win = window.open('', '_blank');
+  try {
+    const { url, companyName } = await fetchGeneralMenuLink();
+    const wa = `https://wa.me/?text=${encodeURIComponent(generalMenuShareText(companyName, url))}`;
+    if (win) {
+      win.opener = null;
+      win.location.href = wa;
+    } else {
+      window.location.href = wa;
+    }
+    return wa;
+  } catch (err) {
+    if (win) win.close();
+    showToast(err.message || 'Impossible de préparer le partage WhatsApp.', 'error');
+    return null;
+  }
+}
+
 // -------------------------------------------------------------
 // SONORE WEB AUDIO API POUR NOUVELLES COMMANDES QR / APPELS SERVEUR
 // -------------------------------------------------------------
@@ -453,6 +555,16 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
 
     ${subtab === 'manage' && canWriteTables
       ? `
+          <div class="card general-qr-box" id="general-qr-box" style="border:2px solid var(--primary);background:var(--primary-soft, rgba(234,88,12,0.06));margin-bottom:16px;">
+            <div class="section-head" style="margin-bottom:6px;"><h3 style="margin:0;">QR du menu : affiches, flyers, WhatsApp, Facebook</h3></div>
+            <p class="muted-text" style="margin:0 0 12px;font-size:13px;">Un seul QR pour tout votre menu, sans numéro de table. Le lien ne change pas : les affiches déjà imprimées continuent de marcher.</p>
+            <div class="general-qr-actions" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;">
+              <button type="button" class="btn btn-primary" data-general-qr-action="print">Imprimer l'affiche</button>
+              <button type="button" class="btn btn-outline" data-general-qr-action="png">Télécharger l'image</button>
+              <button type="button" class="btn btn-outline" data-general-qr-action="copy">Copier le lien</button>
+              <button type="button" class="btn btn-outline" data-general-qr-action="whatsapp">Partager sur WhatsApp</button>
+            </div>
+          </div>
           <div class="two-col narrow-tables-layout">
             <div>
               <div class="card">
@@ -751,6 +863,7 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
   const openQrPosterModal = async (tableId, codeLabel, titleLabel) => {
     try {
       const svgText = await fetchQrSvg(tableId);
+      const isGeneral = tableId === '__GENERAL_MENU__';
       openModal(
         titleLabel,
         `<div style="text-align:center;">
@@ -759,56 +872,38 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
             <button type="button" id="btn-print-single-qr" class="btn btn-primary">Imprimer l'affiche</button>
             <button type="button" id="btn-download-png-qr" class="btn btn-outline">Télécharger l'image (PNG)</button>
             <button type="button" id="btn-download-single-qr" class="btn btn-outline">Télécharger (SVG)</button>
+            ${isGeneral
+              ? `<button type="button" id="btn-copy-menu-link" class="btn btn-outline">Copier le lien</button>
+            <button type="button" id="btn-share-menu-whatsapp" class="btn btn-outline">Partager sur WhatsApp</button>`
+              : ''}
           </div>
         </div>`
       );
-      document.getElementById('btn-print-single-qr')?.addEventListener('click', () => {
-        printHtmlWindow(`QR code ${codeLabel}`, `<div style="text-align:center;">${svgText}</div>`);
-      });
-      document.getElementById('btn-download-single-qr')?.addEventListener('click', () => {
-        const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `QR-${codeLabel}.svg`;
-        a.click();
-        URL.revokeObjectURL(url);
-      });
-      document.getElementById('btn-download-png-qr')?.addEventListener('click', () => {
-        const svgBlob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
-        const svgUrl = URL.createObjectURL(svgBlob);
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          canvas.width = 1080;
-          canvas.height = 1500;
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            canvas.toBlob((pngBlob) => {
-              if (!pngBlob) return;
-              const pngUrl = URL.createObjectURL(pngBlob);
-              const a = document.createElement('a');
-              a.href = pngUrl;
-              a.download = `QR-${codeLabel}-HD.png`;
-              a.click();
-              setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
-            }, 'image/png');
-          }
-          URL.revokeObjectURL(svgUrl);
-        };
-        img.onerror = () => {
-          URL.revokeObjectURL(svgUrl);
-          showToast('Utilisez le téléchargement .SVG sur cet appareil.', 'warning');
-        };
-        img.src = svgUrl;
-      });
+      document.getElementById('btn-print-single-qr')?.addEventListener('click', () => printQrPoster(svgText, codeLabel));
+      document.getElementById('btn-download-single-qr')?.addEventListener('click', () => downloadQrSvg(svgText, codeLabel));
+      document.getElementById('btn-download-png-qr')?.addEventListener('click', () => downloadQrPng(svgText, codeLabel));
+      document.getElementById('btn-copy-menu-link')?.addEventListener('click', () => copyGeneralMenuLink());
+      document.getElementById('btn-share-menu-whatsapp')?.addEventListener('click', () => shareGeneralMenuOnWhatsApp());
     } catch (err) {
       showToast(err.message, 'error');
     }
   };
+
+  // « Gérer les tables » : encadré « QR du menu » (affiches, flyers, WhatsApp, Facebook), mêmes actions directes.
+  document.querySelectorAll('[data-general-qr-action]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const action = btn.dataset.generalQrAction;
+      if (action === 'copy') return copyGeneralMenuLink();
+      if (action === 'whatsapp') return shareGeneralMenuOnWhatsApp();
+      try {
+        const svgText = await fetchQrSvg('__GENERAL_MENU__');
+        if (action === 'print') printQrPoster(svgText, 'MENU-GENERAL');
+        else if (action === 'png') downloadQrPng(svgText, 'MENU-GENERAL');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  });
 
   document.getElementById('btn-open-general-qr')?.addEventListener('click', () => {
     openQrPosterModal('__GENERAL_MENU__', 'MENU-GENERAL', `QR code du menu · ${state.company?.name || 'Mon restaurant'}`);
