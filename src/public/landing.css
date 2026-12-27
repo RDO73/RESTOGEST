@@ -300,6 +300,14 @@ html {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 
+.lp-hero-kicker {
+  margin: 0 0 -8px;
+  font-size: clamp(15px, 1.7vw, 19px);
+  font-weight: 700;
+  line-height: 1.35;
+  color: #fb923c;
+}
+
 .lp-hero-h1 {
   font-family: var(--font-display);
   font-size: clamp(36px, 5vw, 58px);
@@ -308,6 +316,7 @@ html {
   letter-spacing: -0.03em;
   margin: 0;
   color: #ffffff;
+  text-wrap: balance;
 }
 
 .lp-underline-word {
@@ -2185,4 +2194,9 @@ summary:focus-visible,
   .vt *::after {
     animation: none !important;
   }
+}
+
+/* Très petits téléphones (moins de 360 px) : « au Sénégal et en Guinée. » reste sur une ligne sans déborder. */
+@media (max-width: 359px) {
+  .lp-hero-h1 { font-size: 25px; }
 }
