@@ -1208,9 +1208,9 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
         ${sharing.length
         ? `<p class="muted-text" style="margin:0;line-height:1.5;">Le QR de ${sharing.map((t) => `« ${esc(t.name)} »`).join(', ')} change aussi, car il avait le même lien.</p>`
         : ''}
-        <div class="field-group">
+        <div class="field">
           <label for="cml-password">Votre mot de passe, pour confirmer</label>
-          <input id="cml-password" data-field="password" type="password" class="field-input" autocomplete="current-password" required />
+          <input id="cml-password" data-field="password" type="password" autocomplete="current-password" required />
         </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
           <button type="button" id="btn-cml-cancel" class="btn btn-outline" style="min-height:44px;">Annuler</button>
