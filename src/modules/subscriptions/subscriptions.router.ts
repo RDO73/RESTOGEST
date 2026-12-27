@@ -19,6 +19,14 @@ import { auditActorOf, setAuditActor } from '../../db/audit-context.js';
 import { COUNTRY_CHANGED_ACTION, COUNTRY_LOCKED_MESSAGE, readCountryLock } from '../shared/country-lock.js';
 import { checkCountryPhone } from '../shared/country-phone.js';
 import { notifyPaymentRequest } from '../../admin/payment-request-mail.js';
+import {
+  OTHER_REASON_MIN,
+  REJECT_REASON_CODES,
+  SAAS_REJECTED_ACTION,
+  loadLastRejection,
+  notifyPaymentRejected,
+  rejectReasonText,
+} from '../../admin/payment-review.js';
 
 /**
  * Lot C : référence de transaction lisible (Wave, Orange Money, MTN MoMo, virement…) : 6 à 60 caractères,
@@ -986,6 +994,8 @@ subscriptionsRouter.get('/current', guard.auth('état de l’abonnement de l’�
         transactions: transactionsRes.rows,
         invoices: invoicesRes.rows,
         merchantPaymentInfo: sanitizeMerchantRow(merchRes.rows[0]),
+        // Livraison 2 : dernier paiement refusé par MyRestoGest (motif et conseil), pour le bandeau de l'écran Abonnement.
+        lastRejection: await loadLastRejection(client, req.auth!.companyId),
       };
     });
 
@@ -997,6 +1007,7 @@ subscriptionsRouter.get('/current', guard.auth('état de l’abonnement de l’�
       data.invoices = [];
       data.merchantPaymentInfo = null;
       data.countryReceptionAccounts = [];
+      data.lastRejection = null;
     }
 
     res.json({ data });
@@ -1787,10 +1798,23 @@ subscriptionsAdminRouter.post('/transactions/:id/confirm', adminGuard({ access: 
 subscriptionsAdminRouter.post('/transactions/:id/reject', adminGuard({ access: 'session', perm: 'payments:decide', confirm: 'action', action: 'finance.transaction.rejected', targetType: 'transaction', targetParam: 'id' }), async (req, res, next) => {
   try {
     const txId = req.params.id;
-    // Super-Admin lot 2 : motif de refus obligatoire (montré au client et inscrit au journal)
-    const { reason } = z
-      .object({ reason: z.string().trim().min(4, 'Indiquez le motif du refus (4 caractères au moins).').max(300) })
+    // Super-Admin lot 2, livraison 2 : motif choisi dans une liste fermée ; « Autre » exige une phrase.
+    // Le motif est montré au restaurant (écran Abonnement), envoyé au propriétaire et inscrit au journal.
+    const parsedReason = z
+      .object({
+        reasonCode: z.enum(REJECT_REASON_CODES, { errorMap: () => ({ message: 'Choisissez le motif du refus dans la liste.' }) }),
+        details: z.string().trim().max(300).optional().nullable(),
+      })
+      .strict()
+      .superRefine((v, ctx) => {
+        if (v.reasonCode === 'other' && String(v.details || '').trim().length < OTHER_REASON_MIN) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['details'], message: `Pour « Autre », écrivez le motif en une phrase (${OTHER_REASON_MIN} caractères au moins).` });
+        }
+      })
       .parse(req.body || {});
+    const reasonCode = parsedReason.reasonCode;
+    const reason = rejectReasonText(reasonCode, parsedReason.details);
+    let rejected: Record<string, any>;
 
     const client = await adminPool.connect();
     try {
@@ -1814,7 +1838,7 @@ subscriptionsAdminRouter.post('/transactions/:id/reject', adminGuard({ access: '
 
       if (req.admin) {
         req.admin.journalCompanyId = txRes.rows[0].company_id;
-        req.admin.journalDetails = { before: { status: txRes.rows[0].status }, after: { status: 'failed' }, reason };
+        req.admin.journalDetails = { before: { status: txRes.rows[0].status }, after: { status: 'failed' }, reason, reasonCode };
       }
       const updRes = await client.query(
         `UPDATE public.saas_subscription_transactions
@@ -1828,20 +1852,24 @@ subscriptionsAdminRouter.post('/transactions/:id/reject', adminGuard({ access: '
       await safeAuditLog(client, {
         companyId: txRes.rows[0].company_id,
         userId: resolveActorUserId(req.auth),
-        action: 'SAAS_TRANSACTION_REJECTED',
+        action: SAAS_REJECTED_ACTION,
         tableName: 'saas_subscription_transactions',
         recordId: txId,
-        newValues: { reason },
+        newValues: { reason, reasonCode },
       });
 
       await client.query('COMMIT');
-      res.json({ data: updRes.rows[0] });
+      rejected = updRes.rows[0];
     } catch (err) {
       await client.query('ROLLBACK');
       throw err;
     } finally {
       client.release();
     }
+    // Après l'enregistrement et la connexion rendue : e-mail au propriétaire (jamais à un compte de test).
+    // Un échec d'envoi n'annule pas le refus.
+    const notice = await notifyPaymentRejected(rejected, reasonCode, reason);
+    res.json({ data: { ...rejected, restaurantNotice: notice } });
   } catch (err) {
     next(err);
   }

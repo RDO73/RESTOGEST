@@ -22,8 +22,8 @@ export interface PaymentRequestMail {
 export const paymentRequestOutbox: PaymentRequestMail[] = [];
 
 export const COUNTRY_NAMES: Record<string, string> = { SN: 'Sénégal', GN: 'Guinée' };
-const PLAN_NAMES: Record<string, string> = { ESSENTIEL: 'Essentiel', PRO: 'Pro', ENTREPRISE: 'Entreprise' };
-const PERIOD_NAMES: Record<string, string> = { monthly: 'mensuel', quarterly: 'trimestriel', semiannual: 'semestriel', yearly: 'annuel' };
+export const PLAN_NAMES: Record<string, string> = { ESSENTIEL: 'Essentiel', PRO: 'Pro', ENTREPRISE: 'Entreprise' };
+export const PERIOD_NAMES: Record<string, string> = { monthly: 'mensuel', quarterly: 'trimestriel', semiannual: 'semestriel', yearly: 'annuel' };
 export const METHOD_NAMES: Record<string, string> = {
   wave: 'Wave',
   orange_money: 'Orange Money',

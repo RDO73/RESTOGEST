@@ -651,31 +651,43 @@ qrAdminRouter.get('/tables/:id/qrcode.svg', guard.perm(['tables:read', 'qr_order
   }
 });
 
-// QR Code du Menu Général de l'établissement (Vitrine / Comptoir / À emporter)
+// QR Code du Menu Général de l'établissement (affiches, flyers, WhatsApp, Facebook ; comptoir et à emporter).
+// Même point QR qu'avant (lien et QR inchangés, les affiches déjà imprimées continuent de marcher) :
+// la table « À emporter » active, sinon la première table active.
+async function loadGeneralMenuTarget(client: IDbClient, companyId: string, publicBaseUrl: string) {
+  await ensureDefaultCompanyTablesAndSettings(client, companyId);
+  const tRes = await client.query(
+    `SELECT dt.*, c.name AS company_name, qms.display_name, qms.primary_color, qms.footer_note
+     FROM public.dining_tables dt
+     JOIN public.companies c ON c.id = dt.company_id
+     LEFT JOIN public.qr_menu_settings qms ON qms.company_id = dt.company_id
+     WHERE dt.company_id = $1 AND dt.is_active = TRUE
+     ORDER BY (CASE WHEN dt.table_type = 'takeaway_qr' OR dt.code = 'EMPORTER' THEN 0 ELSE 1 END), dt.created_at ASC
+     LIMIT 1`,
+    [companyId]
+  );
+  if (tRes.rows.length === 0) return null;
+  const row = tRes.rows[0];
+  return { row, menuUrl: `${publicBaseUrl}/menu/${row.qr_token}`, companyName: String(row.display_name || row.company_name || '') };
+}
+
+const GENERAL_MENU_MISSING =
+  'Aucune table ou comptoir actif pour générer le QR du menu général. Activez au moins un point QR.';
+
 qrAdminRouter.get('/general-menu/qrcode.svg', guard.perm(['tables:read', 'qr_orders:read', 'catalog:read']), async (req, res, next) => {
   try {
     const publicBaseUrl = resolveCustomerQrPublicBaseUrl(req);
 
     const svgData = await withTenantContext(req.auth!, async (client) => {
-      await ensureDefaultCompanyTablesAndSettings(client, req.auth!.companyId);
-      const tRes = await client.query(
-        `SELECT dt.*, c.name AS company_name, qms.display_name, qms.primary_color, qms.footer_note
-         FROM public.dining_tables dt
-         JOIN public.companies c ON c.id = dt.company_id
-         LEFT JOIN public.qr_menu_settings qms ON qms.company_id = dt.company_id
-         WHERE dt.company_id = $1 AND dt.is_active = TRUE
-         ORDER BY (CASE WHEN dt.table_type = 'takeaway_qr' OR dt.code = 'EMPORTER' THEN 0 ELSE 1 END), dt.created_at ASC
-         LIMIT 1`,
-        [req.auth!.companyId]
-      );
-      if (tRes.rows.length === 0) return null;
-      const row = tRes.rows[0];
-      const menuUrl = `${publicBaseUrl}/menu/${row.qr_token}`;
+      const target = await loadGeneralMenuTarget(client, req.auth!.companyId, publicBaseUrl);
+      if (!target) return null;
+      const { row, menuUrl } = target;
+      // Lot 2 (suite), livraison 2 : « Notre menu » au lieu du nom technique du point QR ; le nom du restaurant reste.
       return generateTableQrPosterSvg({
-        companyName: row.display_name || row.company_name,
-        tableName: 'Menu Général & À Emporter',
-        tableCode: row.code,
-        zone: 'Entrée / Comptoir',
+        companyName: target.companyName,
+        tableName: 'Notre menu',
+        tableCode: '',
+        zone: '',
         menuUrl,
         primaryColor: row.primary_color || '#ea580c',
         footerText: row.footer_note || 'Scannez pour découvrir notre carte complète',
@@ -684,15 +696,28 @@ qrAdminRouter.get('/general-menu/qrcode.svg', guard.perm(['tables:read', 'qr_ord
     });
 
     if (!svgData) {
-      res.status(404).json({
-        success: false,
-        error: 'Aucune table ou comptoir actif pour générer le QR du menu général. Activez au moins un point QR.',
-      });
+      res.status(404).json({ success: false, error: GENERAL_MENU_MISSING });
       return;
     }
 
     res.setHeader('Cache-Control', 'no-store');
     res.type('image/svg+xml').send(svgData);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Adresse du menu (même lien que le QR) pour « Copier le lien » et « Partager sur WhatsApp ».
+qrAdminRouter.get('/general-menu/link', guard.perm(['tables:read', 'qr_orders:read', 'catalog:read']), async (req, res, next) => {
+  try {
+    const publicBaseUrl = resolveCustomerQrPublicBaseUrl(req);
+    const target = await withTenantContext(req.auth!, (client) => loadGeneralMenuTarget(client, req.auth!.companyId, publicBaseUrl));
+    if (!target) {
+      res.status(404).json({ success: false, error: GENERAL_MENU_MISSING });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, data: { url: target.menuUrl, companyName: target.companyName } });
   } catch (error) {
     next(error);
   }

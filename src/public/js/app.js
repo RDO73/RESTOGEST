@@ -983,6 +983,10 @@ function renderChrome() {
       licPill.className = 'status-pill status-pending hide-xs';
       const daysLeft = sub.daysRemaining ?? 14;
       licPill.textContent = `Essai gratuit : ${daysLeft > 1 ? `${daysLeft} jours` : daysLeft === 1 ? '1 jour' : 'dernier jour'}`;
+    } else if (sub?.status === 'pending_payment' && state.subscriptionData?.lastRejection) {
+      // Le dernier paiement a été refusé : ne pas laisser croire qu'il est encore en vérification.
+      licPill.className = 'status-pill status-closed hide-xs';
+      licPill.textContent = 'Paiement refusé';
     } else if (sub?.status === 'pending_payment') {
       licPill.className = 'status-pill status-pending hide-xs';
       licPill.textContent = 'Paiement en vérification';

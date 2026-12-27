@@ -6,6 +6,7 @@ import { adminRoleHas } from '../../admin/config.js';
 import { applyAdminSubscriptionChange } from '../subscriptions/subscriptions.router.js';
 import { setEstablishmentActive } from './super-admin.router.js';
 import { COUNTRY_UNLOCK_ACTION, readCountryLock } from '../shared/country-lock.js';
+import { REJECT_REASONS, loadPaymentReview } from '../../admin/payment-review.js';
 import {
   CLIENT_CATEGORIES,
   DEMO_TENANT_ID,
@@ -69,6 +70,32 @@ pilotageRouter.get('/payments/pending', adminGuard({ access: 'session', perm: 'p
     const client = await adminPool.connect();
     try {
       res.json({ success: true, data: await loadPendingPayments(client, true) });
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Livraison 2 : fenêtre de comparaison avant de valider ou de refuser (déclaré par le client / attendu),
+// et liste fermée des motifs de refus. Lecture seule, même droit que la file des paiements.
+pilotageRouter.get('/payments/:id/review', adminGuard({ access: 'session', perm: 'payments:decide' }), async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) {
+      res.status(404).json({ success: false, error: { code: 'TRANSACTION_NOT_FOUND', message: 'Paiement introuvable.' } });
+      return;
+    }
+    await ensureDatabaseReady();
+    const client = await adminPool.connect();
+    try {
+      const review = await loadPaymentReview(client, id.data);
+      if (!review) {
+        res.status(404).json({ success: false, error: { code: 'TRANSACTION_NOT_FOUND', message: 'Paiement introuvable.' } });
+        return;
+      }
+      res.json({ success: true, data: { ...review, rejectReasons: REJECT_REASONS.map(({ code, label }) => ({ code, label })) } });
     } finally {
       client.release();
     }

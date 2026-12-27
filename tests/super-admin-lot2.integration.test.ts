@@ -236,9 +236,10 @@ describe('PIL-FILE — paiements à valider', () => {
     const txId = (await owner.api('/api/admin/payments/pending')).body.data[1].id;
     const url = `/api/admin/finance/transactions/${txId}/reject`;
     expect((await withCode(owner, url, {})).status).toBe(400);
-    expect((await withCode(owner, url, { reason: 'ab' })).status).toBe(400);
-    expect((await owner.raw(url, { method: 'POST', body: { reason: 'Référence introuvable' } })).status).toBe(428);
-    const ok = await withCode(owner, url, { reason: 'Référence introuvable' });
+    // Livraison 2 : motif choisi dans la liste fermée (le texte libre seul ne suffit plus)
+    expect((await withCode(owner, url, { reason: 'Référence introuvable' })).status).toBe(400);
+    expect((await owner.raw(url, { method: 'POST', body: { reasonCode: 'reference_not_found' } })).status).toBe(428);
+    const ok = await withCode(owner, url, { reasonCode: 'reference_not_found' });
     expect(ok.status).toBe(200);
     expect(ok.body.data.status).toBe('failed');
     const j = await pool.query(
@@ -248,7 +249,7 @@ describe('PIL-FILE — paiements à valider', () => {
     expect(j.rows).toHaveLength(1);
     expect(j.rows[0].company_id).toBe(c.trialSoon.companyId);
     expect(j.rows[0].step_up).toBe('code');
-    expect(j.rows[0].details).toMatchObject({ before: { status: 'pending' }, after: { status: 'failed' }, reason: 'Référence introuvable' });
+    expect(j.rows[0].details).toMatchObject({ before: { status: 'pending' }, after: { status: 'failed' }, reason: 'Référence introuvable', reasonCode: 'reference_not_found' });
   });
 
   it('validation avec code : le paiement sort de la file', async () => {

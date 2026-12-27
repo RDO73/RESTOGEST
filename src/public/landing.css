@@ -1100,15 +1100,20 @@ html {
   color: #fb923c;
 }
 
-/* Lien Facebook du bas de page : petite icône alignée avec le texte */
-.lp-footer-links .lp-footer-social {
+/* Rubrique Contact : une icône de même taille devant chaque ligne, textes alignés au même endroit */
+.lp-footer-links .lp-footer-contact {
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 20px;
+  overflow-wrap: break-word;
 }
 
-.lp-footer-social-icon {
-  flex-shrink: 0;
+.lp-footer-contact-icon {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
 }
 
 .lp-footer-bottom {
@@ -1122,17 +1127,6 @@ html {
   color: #94a3b8;
 }
 
-.lp-admin-discreet {
-  color: #64748b;
-  text-decoration: none;
-  font-size: 12px;
-  transition: color 0.2s ease;
-}
-
-.lp-admin-discreet:hover {
-  color: #cbd5e1;
-  text-decoration: underline;
-}
 
 /* ---------------- MODALE AUTHENTIFICATION ---------------- */
 .lp-auth-backdrop {
