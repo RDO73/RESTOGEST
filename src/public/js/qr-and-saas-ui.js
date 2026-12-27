@@ -94,8 +94,8 @@ function downloadQrSvg(svgText, codeLabel) {
 }
 
 function downloadQrPng(svgText, codeLabel) {
-  const svgBlob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
-  const svgUrl = URL.createObjectURL(svgBlob);
+  // Image chargée en « data: » : la politique de sécurité de la page (img-src) refuse les images « blob: ».
+  const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`;
   const img = new Image();
   img.onload = () => {
     const canvas = document.createElement('canvas');
@@ -116,10 +116,8 @@ function downloadQrPng(svgText, codeLabel) {
         setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
       }, 'image/png');
     }
-    URL.revokeObjectURL(svgUrl);
   };
   img.onerror = () => {
-    URL.revokeObjectURL(svgUrl);
     showToast('Utilisez le téléchargement .SVG sur cet appareil.', 'warning');
   };
   img.src = svgUrl;
@@ -559,10 +557,10 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
             <div class="section-head" style="margin-bottom:6px;"><h3 style="margin:0;">QR du menu : affiches, flyers, WhatsApp, Facebook</h3></div>
             <p class="muted-text" style="margin:0 0 12px;font-size:13px;">Un seul QR pour tout votre menu, sans numéro de table. Le lien ne change pas : les affiches déjà imprimées continuent de marcher.</p>
             <div class="general-qr-actions" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;">
-              <button type="button" class="btn btn-primary" data-general-qr-action="print">Imprimer l'affiche</button>
-              <button type="button" class="btn btn-outline" data-general-qr-action="png">Télécharger l'image</button>
-              <button type="button" class="btn btn-outline" data-general-qr-action="copy">Copier le lien</button>
-              <button type="button" class="btn btn-outline" data-general-qr-action="whatsapp">Partager sur WhatsApp</button>
+              <button type="button" class="btn btn-primary" style="min-height:44px;" data-general-qr-action="print">Imprimer l'affiche</button>
+              <button type="button" class="btn btn-outline" style="min-height:44px;" data-general-qr-action="png">Télécharger l'image</button>
+              <button type="button" class="btn btn-outline" style="min-height:44px;" data-general-qr-action="copy">Copier le lien</button>
+              <button type="button" class="btn btn-outline" style="min-height:44px;" data-general-qr-action="whatsapp">Partager sur WhatsApp</button>
             </div>
           </div>
           <div class="two-col narrow-tables-layout">
