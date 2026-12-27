@@ -1974,7 +1974,7 @@ export function renderSubscriptionModuleV12(state, { cur, statusBadge }) {
           <span>Votre abonnement MyRestoGest</span>
         </div>
         <h3 style="margin:0 0 4px;font-family:var(--font-display);font-size:20px;">
-          ${sub ? esc(sub.plan_name || planNameOf(sub.plan_code)) : 'Essai gratuit'} — ${statusBadge(sub?.status || 'trial')}
+          ${sub ? esc(sub.plan_name || planNameOf(sub.plan_code)) : 'Essai gratuit'} — ${rej && sub?.status === 'pending_payment' ? '<span class="status-pill status-closed">Paiement refusé</span>' : statusBadge(sub?.status || 'trial')}
         </h3>
         <p style="margin:0;color:#cbd5e1;font-size:13px;">
           Établissement : <strong>${esc(state.company?.name || 'Mon Établissement')}</strong>
