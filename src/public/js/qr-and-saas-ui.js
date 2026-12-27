@@ -682,7 +682,7 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
             (t) => `
                           <tr data-table-row="${esc(t.id)}">
                             <td data-label="Cocher"><input type="checkbox" class="qt-select" value="${esc(t.id)}" aria-label="Cocher ${esc(t.name)}" /></td>
-                            <td data-label="Table">
+                            <td data-label="Table"><div class="cell-value">
                               <strong>${esc(t.name)}</strong> <span class="muted-text mono" style="font-size:11px;">(${esc(t.code)})</span>
                               ${t.table_type === 'takeaway_qr' ? '<div class="muted-text" style="font-size:12px;">À emporter</div>' : t.table_type === 'counter' ? '<div class="muted-text" style="font-size:12px;">Comptoir</div>' : ''}
                               ${t.table_type === 'takeaway_qr' || t.code === 'EMPORTER' || t.shares_menu_link
@@ -691,7 +691,7 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
                               ${t.legacy_menu_qr
               ? '<div data-legacy-menu-note style="font-size:12px;color:#9a3412;font-weight:600;">Ce QR a servi de QR du menu : des affiches peuvent encore l’utiliser.</div>'
               : ''}
-                            </td>
+                            </div></td>
                             <td data-label="Zone">${esc(t.zone)} · ${esc(String(t.seats))} ${Number(t.seats) > 1 ? 'places' : 'place'}</td>
                             <td data-label="Statut">
                               <span class="status-pill ${t.is_active ? 'status-open' : 'status-closed'}">${t.is_active ? 'Active' : 'Désactivée'}</span>
