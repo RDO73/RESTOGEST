@@ -131,6 +131,40 @@
     }
   }
 
+  /**
+   * QR remplacé, table ou établissement désactivé : le client voit seulement le message
+   * et le nom du restaurant quand il est connu. Le reste de la page du menu est caché
+   * (boutons serveur et addition, recherche, catégories, panier).
+   */
+  function showMenuUnavailable(msg, establishmentName) {
+    document.body.classList.add('menu-unavailable');
+    const name = String(establishmentName || '').trim();
+    document.title = name ? `${name} — Menu indisponible` : 'Menu indisponible';
+    const hero = document.querySelector('.hero-banner');
+    if (hero) {
+      if (name) {
+        const nameEl = document.getElementById('est-name');
+        if (nameEl) nameEl.textContent = name;
+        const avatarEl = document.getElementById('brand-avatar');
+        if (avatarEl) {
+          avatarEl.textContent = name.split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || 'RG';
+        }
+      } else {
+        hero.classList.add('hidden');
+      }
+    }
+    const mainEl = document.getElementById('menu-main-content');
+    if (mainEl) {
+      mainEl.innerHTML = `
+        <div data-menu-unavailable style="padding: 32px 20px; text-align: center; background: var(--bg-card); border-radius: 16px; border: 1px solid rgba(239,68,68,0.4);">
+          <div style="font-size: 2.2rem; margin-bottom: 10px;">⚠️</div>
+          <h2 style="font-size: 1.15rem; margin-bottom: 8px;">Accès non disponible</h2>
+          <p style="color: var(--text-muted); font-size: 0.9rem;">${escapeHtml(msg)}</p>
+        </div>
+      `;
+    }
+  }
+
   async function loadPublicMenu() {
     const mainEl = document.getElementById('menu-main-content');
     try {
@@ -140,15 +174,7 @@
 
       if (!res.ok) {
         const msg = payload?.error?.message || 'Impossible de charger ce menu QR.';
-        if (mainEl) {
-          mainEl.innerHTML = `
-            <div style="padding: 32px 20px; text-align: center; background: var(--bg-card); border-radius: 16px; border: 1px solid rgba(239,68,68,0.4);">
-              <div style="font-size: 2.2rem; margin-bottom: 10px;">⚠️</div>
-              <h2 style="font-size: 1.15rem; margin-bottom: 8px;">Accès non disponible</h2>
-              <p style="color: var(--text-muted); font-size: 0.9rem;">${escapeHtml(msg)}</p>
-            </div>
-          `;
-        }
+        showMenuUnavailable(msg, payload?.error?.establishmentName || '');
         return;
       }
 

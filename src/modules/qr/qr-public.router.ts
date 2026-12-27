@@ -133,13 +133,19 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
       const table = entry.table;
       const isMenuLink = entry.kind === 'menu';
       if (!table.company_is_active) {
-        return { errorStatus: 403, errorCode: 'ESTABLISHMENT_INACTIVE', errorMessage: 'Cet établissement est actuellement indisponible.' };
+        return {
+          errorStatus: 403,
+          errorCode: 'ESTABLISHMENT_INACTIVE',
+          errorMessage: 'Cet établissement est actuellement indisponible.',
+          establishmentName: String(table.company_name || ''),
+        };
       }
       if (!table.is_active) {
         return {
           errorStatus: 403,
           errorCode: 'TABLE_DISABLED',
           errorMessage: 'Cette table est temporairement désactivée. Veuillez vous adresser à un serveur.',
+          establishmentName: String(table.company_name || ''),
         };
       }
 
@@ -324,8 +330,11 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
     });
 
     if ('errorStatus' in payload && payload.errorStatus) {
+      // Le nom du restaurant est joint quand il est connu (table ou établissement désactivé) :
+      // la page du client l'affiche au-dessus du message. Un QR remplacé ne mène à aucun restaurant.
+      const establishmentName = (payload as { establishmentName?: string }).establishmentName;
       res.status(payload.errorStatus).json({
-        error: { code: payload.errorCode, message: payload.errorMessage },
+        error: { code: payload.errorCode, message: payload.errorMessage, ...(establishmentName ? { establishmentName } : {}) },
       });
       return;
     }

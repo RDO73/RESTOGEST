@@ -657,6 +657,19 @@
       .hidden {
         display: none !important;
       }
+      /* Menu indisponible (QR remplacé, table ou établissement désactivé) : seulement le message et le nom */
+      body.menu-unavailable #est-tagline,
+      body.menu-unavailable .table-pill-bar,
+      body.menu-unavailable #welcome-box,
+      body.menu-unavailable .quick-actions-row,
+      body.menu-unavailable .controls-sticky,
+      body.menu-unavailable #hero-cover,
+      body.menu-unavailable #bottom-cart-bar {
+        display: none !important;
+      }
+      body.menu-unavailable .menu-content {
+        padding-top: 24px;
+      }
       /* Erreurs sous le champ (js/form-errors.js) — couleurs lisibles sur fond sombre */
       .field-error {
         display: flex;
