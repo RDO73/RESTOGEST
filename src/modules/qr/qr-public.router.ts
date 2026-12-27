@@ -5,6 +5,10 @@ import { z } from 'zod';
 import { assertProductSellable, availabilityColumnsSql, isProductUnavailable } from '../shared/availability.js';
 import { auditQuantityExhausted } from '../catalog/catalog-audit.js';
 import { adminPool, type IDbClient } from '../../db/pool.js';
+import { menuOrderName, resolvePublicEntry, SEAT_LOCATION_MAX } from './menu-link.js';
+
+/** Lien inconnu : remplacé (« Changer le lien du menu », « Nouveau QR code ») ou mal recopié. */
+const INVALID_QR_MESSAGE = "Ce QR code n'est plus valable : il a été remplacé. Demandez le nouveau QR au restaurant.";
 import {
   ensureDefaultCompanyTablesAndSettings,
   createLinkedPendingSaleForQrOrder,
@@ -115,19 +119,19 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
     }
 
     const payload = await withPublicTransaction(async (client) => {
-      const tableRes = await client.query(
-        `SELECT dt.*, c.name AS company_name, c.is_active AS company_is_active, c.currency AS company_currency, c.country_code AS company_country
-         FROM public.dining_tables dt
-         JOIN public.companies c ON c.id = dt.company_id
-         WHERE dt.qr_token = $1`,
-        [qrToken]
+      // Migration 022 : le lien du menu (affiches, flyers) est cherché en premier, puis les liens de table.
+      const entry = await resolvePublicEntry(
+        client,
+        qrToken,
+        'c.name AS company_name, c.is_active AS company_is_active, c.currency AS company_currency, c.country_code AS company_country'
       );
 
-      if (tableRes.rows.length === 0) {
-        return { errorStatus: 404, errorCode: 'INVALID_QR_TOKEN', errorMessage: 'Ce QR Code est invalide ou a été révoqué.' };
+      if (!entry) {
+        return { errorStatus: 404, errorCode: 'INVALID_QR_TOKEN', errorMessage: INVALID_QR_MESSAGE };
       }
 
-      const table = tableRes.rows[0];
+      const table = entry.table;
+      const isMenuLink = entry.kind === 'menu';
       if (!table.company_is_active) {
         return { errorStatus: 403, errorCode: 'ESTABLISHMENT_INACTIVE', errorMessage: 'Cet établissement est actuellement indisponible.' };
       }
@@ -298,8 +302,9 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
           openingHours: settings.opening_hours || {},
           qrOrderingEnabled: settings.qr_ordering_enabled !== false,
           allowTakeawayQr: settings.allow_takeaway_qr !== false,
-          allowCallWaiter: settings.allow_call_waiter !== false,
-          allowRequestBill: settings.allow_request_bill !== false,
+          // Lien du menu : aucune table où envoyer le serveur, ces deux boutons sont masqués.
+          allowCallWaiter: !isMenuLink && settings.allow_call_waiter !== false,
+          allowRequestBill: !isMenuLink && settings.allow_request_bill !== false,
           requireCustomerName: Boolean(settings.require_customer_name),
           requireCustomerPhone: Boolean(settings.require_customer_phone),
           primaryColor: settings.primary_color || '#f97316',
@@ -339,6 +344,8 @@ const submitQrOrderSchema = z.object({
   customerName: z.string().max(120).optional().nullable(),
   customerPhone: z.string().max(40).optional().nullable(),
   customerNote: z.string().max(600).optional().nullable(),
+  // Lien du menu, « Sur place » : « Où êtes-vous assis ? » (facultatif).
+  seatLocation: z.string().max(SEAT_LOCATION_MAX).optional().nullable(),
   idempotencyKey: z.string().min(6).max(120).optional().nullable(),
   items: z
     .array(
@@ -361,19 +368,18 @@ qrPublicRouter.post('/menu/:qrToken/orders', guard.public('commande QR publique,
     const exhaustedProducts = new Map<string, string>();
 
     const result = await withPublicTransaction(async (client) => {
-      const tableRes = await client.query(
-        `SELECT dt.*, c.name AS company_name, c.is_active AS company_is_active
-         FROM public.dining_tables dt
-         JOIN public.companies c ON c.id = dt.company_id
-         WHERE dt.qr_token = $1
-         FOR UPDATE OF dt`,
-        [qrToken]
+      const entry = await resolvePublicEntry(
+        client,
+        qrToken,
+        'c.name AS company_name, c.is_active AS company_is_active',
+        { lockTable: true }
       );
 
-      if (tableRes.rows.length === 0) {
-        return { errorStatus: 404, errorCode: 'INVALID_QR_TOKEN', errorMessage: 'Ce QR Code est invalide ou révoqué.' };
+      if (!entry) {
+        return { errorStatus: 404, errorCode: 'INVALID_QR_TOKEN', errorMessage: INVALID_QR_MESSAGE };
       }
-      const table = tableRes.rows[0];
+      const table = entry.table;
+      const isMenuLink = entry.kind === 'menu';
       if (!table.company_is_active) {
         return { errorStatus: 403, errorCode: 'ESTABLISHMENT_INACTIVE', errorMessage: 'Établissement indisponible.' };
       }
@@ -412,6 +418,15 @@ qrPublicRouter.post('/menu/:qrToken/orders', guard.public('commande QR publique,
           errorStatus: 403,
           errorCode: 'QR_ORDERING_DISABLED',
           errorMessage: 'La prise de commande par QR Code est temporairement suspendue par l’établissement.',
+        };
+      }
+
+      // Lien du menu, « Sur place » : aucune table, le serveur doit savoir à qui apporter la commande.
+      if (isMenuLink && parsed.orderType === 'dine_in' && String(parsed.customerName || '').trim().length < 2) {
+        return {
+          errorStatus: 400,
+          errorCode: 'CUSTOMER_FIRST_NAME_REQUIRED',
+          errorMessage: 'Pour une commande sur place, indiquez votre prénom : le serveur vous apportera votre commande.',
         };
       }
 
@@ -637,8 +652,11 @@ qrPublicRouter.post('/menu/:qrToken/orders', guard.public('commande QR publique,
         .toString('hex')
         .toUpperCase()}`;
       const trackingToken = crypto.randomBytes(24).toString('hex');
-      const effectiveOrderType =
-        parsed.orderType || (table.table_type === 'takeaway_qr' ? 'takeaway' : table.table_type === 'counter' ? 'counter' : 'dine_in');
+      const effectiveOrderType = isMenuLink
+        ? parsed.orderType || 'takeaway'
+        : parsed.orderType || (table.table_type === 'takeaway_qr' ? 'takeaway' : table.table_type === 'counter' ? 'counter' : 'dine_in');
+      // Lien du menu : jamais de table ; « QR du menu », ou « Sur place : <où le client est assis> ».
+      const orderTableName = isMenuLink ? menuOrderName(effectiveOrderType, parsed.seatLocation) : table.name;
 
       const autoAccept = Boolean(settings.auto_accept_orders);
       const initialStatus = autoAccept ? 'accepted' : 'received';
@@ -663,7 +681,7 @@ qrPublicRouter.post('/menu/:qrToken/orders', guard.public('commande QR publique,
           parsed.customerPhone?.trim() || null,
           parsed.customerNote?.trim() || null,
           table.code,
-          table.name,
+          orderTableName,
           calculatedSubtotal,
           parsed.idempotencyKey || null,
           req.ip || null,
@@ -762,7 +780,7 @@ qrPublicRouter.post('/menu/:qrToken/orders', guard.public('commande QR publique,
 
     if ('errorStatus' in result && result.errorStatus) {
       const qrField =
-        result.errorCode === 'CUSTOMER_NAME_REQUIRED'
+        result.errorCode === 'CUSTOMER_NAME_REQUIRED' || result.errorCode === 'CUSTOMER_FIRST_NAME_REQUIRED'
           ? 'customerName'
           : result.errorCode === 'CUSTOMER_PHONE_REQUIRED'
             ? 'customerPhone'
@@ -939,18 +957,19 @@ qrPublicRouter.post('/menu/:qrToken/service-request', guard.public('appel serveu
     const parsed = serviceRequestSchema.parse(req.body);
 
     const result = await withPublicTransaction(async (client) => {
-      const tableRes = await client.query(
-        `SELECT dt.*, c.is_active AS company_is_active
-         FROM public.dining_tables dt
-         JOIN public.companies c ON c.id = dt.company_id
-         WHERE dt.qr_token = $1`,
-        [qrToken]
-      );
+      const entry = await resolvePublicEntry(client, qrToken, 'c.is_active AS company_is_active');
 
-      if (tableRes.rows.length === 0) {
-        return { errorStatus: 404, errorCode: 'INVALID_QR_TOKEN', errorMessage: 'Ce QR Code est invalide.' };
+      if (!entry) {
+        return { errorStatus: 404, errorCode: 'INVALID_QR_TOKEN', errorMessage: INVALID_QR_MESSAGE };
       }
-      const table = tableRes.rows[0];
+      if (entry.kind === 'menu') {
+        return {
+          errorStatus: 403,
+          errorCode: 'SERVICE_REQUEST_NOT_ON_MENU_LINK',
+          errorMessage: 'Avec le QR du menu, adressez-vous directement au comptoir ou à un serveur.',
+        };
+      }
+      const table = entry.table;
       if (!table.company_is_active || !table.is_active) {
         return { errorStatus: 403, errorCode: 'TABLE_DISABLED', errorMessage: 'Cette table est désactivée.' };
       }

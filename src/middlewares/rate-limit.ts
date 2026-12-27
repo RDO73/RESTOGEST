@@ -10,7 +10,7 @@ interface AttemptBucket {
 
 const failureStore = new Map<string, AttemptBucket>();
 
-export type RateLimitScope = 'client_login' | 'admin_login' | 'change_password';
+export type RateLimitScope = 'client_login' | 'admin_login' | 'change_password' | 'menu_link';
 
 function extractClientKey(req: Request, scope: string): string {
   const forwarded = req.headers['x-forwarded-for'];
@@ -19,7 +19,8 @@ function extractClientKey(req: Request, scope: string): string {
     req.socket?.remoteAddress ||
     'unknown';
   // Changement de mot de passe : compteur propre au compte connecté (jamais à l'e-mail saisi).
-  if (scope === 'change_password') return `${scope}|${String((req as any).auth?.userId || 'anonyme')}`;
+  // Lien du menu : même principe, le mot de passe demandé est celui du compte connecté.
+  if (scope === 'change_password' || scope === 'menu_link') return `${scope}|${String((req as any).auth?.userId || 'anonyme')}`;
   const email =
     typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 120) : '';
   return `${scope}|${ip}|${email}`;
@@ -50,6 +51,8 @@ export function checkLoginRateLimit(scope: RateLimitScope) {
         error:
           scope === 'change_password'
             ? 'Trop de tentatives avec un mot de passe actuel incorrect. Veuillez réessayer dans 15 minutes.'
+            : scope === 'menu_link'
+            ? 'Trop de tentatives avec un mot de passe incorrect. Réessayez dans 15 minutes.'
             : 'Trop de tentatives de connexion échouées. Veuillez réessayer dans 15 minutes.',
       });
       return;

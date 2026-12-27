@@ -219,7 +219,10 @@
 
     const tableBadge = document.getElementById('table-badge');
     if (tableBadge) {
-      if (tbl.tableType === 'takeaway_qr') {
+      if (tbl.tableType === 'menu') {
+        // Lien du menu (affiches, flyers, WhatsApp, Facebook) : aucune table.
+        tableBadge.textContent = '📖 Notre menu';
+      } else if (tbl.tableType === 'takeaway_qr') {
         tableBadge.textContent = `🛍️ Commande À Emporter (${tbl.code})`;
       } else if (tbl.tableType === 'counter') {
         tableBadge.textContent = `🏪 Comptoir (${tbl.code})`;
@@ -270,9 +273,38 @@
     }
 
     const orderTypeSel = document.getElementById('cart-order-type');
-    if (orderTypeSel && tbl.tableType === 'takeaway_qr') {
+    if (orderTypeSel && (tbl.tableType === 'takeaway_qr' || tbl.tableType === 'menu')) {
       orderTypeSel.value = 'takeaway';
     }
+    if (orderTypeSel && tbl.tableType === 'menu') {
+      // Pas de table : « servi à ma table » serait faux, le serveur apporte la commande au client.
+      const dineOpt = orderTypeSel.querySelector('option[value="dine_in"]');
+      if (dineOpt) dineOpt.textContent = '🍽️ Sur place (on vous apporte votre commande)';
+      if (!orderTypeSel.dataset.menuLinkWired) {
+        orderTypeSel.dataset.menuLinkWired = '1';
+        orderTypeSel.addEventListener('change', updateMenuLinkFields);
+      }
+    }
+    updateMenuLinkFields();
+  }
+
+  /** QR du menu + « Sur place » : prénom obligatoire et « Où êtes-vous assis ? » (facultatif). */
+  function isMenuLinkDineIn() {
+    return state.table?.tableType === 'menu' && document.getElementById('cart-order-type')?.value === 'dine_in';
+  }
+
+  function updateMenuLinkFields() {
+    const dineIn = isMenuLinkDineIn();
+    document.getElementById('seat-location-group')?.classList.toggle('hidden', !dineIn);
+    const lblName = document.getElementById('lbl-customer-name');
+    if (lblName) {
+      lblName.textContent = dineIn
+        ? 'Votre prénom (obligatoire *), pour que le serveur vous trouve'
+        : state.establishment?.requireCustomerName
+          ? 'Votre nom ou prénom (obligatoire *)'
+          : 'Votre nom ou prénom (optionnel)';
+    }
+    if (!dineIn) window.RestoFormErrors?.clearFieldError(document.getElementById('cart-customer-name'));
   }
 
   function renderCategories() {
@@ -664,6 +696,8 @@
     const customerPhone = (document.getElementById('cart-customer-phone')?.value || '').trim();
     const customerNote = (document.getElementById('cart-customer-note')?.value || '').trim();
     const orderType = document.getElementById('cart-order-type')?.value || 'dine_in';
+    const menuDineIn = isMenuLinkDineIn();
+    const seatLocation = menuDineIn ? (document.getElementById('cart-seat-location')?.value || '').trim() : '';
 
     const nameEl = document.getElementById('cart-customer-name');
     const phoneEl = document.getElementById('cart-customer-phone');
@@ -674,7 +708,12 @@
       if (!showInlineError(phoneEl, 'Indiquez votre numéro de téléphone.')) showToast('Veuillez renseigner votre numéro de téléphone.');
       missing = true;
     }
-    if (state.establishment?.requireCustomerName && !customerName) {
+    if (menuDineIn && customerName.length < 2) {
+      // Le nom est au-dessus du téléphone : en dernier, il reçoit le curseur.
+      const msg = 'Indiquez votre prénom : le serveur vous apportera votre commande.';
+      if (!showInlineError(nameEl, msg)) showToast(msg);
+      missing = true;
+    } else if (state.establishment?.requireCustomerName && !customerName) {
       // Le nom est au-dessus du téléphone : en dernier, il reçoit le curseur.
       if (!showInlineError(nameEl, 'Indiquez votre nom ou prénom.')) showToast('Veuillez renseigner votre nom.');
       missing = true;
@@ -703,6 +742,7 @@
           customerName: customerName || null,
           customerPhone: customerPhone || null,
           customerNote: customerNote || null,
+          ...(menuDineIn ? { seatLocation: seatLocation || null } : {}),
           idempotencyKey: state.pendingIdempotencyKey,
           items: state.cart.map((line) => ({
             productId: line.productId,

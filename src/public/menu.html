@@ -839,6 +839,18 @@
               />
             </div>
 
+            <!-- QR du menu, « Sur place » : pas de table, le serveur doit savoir où apporter la commande. -->
+            <div class="field-group hidden" id="seat-location-group">
+              <label for="cart-seat-location">Où êtes-vous assis ? (optionnel)</label>
+              <input
+                type="text"
+                id="cart-seat-location" data-field="seatLocation"
+                class="field-input"
+                maxlength="60"
+                placeholder="Ex : terrasse, près de l’entrée"
+              />
+            </div>
+
             <div class="field-group">
               <label id="lbl-customer-phone" for="cart-customer-phone">Téléphone / WhatsApp (optionnel)</label>
               <input

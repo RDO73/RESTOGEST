@@ -172,6 +172,7 @@ const AUDIT_ACTION_LABELS = {
   SAAS_TRANSACTION_MANUALLY_CONFIRMED: 'Paiement d’abonnement confirmé',
   SAAS_TRANSACTION_REJECTED: 'Paiement d’abonnement refusé',
   SAAS_TRANSACTION_REFUNDED: 'Paiement d’abonnement remboursé',
+  QR_MENU_LINK_CHANGED: 'Lien du menu changé (anciennes affiches arrêtées)',
   // Journal par déclencheurs (étape 2, migration 015)
   'account.created': 'Compte ajouté à l’établissement',
   'account.removed': 'Compte retiré de l’établissement',
@@ -238,6 +239,7 @@ const TABLE_NAME_LABELS = {
   user_sessions: 'Sessions',
   user_credentials: 'Compte',
   dining_tables: 'Plan de salle',
+  qr_menu_settings: 'Menu QR',
   qr_orders: 'Commandes QR',
   company_user_roles: 'Postes de l’équipe',
   companies: 'Établissement',

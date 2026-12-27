@@ -5,6 +5,9 @@ import { z } from 'zod';
 import { requireAuth } from '../../middlewares/auth-middleware.js';
 import { paymentReference } from '../shared/payment-channels.js';
 import { createDefaultCompanyTables } from './new-company-setup.js';
+import { ensureMenuToken, generateMenuToken, MENU_ORDER_CODE, menuSeatOf } from './menu-link.js';
+import { verifyPassword } from '../../auth/password.js';
+import { checkLoginRateLimit, recordLoginFailure, resetLoginFailures } from '../../middlewares/rate-limit.js';
 import { withTenantContext } from '../../db/tenant-context.js';
 import { adminPool, type IDbClient } from '../../db/pool.js';
 import { generateTableQrPosterSvg, resolveCustomerQrPublicBaseUrl } from '../../utils/qrcode-svg.js';
@@ -72,11 +75,12 @@ export async function ensureDefaultCompanyTablesAndSettings(
     );
     const companyName = compRes.rows[0]?.name || 'Mon Établissement';
 
+    // Migration 022 : le lien du menu (fixe, indépendant des tables) est créé avec les réglages.
     await client.query(
-      `INSERT INTO public.qr_menu_settings (company_id, display_name)
-       VALUES ($1, $2)
+      `INSERT INTO public.qr_menu_settings (company_id, display_name, menu_token, menu_token_changed_at)
+       VALUES ($1, $2, $3, NOW())
        ON CONFLICT (company_id) DO NOTHING`,
-      [companyId, companyName]
+      [companyId, companyName, generateMenuToken()]
     );
   }
 
@@ -109,10 +113,13 @@ export async function createLinkedPendingSaleForQrOrder(
   );
   const cashSessionId = cashRes.rows[0]?.id || null;
 
+  // Lien du menu (migration 022) : aucune table, la vente n'occupe aucune table du plan de salle ;
+  // en « Sur place », la caisse montre seulement où le client est assis.
+  const fromMenuLink = !order.table_id && order.table_code_snapshot === MENU_ORDER_CODE;
   const metaNote = `RG_META:${JSON.stringify({
     serviceMode: order.order_type === 'takeaway' ? 'takeaway' : 'dine_in',
-    tableCode: order.table_code_snapshot,
-    tableName: order.table_name_snapshot,
+    tableCode: fromMenuLink ? '' : order.table_code_snapshot,
+    tableName: fromMenuLink ? menuSeatOf(order.table_name_snapshot) : order.table_name_snapshot,
     tableState: 'occupied',
     customerName: order.customer_name || '',
     customerPhone: order.customer_phone || '',
@@ -233,9 +240,20 @@ qrAdminRouter.get('/tables', guard.perm(['tables:read', 'qr_orders:read', 'catal
         [req.auth!.companyId]
       );
 
+      // Migration 022 : la table dont le lien est aussi celui du menu (ancienne table « À emporter »)
+      // et la table normale qui servait de QR du menu (cas « Table 01 »), pour les messages à l'écran.
+      const menuRes = await client.query(
+        `SELECT menu_token, legacy_menu_table_id FROM public.qr_menu_settings WHERE company_id = $1`,
+        [req.auth!.companyId]
+      );
+      const menuToken = menuRes.rows[0]?.menu_token || null;
+      const legacyTableId = menuRes.rows[0]?.legacy_menu_table_id || null;
+
       return result.rows.map((row: any) => ({
         ...row,
         public_menu_path: `/menu/${row.qr_token}`,
+        shares_menu_link: Boolean(menuToken) && row.qr_token === menuToken,
+        legacy_menu_qr: Boolean(legacyTableId) && row.id === legacyTableId,
       }));
     });
 
@@ -654,25 +672,51 @@ qrAdminRouter.get('/tables/:id/qrcode.svg', guard.perm(['tables:read', 'qr_order
 // QR Code du Menu Général de l'établissement (affiches, flyers, WhatsApp, Facebook ; comptoir et à emporter).
 // Même point QR qu'avant (lien et QR inchangés, les affiches déjà imprimées continuent de marcher) :
 // la table « À emporter » active, sinon la première table active.
+/**
+ * Migration 022 : le QR du menu est le lien du menu du restaurant, fixe et indépendant des tables.
+ * Plus aucun repli sur une table : il marche même sans aucune table active.
+ */
 async function loadGeneralMenuTarget(client: IDbClient, companyId: string, publicBaseUrl: string) {
   await ensureDefaultCompanyTablesAndSettings(client, companyId);
-  const tRes = await client.query(
-    `SELECT dt.*, c.name AS company_name, qms.display_name, qms.primary_color, qms.footer_note
-     FROM public.dining_tables dt
-     JOIN public.companies c ON c.id = dt.company_id
-     LEFT JOIN public.qr_menu_settings qms ON qms.company_id = dt.company_id
-     WHERE dt.company_id = $1 AND dt.is_active = TRUE
-     ORDER BY (CASE WHEN dt.table_type = 'takeaway_qr' OR dt.code = 'EMPORTER' THEN 0 ELSE 1 END), dt.created_at ASC
-     LIMIT 1`,
+  const sRes = await client.query(
+    `SELECT c.name AS company_name, qms.display_name, qms.primary_color, qms.footer_note, qms.menu_token,
+            qms.menu_token_changed_at, qms.legacy_menu_table_id
+     FROM public.companies c
+     LEFT JOIN public.qr_menu_settings qms ON qms.company_id = c.id
+     WHERE c.id = $1`,
     [companyId]
   );
-  if (tRes.rows.length === 0) return null;
-  const row = tRes.rows[0];
-  return { row, menuUrl: `${publicBaseUrl}/menu/${row.qr_token}`, companyName: String(row.display_name || row.company_name || '') };
+  if (sRes.rows.length === 0) return null;
+  const row = sRes.rows[0];
+  let token: string | null = row.menu_token || null;
+  if (!token) {
+    // Cas imprévu (réglages sans lien) : on le crée, sauf en lecture seule (aucune écriture sur un GET).
+    const sub = await resolveCompanySubscriptionState(client, companyId).catch(() => null);
+    if (sub?.isReadOnly) return null;
+    token = await ensureMenuToken(client, companyId);
+    if (!token) return null;
+  }
+  let legacyTable: { id: string; name: string; code: string; isActive: boolean } | null = null;
+  if (row.legacy_menu_table_id) {
+    const lRes = await client.query(
+      `SELECT id, name, code, is_active FROM public.dining_tables WHERE id = $1 AND company_id = $2`,
+      [row.legacy_menu_table_id, companyId]
+    );
+    if (lRes.rows[0]) {
+      legacyTable = { id: lRes.rows[0].id, name: lRes.rows[0].name, code: lRes.rows[0].code, isActive: lRes.rows[0].is_active !== false };
+    }
+  }
+  return {
+    row,
+    menuUrl: `${publicBaseUrl}/menu/${token}`,
+    companyName: String(row.display_name || row.company_name || ''),
+    changedAt: row.menu_token_changed_at || null,
+    legacyTable,
+  };
 }
 
 const GENERAL_MENU_MISSING =
-  'Aucune table ou comptoir actif pour générer le QR du menu général. Activez au moins un point QR.';
+  'Le QR du menu n’est pas encore disponible pour cet établissement. Actualisez la page dans un instant.';
 
 qrAdminRouter.get('/general-menu/qrcode.svg', guard.perm(['tables:read', 'qr_orders:read', 'catalog:read']), async (req, res, next) => {
   try {
@@ -717,7 +761,121 @@ qrAdminRouter.get('/general-menu/link', guard.perm(['tables:read', 'qr_orders:re
       return;
     }
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, data: { url: target.menuUrl, companyName: target.companyName } });
+    res.json({
+      success: true,
+      data: {
+        url: target.menuUrl,
+        companyName: target.companyName,
+        changedAt: target.changedAt,
+        // Cas « Table 01 » : les affiches du menu imprimées avant changedAt arrivent sur cette table.
+        legacyTable: target.legacyTable,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * « Changer le lien du menu » : propriétaire seul, confirmé par le mot de passe de son compte.
+ * Les anciennes affiches et les anciens liens du menu ne marchent plus. Si une table avait le même
+ * lien (ancienne table « À emporter »), son QR change aussi, sinon l'ancien lien continuerait de marcher.
+ */
+qrAdminRouter.post(
+  '/general-menu/change-link',
+  guard.perm('settings:manage', { ownerOnly: true }),
+  checkLoginRateLimit('menu_link'),
+  async (req, res, next) => {
+    try {
+      const auth = req.auth!;
+      if (auth.isDemo) {
+        res.status(403).json({
+          success: false,
+          error: { code: 'MENU_LINK_DEMO', message: 'Sur la démonstration, le lien du menu ne peut pas être changé.' },
+        });
+        return;
+      }
+      const parsed = z.object({ password: z.string().min(1, 'Saisissez votre mot de passe.').max(200) }).safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Saisissez votre mot de passe.' },
+          fields: [{ field: 'password', message: 'Saisissez votre mot de passe.' }],
+        });
+        return;
+      }
+      const credRes = await adminPool.query(`SELECT password_hash FROM public.user_credentials WHERE user_id = $1`, [auth.userId]);
+      const hash = credRes.rows[0]?.password_hash;
+      if (!hash || !(await verifyPassword(hash, parsed.data.password))) {
+        recordLoginFailure(req, 'menu_link');
+        res.status(400).json({
+          success: false,
+          error: { code: 'PASSWORD_INVALID', message: 'Mot de passe incorrect. Le lien du menu n’a pas changé.' },
+          fields: [{ field: 'password', message: 'Mot de passe incorrect.' }],
+        });
+        return;
+      }
+      resetLoginFailures(req, 'menu_link');
+
+      const publicBaseUrl = resolveCustomerQrPublicBaseUrl(req);
+      const result = await withTenantContext(auth, async (client) => {
+        await ensureDefaultCompanyTablesAndSettings(client, auth.companyId);
+        const cur = await client.query(
+          `SELECT menu_token FROM public.qr_menu_settings WHERE company_id = $1 FOR UPDATE`,
+          [auth.companyId]
+        );
+        if (cur.rows.length === 0) return null;
+        const oldToken: string | null = cur.rows[0].menu_token || null;
+        const newToken = generateMenuToken();
+        await client.query(
+          `UPDATE public.qr_menu_settings
+              SET menu_token = $2, menu_token_changed_at = NOW(), updated_at = NOW()
+            WHERE company_id = $1`,
+          [auth.companyId, newToken]
+        );
+        const tablesChanged: Array<{ id: string; name: string }> = [];
+        if (oldToken) {
+          const same = await client.query(
+            `SELECT id, name FROM public.dining_tables WHERE company_id = $1 AND qr_token = $2`,
+            [auth.companyId, oldToken]
+          );
+          for (const t of same.rows) {
+            await client.query(
+              `UPDATE public.dining_tables SET qr_token = $3, updated_at = NOW() WHERE id = $1 AND company_id = $2`,
+              [t.id, auth.companyId, generateSecureToken(24)]
+            );
+            tablesChanged.push({ id: t.id, name: t.name });
+          }
+        }
+        return { url: `${publicBaseUrl}/menu/${newToken}`, tablesChanged };
+      });
+      if (!result) {
+        res.status(404).json({ success: false, error: GENERAL_MENU_MISSING });
+        return;
+      }
+      // Journal de l'établissement (écrit par le serveur, comme les autres actions sensibles) ; jamais les liens.
+      await adminPool.query(
+        `INSERT INTO public.audit_logs (company_id, user_id, action, table_name, record_id, new_values)
+         VALUES ($1, $2, 'QR_MENU_LINK_CHANGED', 'qr_menu_settings', NULL, $3::jsonb)`,
+        [auth.companyId, auth.userId, JSON.stringify({ tablesWithNewQr: result.tablesChanged.map((t) => t.name) })]
+      );
+      res.json({ success: true, data: result });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/** Cas « Table 01 » : le propriétaire a remplacé ses affiches et ne veut plus voir le message. */
+qrAdminRouter.post('/general-menu/legacy/dismiss', guard.perm('settings:manage', { ownerOnly: true }), async (req, res, next) => {
+  try {
+    await withTenantContext(req.auth!, (client) =>
+      client.query(
+        `UPDATE public.qr_menu_settings SET legacy_menu_table_id = NULL, updated_at = NOW() WHERE company_id = $1`,
+        [req.auth!.companyId]
+      )
+    );
+    res.json({ success: true });
   } catch (error) {
     next(error);
   }

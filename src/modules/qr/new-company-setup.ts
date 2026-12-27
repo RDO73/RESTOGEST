@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { IDbClient } from '../../db/pool.js';
+import { generateMenuToken } from './menu-link.js';
 
 type Queryable = Pick<IDbClient, 'query'>;
 
@@ -7,6 +8,7 @@ type Queryable = Pick<IDbClient, 'query'>;
  * Lot D (D3) : réglages du menu QR d'un NOUVEAU restaurant (inscription ou site supplémentaire).
  * Le nom et le téléphone du client sont demandés d'office. Les restaurants existants gardent leur
  * réglage (désactivé par défaut) tant que le propriétaire ne l'active pas.
+ * Migration 022 : le lien du menu (fixe, indépendant des tables) est créé en même temps.
  */
 export async function createNewCompanyQrSettings(
   db: Queryable,
@@ -14,10 +16,10 @@ export async function createNewCompanyQrSettings(
   displayName: string
 ): Promise<void> {
   await db.query(
-    `INSERT INTO public.qr_menu_settings (company_id, display_name, require_customer_name, require_customer_phone)
-     VALUES ($1, $2, TRUE, TRUE)
+    `INSERT INTO public.qr_menu_settings (company_id, display_name, require_customer_name, require_customer_phone, menu_token, menu_token_changed_at)
+     VALUES ($1, $2, TRUE, TRUE, $3, NOW())
      ON CONFLICT (company_id) DO NOTHING`,
-    [companyId, displayName]
+    [companyId, displayName, generateMenuToken()]
   );
 }
 
