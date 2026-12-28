@@ -1,7 +1,7 @@
 {
   "name": "MyRestoGest — Caisse & Gestion Restaurant",
   "short_name": "MyRestoGest",
-  "description": "Logiciel de caisse POS, menu QR, stocks anti-coulage et clôture Z pour restaurants et pâtisseries au Sénégal et en Guinée.",
+  "description": "Logiciel de caisse POS, menu QR, suivi des stocks et clôture de caisse pour restaurants et pâtisseries au Sénégal et en Guinée.",
   "id": "/",
   "start_url": "/",
   "scope": "/",
