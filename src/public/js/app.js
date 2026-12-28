@@ -525,6 +525,8 @@ function serviceModeSummary(meta) {
     return `Livraison${meta.deliveryZone ? ` (${meta.deliveryZone})` : ''}`;
   }
   if (meta.serviceMode === 'takeaway') {
+    // Commande du QR du menu à emporter : le prénom dit à qui remettre le sac.
+    if (meta.qrOrderId && !meta.tableCode && meta.customerName) return `À emporter • ${meta.customerName}`;
     return 'À emporter';
   }
   // Sur place sans table (commande du QR du menu) : le prénom dit au serveur à qui apporter la commande.
