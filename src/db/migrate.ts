@@ -118,6 +118,35 @@ export async function inspectMigrationState(
   };
 }
 
+export const MENU_LINK_MIGRATION = '022_menu_link.sql';
+
+/**
+ * Compte rendu de la migration 022 (lien du menu fixe), écrit dans le journal du serveur au moment
+ * où elle est appliquée : combien de restaurants gardent le lien de leur table « À emporter »,
+ * combien reçoivent un nouveau lien, et combien sont dans le cas « Table 01 ». Lecture seule.
+ */
+export async function menuLinkMigrationReport(pool: Pick<IDbPool, 'query'>): Promise<string> {
+  try {
+    const r = await pool.query(
+      `SELECT COUNT(*)::INT AS total,
+              COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.dining_tables dt
+                                              WHERE dt.company_id = qms.company_id AND dt.qr_token = qms.menu_token))::INT AS from_takeaway,
+              COUNT(*) FILTER (WHERE qms.legacy_menu_table_id IS NOT NULL)::INT AS legacy
+         FROM public.qr_menu_settings qms`
+    );
+    const row = r.rows[0] || {};
+    const total = Number(row.total || 0);
+    const fromTakeaway = Number(row.from_takeaway || 0);
+    const legacy = Number(row.legacy || 0);
+    return (
+      `022 lien du menu : ${total} restaurant(s) configuré(s) ; ${fromTakeaway} garde(nt) le lien de leur table « À emporter » ; ` +
+      `${total - fromTakeaway} reçoi(ven)t un nouveau lien ; cas « Table 01 » (QR du menu = QR d'une table normale) : ${legacy}.`
+    );
+  } catch (err) {
+    return `022 lien du menu : compte rendu indisponible (${(err as Error).message}).`;
+  }
+}
+
 export async function applyMigrations(
   pool: IDbPool = adminPool,
   migrationsDir?: string
@@ -200,6 +229,9 @@ export async function applyMigrations(
 
     applied.push(file);
     if (!quiet) console.log(`[MIGRATION] Appliquée ${file} en ${Date.now() - startedAt} ms`);
+    if (file === MENU_LINK_MIGRATION && !quiet) {
+      console.log(`[MIGRATION] ${await menuLinkMigrationReport(pool)}`);
+    }
   }
 
   return { applied, skipped };

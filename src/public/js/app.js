@@ -527,6 +527,10 @@ function serviceModeSummary(meta) {
   if (meta.serviceMode === 'takeaway') {
     return 'À emporter';
   }
+  // Sur place sans table (commande du QR du menu) : le prénom dit au serveur à qui apporter la commande.
+  if (!meta.tableCode && meta.customerName) {
+    return ['Sur place', meta.tableName, meta.customerName].filter(Boolean).join(' • ');
+  }
   return meta.tableName ? `Sur place • ${meta.tableName}` : 'Sur place';
 }
 

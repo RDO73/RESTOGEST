@@ -657,6 +657,19 @@
       .hidden {
         display: none !important;
       }
+      /* Menu indisponible (QR remplacé, table ou établissement désactivé) : seulement le message et le nom */
+      body.menu-unavailable #est-tagline,
+      body.menu-unavailable .table-pill-bar,
+      body.menu-unavailable #welcome-box,
+      body.menu-unavailable .quick-actions-row,
+      body.menu-unavailable .controls-sticky,
+      body.menu-unavailable #hero-cover,
+      body.menu-unavailable #bottom-cart-bar {
+        display: none !important;
+      }
+      body.menu-unavailable .menu-content {
+        padding-top: 24px;
+      }
       /* Erreurs sous le champ (js/form-errors.js) — couleurs lisibles sur fond sombre */
       .field-error {
         display: flex;
@@ -839,6 +852,18 @@
               />
             </div>
 
+            <!-- QR du menu, « Sur place » : pas de table, le serveur doit savoir où apporter la commande. -->
+            <div class="field-group hidden" id="seat-location-group">
+              <label for="cart-seat-location">Où êtes-vous assis ? (optionnel)</label>
+              <input
+                type="text"
+                id="cart-seat-location" data-field="seatLocation"
+                class="field-input"
+                maxlength="60"
+                placeholder="Ex : terrasse, près de l’entrée"
+              />
+            </div>
+
             <div class="field-group">
               <label id="lbl-customer-phone" for="cart-customer-phone">Téléphone / WhatsApp (optionnel)</label>
               <input
@@ -891,7 +916,7 @@
     </div>
 
     <script type="module" src="/js/form-errors.js"></script>
-    <script src="/js/back-nav.js?v=20261250"></script>
-    <script src="/js/menu.js?v=20261250"></script>
+    <script src="/js/back-nav.js?v=20261251"></script>
+    <script src="/js/menu.js?v=20261251"></script>
   </body>
 </html>

@@ -261,6 +261,25 @@ export function printHtmlWindow(title, bodyHtml) {
   win.document.close();
 }
 
+/**
+ * Migration 022 : où va une commande. Table : « Table 3 (T03) ». Commande du QR du menu (aucune table) :
+ * « QR du menu » en à emporter, « Sur place : terrasse » en sur place, avec le prénom du client.
+ */
+function isMenuLinkOrder(o) {
+  return o?.table_code_snapshot === 'MENU' && !o?.table_id;
+}
+function orderPlaceLabel(o) {
+  if (isMenuLinkOrder(o)) {
+    const name = o.table_name_snapshot || 'QR du menu';
+    return o.order_type === 'dine_in' && o.customer_name ? `${name} · ${o.customer_name}` : name;
+  }
+  return `${o.table_name_snapshot} (${o.table_code_snapshot})`;
+}
+/** Ligne des tickets imprimés : « Table : … », ou pour le QR du menu « Sur place : … » / « QR du menu ». */
+function orderPlaceTicketLine(o) {
+  return isMenuLinkOrder(o) ? orderPlaceLabel(o) : `Table : ${orderPlaceLabel(o)}`;
+}
+
 export function printKitchenTicket(order) {
   const itemsHtml = (order.items || [])
     .map((it) => {
@@ -281,7 +300,7 @@ export function printKitchenTicket(order) {
     `<div class="ticket">
       <h2>BON DE PRÉPARATION CUISINE</h2>
       <div style="margin-bottom:8px;">
-        <span class="badge">Table : ${esc(order.table_name_snapshot)} (${esc(order.table_code_snapshot)})</span>
+        <span class="badge">${esc(orderPlaceTicketLine(order))}</span>
         <span class="badge">${order.order_type === 'takeaway' ? 'À EMPORTER' : 'SUR PLACE'}</span>
       </div>
       <div style="font-size:12px;color:#475569;margin-bottom:10px;">
@@ -316,7 +335,7 @@ export function printCustomerQrReceipt(order, companyName, currency) {
       <h2 style="text-align:center;">${esc(companyName || 'MyRestoGest')}</h2>
       <p style="text-align:center;font-size:12px;color:#475569;margin-top:0;">
         Ticket de commande QR • ${esc(order.order_number)}<br/>
-        Table : ${esc(order.table_name_snapshot)} (${esc(order.table_code_snapshot)})<br/>
+        ${esc(orderPlaceTicketLine(order))}<br/>
         Date : ${esc(fmtDate(order.created_at))}
       </p>
       <hr/>
@@ -386,6 +405,8 @@ function optionLineHtml(idx) {
 
 export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
   const canWriteTables = typeof can === 'function' && can('tables:write');
+  // « Changer le lien du menu » : propriétaire seul (droit « paramètres »), confirmé par son mot de passe.
+  const canChangeMenuLink = state.role?.isOwner === true && typeof can === 'function' && can('settings:manage');
   const requestedSubtab = state.subtabs.tables || 'floor';
   // Gérer les tables : réservé aux comptes qui peuvent les modifier (le caissier voit le plan de salle).
   const subtab = requestedSubtab === 'manage' && !canWriteTables ? 'floor' : requestedSubtab;
@@ -562,6 +583,13 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
               <button type="button" class="btn btn-outline" style="min-height:44px;" data-general-qr-action="copy">Copier le lien</button>
               <button type="button" class="btn btn-outline" style="min-height:44px;" data-general-qr-action="whatsapp">Partager sur WhatsApp</button>
             </div>
+            <div id="general-qr-legacy" data-general-qr-legacy></div>
+            ${canChangeMenuLink
+        ? `<div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--border, #e2e8f0);display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-sm" style="min-height:44px;" data-general-qr-action="change-link">Changer le lien du menu</button>
+              <span class="muted-text" style="font-size:12px;">À utiliser seulement si vous voulez que vos anciennes affiches ne marchent plus.</span>
+            </div>`
+        : ''}
           </div>
           <div class="two-col narrow-tables-layout">
             <div>
@@ -654,10 +682,16 @@ export function renderTablesAndQrModule(state, { cur, parseSaleMeta, can }) {
             (t) => `
                           <tr data-table-row="${esc(t.id)}">
                             <td data-label="Cocher"><input type="checkbox" class="qt-select" value="${esc(t.id)}" aria-label="Cocher ${esc(t.name)}" /></td>
-                            <td data-label="Table">
+                            <td data-label="Table"><div class="cell-value">
                               <strong>${esc(t.name)}</strong> <span class="muted-text mono" style="font-size:11px;">(${esc(t.code)})</span>
                               ${t.table_type === 'takeaway_qr' ? '<div class="muted-text" style="font-size:12px;">À emporter</div>' : t.table_type === 'counter' ? '<div class="muted-text" style="font-size:12px;">Comptoir</div>' : ''}
-                            </td>
+                              ${t.table_type === 'takeaway_qr' || t.code === 'EMPORTER' || t.shares_menu_link
+              ? '<div class="muted-text" data-menu-link-free style="font-size:12px;">Vos affiches du QR du menu ne dépendent plus de cette table.</div>'
+              : ''}
+                              ${t.legacy_menu_qr
+              ? '<div data-legacy-menu-note style="font-size:12px;color:#9a3412;font-weight:600;">Ce QR a servi de QR du menu : des affiches peuvent encore l’utiliser.</div>'
+              : ''}
+                            </div></td>
                             <td data-label="Zone">${esc(t.zone)} · ${esc(String(t.seats))} ${Number(t.seats) > 1 ? 'places' : 'place'}</td>
                             <td data-label="Statut">
                               <span class="status-pill ${t.is_active ? 'status-open' : 'status-closed'}">${t.is_active ? 'Active' : 'Désactivée'}</span>
@@ -893,6 +927,7 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
       const action = btn.dataset.generalQrAction;
       if (action === 'copy') return copyGeneralMenuLink();
       if (action === 'whatsapp') return shareGeneralMenuOnWhatsApp();
+      if (action === 'change-link') return openChangeMenuLinkModal();
       try {
         const svgText = await fetchQrSvg('__GENERAL_MENU__');
         if (action === 'print') printQrPoster(svgText, 'MENU-GENERAL');
@@ -1107,7 +1142,10 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
     confirmActionModal({
       title: ids.length > 1 ? `Supprimer ${ids.length} tables ?` : 'Supprimer cette table ?',
       message: 'Leurs QR codes ne marcheront plus. Une table qui a déjà reçu des commandes est gardée pour l’historique : vous pourrez la désactiver.',
-      detailsHtml: `<p class="muted-text" style="margin:8px 0 0;font-size:13px;">${names.map((n) => esc(n)).join(', ')}</p>`,
+      detailsHtml: `<p class="muted-text" style="margin:8px 0 0;font-size:13px;">${names.map((n) => esc(n)).join(', ')}</p>${legacyMenuWarning(
+        (state.qrTables || []).find((t) => ids.includes(t.id) && t.legacy_menu_qr),
+        'supprimez cette table'
+      )}`,
       confirmLabel: 'Supprimer',
       onConfirm: async () => {
         const res = await apiFetch('/api/qr/tables/delete-many', { method: 'POST', body: { ids } });
@@ -1121,12 +1159,110 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
     });
   });
 
+  // Migration 022, cas « Table 01 » : le QR de cette table a servi de QR du menu (affiches, flyers).
+  const legacyMenuWarning = (t, verb) =>
+    t?.legacy_menu_qr
+      ? `<p data-legacy-menu-warning style="margin:10px 0 0;padding:10px 12px;border-radius:10px;background:#fff7ed;border:1px solid #fdba74;color:#9a3412;font-size:13px;line-height:1.5;"><strong>Attention :</strong> le QR de « ${esc(t.name)} » a servi de QR du menu. Vos affiches et flyers du menu imprimés avant le changement ne marcheront plus si vous ${verb}. Imprimez d’abord la nouvelle affiche du menu.</p>`
+      : '';
+
+  // Encadré « QR du menu » : cas « Table 01 » (affiches du menu qui arrivent sur une table) et date du lien.
+  const legacyBox = document.querySelector('[data-general-qr-legacy]');
+  if (legacyBox) {
+    fetchGeneralMenuLink()
+      .then((info) => {
+        const lt = info?.legacyTable;
+        if (!lt || !document.body.contains(legacyBox)) return;
+        const since = info.changedAt ? new Date(info.changedAt).toLocaleDateString('fr-FR') : '';
+        const canDismiss = !!document.querySelector('[data-general-qr-action="change-link"]');
+        legacyBox.innerHTML = `
+          <div role="status" style="margin-top:12px;padding:12px;border-radius:10px;background:#fff7ed;border:1px solid #fdba74;color:#7c2d12;font-size:13px;line-height:1.5;">
+            <strong>Vos anciennes affiches du menu arrivent sur une table.</strong><br />
+            Vos affiches du QR du menu imprimées avant le ${esc(since)} utilisent le QR de « ${esc(lt.name)} » : les commandes arrivent sur cette table. Imprimez la nouvelle affiche.
+            ${canDismiss ? '<div style="margin-top:8px;"><button type="button" class="btn btn-outline btn-sm" style="min-height:44px;" data-legacy-dismiss>J’ai remplacé mes affiches</button></div>' : ''}
+          </div>`;
+        legacyBox.querySelector('[data-legacy-dismiss]')?.addEventListener('click', () => {
+          confirmActionModal({
+            title: 'Ne plus afficher ce message ?',
+            message: `Faites-le seulement si toutes vos affiches du menu ont été remplacées. Les anciennes continueront d’envoyer les commandes sur « ${lt.name} ».`,
+            confirmLabel: 'Ne plus afficher',
+            variant: 'primary',
+            onConfirm: async () => {
+              await apiFetch('/api/qr/general-menu/legacy/dismiss', { method: 'POST' });
+              showToast('Message retiré.', 'success');
+              await refreshAllData();
+            },
+          });
+        });
+      })
+      .catch(() => { /* l'encadré reste utilisable sans ce message */ });
+  }
+
+  // « Changer le lien du menu » : avertissement + mot de passe du compte (propriétaire seul).
+  function openChangeMenuLinkModal() {
+    const sharing = (state.qrTables || []).filter((t) => t.shares_menu_link);
+    openModal(
+      'Changer le lien du menu ?',
+      `<form id="form-change-menu-link" class="form-stack" novalidate>
+        <p data-change-link-warning style="margin:0;padding:12px;border-radius:10px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600;line-height:1.5;">Vos anciennes affiches et vos anciens liens ne marcheront plus.</p>
+        <p class="muted-text" style="margin:0;line-height:1.5;">Un nouveau lien et un nouveau QR du menu seront créés. Il faudra imprimer la nouvelle affiche et partager le nouveau lien sur WhatsApp et Facebook.</p>
+        ${sharing.length
+        ? `<p class="muted-text" style="margin:0;line-height:1.5;">Le QR de ${sharing.map((t) => `« ${esc(t.name)} »`).join(', ')} change aussi, car il avait le même lien.</p>`
+        : ''}
+        <div class="field">
+          <label for="cml-password">Votre mot de passe, pour confirmer</label>
+          <input id="cml-password" data-field="password" type="password" autocomplete="current-password" required />
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+          <button type="button" id="btn-cml-cancel" class="btn btn-outline" style="min-height:44px;">Annuler</button>
+          <button type="submit" id="btn-cml-confirm" class="btn btn-danger" style="min-height:44px;">Changer le lien</button>
+        </div>
+      </form>`
+    );
+    document.getElementById('btn-cml-cancel')?.addEventListener('click', closeModal);
+    const form = document.getElementById('form-change-menu-link');
+    setTimeout(() => document.getElementById('cml-password')?.focus(), 50);
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('cml-password');
+      const password = input?.value || '';
+      window.RestoFormErrors?.clearFieldError(input);
+      if (!password) {
+        window.RestoFormErrors?.setFieldError(input, 'Saisissez votre mot de passe.');
+        input?.focus();
+        return;
+      }
+      const btn = document.getElementById('btn-cml-confirm');
+      if (btn) { btn.disabled = true; btn.textContent = 'Changement…'; }
+      try {
+        const res = await apiFetch('/api/qr/general-menu/change-link', { method: 'POST', body: { password } });
+        closeModal();
+        const changed = res?.data?.tablesChanged || [];
+        showToast(
+          `Lien du menu changé. Imprimez la nouvelle affiche et partagez le nouveau lien.${changed.length ? ` Nouveau QR aussi pour : ${changed.map((t) => t.name).join(', ')}.` : ''}`,
+          'success',
+          { duration: 7000 }
+        );
+        await refreshAllData();
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Changer le lien'; }
+        if (input) input.value = '';
+        if (err?.fields?.some((f) => f.field === 'password')) {
+          window.RestoFormErrors?.setFieldError(input, err.fields.find((f) => f.field === 'password').message);
+          input?.focus();
+        } else {
+          showToast(err?.message || 'Le lien n’a pas pu être changé.', 'error');
+        }
+      }
+    });
+  }
+
   document.querySelectorAll('[data-regen-qr]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const t = (state.qrTables || []).find((x) => x.id === btn.dataset.regenQr);
       confirmActionModal({
         title: `Nouveau QR code pour « ${t?.name || 'cette table'} » ?`,
         message: 'L’ancien QR code ne marchera plus : il faudra imprimer le nouveau et le poser sur la table.',
+        detailsHtml: legacyMenuWarning(t, 'créez un nouveau QR code pour cette table'),
         confirmLabel: 'Créer un nouveau QR code',
         variant: 'primary',
         onConfirm: async () => {
@@ -1140,14 +1276,29 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
 
   document.querySelectorAll('[data-toggle-qr-table]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      try {
-        const currentlyActive = btn.dataset.currentActive === '1';
+      const currentlyActive = btn.dataset.currentActive === '1';
+      const doToggle = async () => {
         await apiFetch(`/api/qr/tables/${btn.dataset.toggleQrTable}`, {
           method: 'PUT',
           body: { isActive: !currentlyActive },
         });
         showToast(!currentlyActive ? 'Table réactivée.' : 'Table désactivée : son QR code ne prend plus de commandes.', 'success');
         await refreshAllData();
+      };
+      const t = (state.qrTables || []).find((x) => x.id === btn.dataset.toggleQrTable);
+      if (currentlyActive && t?.legacy_menu_qr) {
+        // Cas « Table 01 » : avertir avant, c'est le restaurateur qui décide.
+        confirmActionModal({
+          title: `Désactiver « ${t.name} » ?`,
+          message: 'Son QR code ne prendra plus de commandes.',
+          detailsHtml: legacyMenuWarning(t, 'désactivez cette table'),
+          confirmLabel: 'Désactiver',
+          onConfirm: doToggle,
+        });
+        return;
+      }
+      try {
+        await doToggle();
       } catch (err) {
         showToast(err.message, 'error');
       }
@@ -1162,6 +1313,7 @@ export function bindTablesAndQrModule(state, { cur, openModal, closeModal, confi
         `Supprimer « ${tName} » ?`,
         `<div class="form-stack">
           <p class="muted-text">La table et son QR code seront supprimés. Si la table a déjà reçu des commandes, elle est gardée pour l’historique : désactivez-la plutôt.</p>
+          ${legacyMenuWarning((state.qrTables || []).find((x) => x.id === tableId), 'supprimez cette table')}
           <div style="display:flex;gap:8px;justify-content:flex-end;">
             <button type="button" id="btn-cancel-del-table" class="btn btn-outline">Annuler</button>
             <button type="button" id="btn-confirm-del-table" class="btn btn-danger">Supprimer</button>
@@ -1428,7 +1580,7 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
                               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
                                 <div>
                                   <div style="font-weight:800;font-size:15px;">
-                                    📍 ${esc(o.table_name_snapshot)} (${esc(o.table_code_snapshot)})
+                                    📍 ${esc(orderPlaceLabel(o))}
                                   </div>
                                   <div class="muted-text mono" style="font-size:11px;">
                                     ${esc(o.order_number)} • ⏱ ${minutesElapsed(o.created_at)}
@@ -1506,7 +1658,7 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
             (o) => `
                           <div class="${anim[o.id] || ''}" style="padding:12px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:var(--bg-elevated);">
                             <div style="display:flex;justify-content:space-between;font-weight:700;">
-                              <span>${esc(o.table_name_snapshot)} (${esc(o.table_code_snapshot)})</span>
+                              <span>${esc(orderPlaceLabel(o))}</span>
                               <span class="mono">${minutesElapsed(o.created_at)}</span>
                             </div>
                             ${renderKdsOrderItemsList(o, '13px')}
@@ -1529,7 +1681,7 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
             (o) => `
                           <div class="${anim[o.id] || ''}" style="padding:12px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:var(--bg-elevated);">
                             <div style="display:flex;justify-content:space-between;font-weight:700;">
-                              <span>${esc(o.table_name_snapshot)} (${esc(o.table_code_snapshot)})</span>
+                              <span>${esc(orderPlaceLabel(o))}</span>
                               <span class="mono">${minutesElapsed(o.created_at)}</span>
                             </div>
                             ${renderKdsOrderItemsList(o, '14px')}
@@ -1553,7 +1705,7 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
             (o) => `
                           <div class="${anim[o.id] || ''}" style="padding:12px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:var(--bg-elevated);">
                             <div style="display:flex;justify-content:space-between;font-weight:700;">
-                              <span>${esc(o.table_name_snapshot)} (${esc(o.table_code_snapshot)})</span>
+                              <span>${esc(orderPlaceLabel(o))}</span>
                               <span class="mono">${esc(o.order_number)}</span>
                             </div>
                             ${renderKdsOrderItemsList(o, '13px')}
@@ -1647,7 +1799,7 @@ export function renderQrOrdersAndKdsModule(state, { cur }) {
         : analytics.topTables
           .map(
             (tt) => `<tr>
-                                  <td><strong>${esc(tt.table_name_snapshot)} (${esc(tt.table_code_snapshot)})</strong></td>
+                                  <td><strong>${esc(tt.table_code_snapshot === 'MENU' ? tt.table_name_snapshot : `${tt.table_name_snapshot} (${tt.table_code_snapshot})`)}</strong></td>
                                   <td class="mono">${esc(tt.orders_count)}</td>
                                   <td class="mono">${esc(fmtMoney(tt.revenue, cur))}</td>
                                 </tr>`
