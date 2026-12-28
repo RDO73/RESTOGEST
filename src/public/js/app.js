@@ -516,6 +516,9 @@ function serializeSaleMeta(meta) {
     deliveryFee: Number(meta.deliveryFee || 0),
     courierName: meta.courierName || '',
     freeNote: meta.freeNote || '',
+    // Vente d'une commande QR : le lien est gardé quand la caisse réécrit ces informations,
+    // pour que le ticket montre « À emporter • prénom » comme « Commandes récentes ».
+    ...(meta.qrOrderId ? { qrOrderId: meta.qrOrderId, qrOrderNumber: meta.qrOrderNumber || '' } : {}),
   };
   return `${META_PREFIX}${JSON.stringify(clean)}`;
 }
