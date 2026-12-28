@@ -264,10 +264,10 @@ describe('Page d’accueil — une scène par section (plus de carrousel)', () =
     ];
     for (const [id, title] of expected) expect(sectionOf(id)).toContain(`<h3>${title}</h3>`);
     expect((indexHtml.match(/<figure id="vt-[a-z-]+" class="vt" data-vt/g) || []).length).toBe(6);
-    // Maquettes remplacées par les scènes ; Rapport Z (à côté de la caisse) et WhatsApp gardés
+    // Maquettes remplacées par les scènes ; Rapport de clôture (à côté de la caisse) et WhatsApp gardés
     expect(indexHtml).not.toContain('Écran Cuisine (KDS) · Commandes QR');
     expect(indexHtml).not.toContain('Stocks &amp; Recettes Anti-Coulage');
-    expect(sectionOf('vt-caisse')).toContain('Rapport Z · Clôture du soir');
+    expect(sectionOf('vt-caisse')).toContain('Rapport de clôture du soir');
     expect(indexHtml).toContain('Livraison WhatsApp · #LIV-108');
   });
 
