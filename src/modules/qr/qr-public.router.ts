@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { assertProductSellable, availabilityColumnsSql, isProductUnavailable } from '../shared/availability.js';
 import { auditQuantityExhausted } from '../catalog/catalog-audit.js';
 import { adminPool, type IDbClient } from '../../db/pool.js';
-import { menuOrderName, resolvePublicEntry, SEAT_LOCATION_MAX } from './menu-link.js';
+import { menuLinkTagline, menuLinkWelcome, menuOrderName, resolvePublicEntry, SEAT_LOCATION_MAX } from './menu-link.js';
 
 /** Lien inconnu : remplacé (« Changer le lien du menu », « Nouveau QR code ») ou mal recopié. */
 const INVALID_QR_MESSAGE = "Ce QR code n'est plus valable : il a été remplacé. Demandez le nouveau QR au restaurant.";
@@ -292,12 +292,16 @@ qrPublicRouter.get('/menu/:qrToken', guard.public('menu QR public, jeton aléato
       return {
         establishment: {
           displayName: settings.display_name || table.company_name,
-          tagline: settings.tagline || 'Commandez directement depuis votre table',
+          // Lien du menu : « depuis votre téléphone » à la place des textes par défaut « depuis votre table ».
+          tagline: isMenuLink
+            ? menuLinkTagline(settings.tagline)
+            : settings.tagline || 'Commandez directement depuis votre table',
           logoUrl: settings.logo_url || null,
           coverImageUrl: settings.cover_image_url || null,
-          welcomeMessage:
-            settings.welcome_message ||
-            'Bienvenue ! Sélectionnez vos plats, boissons ou pâtisseries et envoyez votre commande en un clic.',
+          welcomeMessage: isMenuLink
+            ? menuLinkWelcome(settings.welcome_message)
+            : settings.welcome_message ||
+              'Bienvenue ! Sélectionnez vos plats, boissons ou pâtisseries et envoyez votre commande en un clic.',
           // Les prix sont enregistrés dans la devise de l'entreprise : elle passe avant le réglage du menu,
           // dont la valeur par défaut en base est 'XOF' (même pour un restaurant en GNF).
           currency: table.company_currency || settings.currency || 'XOF',

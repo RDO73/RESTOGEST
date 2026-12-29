@@ -417,6 +417,31 @@ describe('LIMITES — le lien du menu n’est pas une table', () => {
     expect(sr.body.error.code).toBe('SERVICE_REQUEST_NOT_ON_MENU_LINK');
   });
 
+  it('textes du menu : « depuis votre téléphone » avec le lien du menu, « depuis votre table » avec une table ; message du restaurant jamais changé', async () => {
+    for (const r of [R.A, R.B]) {
+      const link = tokenOfUrl((await linkOf(r)).url);
+      const viaLink = (await api(`/api/public/qr/menu/${link}`)).body.data.establishment;
+      expect(viaLink.tagline).toBe('Commandez directement depuis votre téléphone');
+      expect(viaLink.welcomeMessage).toBe('Bienvenue ! Choisissez vos plats et commandez directement depuis votre téléphone.');
+      const t2 = await tableByCode(r.companyId, 'T02');
+      const viaTable = (await api(`/api/public/qr/menu/${t2.qr_token}`)).body.data.establishment;
+      expect(viaTable.tagline).toBe('Commandez directement depuis votre table');
+      expect(viaTable.welcomeMessage).toContain('depuis votre table');
+    }
+    // Le restaurant écrit ses propres textes : ils restent tels quels, avec le lien du menu comme avec une table.
+    const r = R.A;
+    const own = { tagline: 'Le meilleur yassa de Dakar', welcomeMessage: 'Bienvenue chez Awa ! Le thiéb est prêt dès midi.' };
+    const put = await api('/api/qr/settings', { method: 'PUT', token: r.token, body: own });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    const link = tokenOfUrl((await linkOf(r)).url);
+    const t2 = await tableByCode(r.companyId, 'T02');
+    for (const tok of [link, t2.qr_token]) {
+      const est = (await api(`/api/public/qr/menu/${tok}`)).body.data.establishment;
+      expect(est.tagline).toBe(own.tagline);
+      expect(est.welcomeMessage).toBe(own.welcomeMessage);
+    }
+  });
+
   it('abonnement en lecture seule : le menu reste visible, la commande est refusée comme pour une table', async () => {
     const r = R.C;
     const link = tokenOfUrl((await linkOf(r)).url);

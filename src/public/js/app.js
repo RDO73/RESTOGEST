@@ -516,6 +516,9 @@ function serializeSaleMeta(meta) {
     deliveryFee: Number(meta.deliveryFee || 0),
     courierName: meta.courierName || '',
     freeNote: meta.freeNote || '',
+    // Vente d'une commande QR : le lien est gardé quand la caisse réécrit ces informations,
+    // pour que le ticket montre « À emporter • prénom » comme « Commandes récentes ».
+    ...(meta.qrOrderId ? { qrOrderId: meta.qrOrderId, qrOrderNumber: meta.qrOrderNumber || '' } : {}),
   };
   return `${META_PREFIX}${JSON.stringify(clean)}`;
 }
@@ -525,6 +528,8 @@ function serviceModeSummary(meta) {
     return `Livraison${meta.deliveryZone ? ` (${meta.deliveryZone})` : ''}`;
   }
   if (meta.serviceMode === 'takeaway') {
+    // Commande du QR du menu à emporter : le prénom dit à qui remettre le sac.
+    if (meta.qrOrderId && !meta.tableCode && meta.customerName) return `À emporter • ${meta.customerName}`;
     return 'À emporter';
   }
   // Sur place sans table (commande du QR du menu) : le prénom dit au serveur à qui apporter la commande.

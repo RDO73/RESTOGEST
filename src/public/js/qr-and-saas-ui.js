@@ -263,19 +263,27 @@ export function printHtmlWindow(title, bodyHtml) {
 
 /**
  * Migration 022 : où va une commande. Table : « Table 3 (T03) ». Commande du QR du menu (aucune table) :
- * « QR du menu » en à emporter, « Sur place : terrasse » en sur place, avec le prénom du client.
+ * le mode de service et le prénom du client, comme pour les autres commandes :
+ * « À emporter · Fatou », « Sur place : terrasse · Moussa » (ou « Sur place · Moussa » sans place).
  */
 function isMenuLinkOrder(o) {
   return o?.table_code_snapshot === 'MENU' && !o?.table_id;
 }
 function orderPlaceLabel(o) {
   if (isMenuLinkOrder(o)) {
-    const name = o.table_name_snapshot || 'QR du menu';
-    return o.order_type === 'dine_in' && o.customer_name ? `${name} · ${o.customer_name}` : name;
+    let base;
+    if (o.order_type === 'dine_in') {
+      const seat = /^Sur place : (.+)$/.exec(String(o.table_name_snapshot || ''))?.[1]?.trim();
+      base = seat ? `Sur place : ${seat}` : 'Sur place';
+    } else {
+      base = 'À emporter';
+    }
+    const name = String(o.customer_name || '').trim();
+    return name ? `${base} · ${name}` : base;
   }
   return `${o.table_name_snapshot} (${o.table_code_snapshot})`;
 }
-/** Ligne des tickets imprimés : « Table : … », ou pour le QR du menu « Sur place : … » / « QR du menu ». */
+/** Ligne des tickets imprimés : « Table : … », ou pour le QR du menu « À emporter · … » / « Sur place … ». */
 function orderPlaceTicketLine(o) {
   return isMenuLinkOrder(o) ? orderPlaceLabel(o) : `Table : ${orderPlaceLabel(o)}`;
 }

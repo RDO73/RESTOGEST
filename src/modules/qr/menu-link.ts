@@ -28,6 +28,29 @@ export function menuOrderName(orderType: string, seatLocation?: string | null): 
   return seat ? `Sur place : ${seat}` : 'Sur place (place non précisée)';
 }
 
+/**
+ * Textes du menu ouvert par le lien du menu (affiche, flyer, WhatsApp, Facebook) : le client n'est pas
+ * à une table. Les textes par défaut parlent de « votre table » ; avec le lien du menu, on dit
+ * « votre téléphone ». Un texte écrit par le restaurant lui-même n'est jamais changé.
+ */
+export const MENU_LINK_TAGLINE = 'Commandez directement depuis votre téléphone';
+export const MENU_LINK_WELCOME = 'Bienvenue ! Choisissez vos plats et commandez directement depuis votre téléphone.';
+const DEFAULT_TABLE_TAGLINES = new Set(['Commandez directement depuis votre table', 'Commandez depuis votre table']);
+const DEFAULT_TABLE_WELCOMES = new Set([
+  'Bienvenue ! Scannez, personnalisez et commandez directement depuis votre table.',
+  'Bienvenue ! Sélectionnez vos plats, boissons ou pâtisseries et envoyez votre commande en un clic.',
+]);
+const isDefaultText = (value: string | null | undefined, defaults: Set<string>) => {
+  const v = String(value ?? '').replace(/\s+/g, ' ').trim();
+  return v === '' || defaults.has(v);
+};
+export function menuLinkTagline(tagline: string | null | undefined): string {
+  return isDefaultText(tagline, DEFAULT_TABLE_TAGLINES) ? MENU_LINK_TAGLINE : String(tagline);
+}
+export function menuLinkWelcome(welcome: string | null | undefined): string {
+  return isDefaultText(welcome, DEFAULT_TABLE_WELCOMES) ? MENU_LINK_WELCOME : String(welcome);
+}
+
 /** Place du client pour la caisse : « Sur place : terrasse » → « terrasse » ; sinon chaîne vide. */
 export function menuSeatOf(orderName: string | null | undefined): string {
   const m = /^Sur place : (.+)$/.exec(String(orderName || ''));
