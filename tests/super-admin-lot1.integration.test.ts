@@ -543,8 +543,9 @@ describe('ADM-GARDE — refus par défaut', () => {
     // 40 au lot 1 ; lot 2 : 4 retirées (/users, /users/:id/status, /audit-logs, /establishments/:id), 11 ajoutées ;
     // lot C : 1 ajoutée (/clients/:companyId/country-unlock) ; lot 2 (suite), livraison 1 : 2 retirées
     // (/alerts et la liste /establishments, remplacées par l'Accueil et /clients) ; livraison 2 : 1 ajoutée
-    // (/payments/:id/review, fenêtre de comparaison en lecture seule)
-    expect(routes.length).toBe(47);
+    // (/payments/:id/review, fenêtre de comparaison en lecture seule) ; livraison 3 : 2 ajoutées
+    // (/clients/test-lookalikes en lecture seule, /clients/:companyId/test-mark)
+    expect(routes.length).toBe(49);
     const partial: string[] = [];
     for (const r of routes) {
       expect(r.guardTags, r.id).toHaveLength(1);

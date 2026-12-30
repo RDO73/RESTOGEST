@@ -7,11 +7,14 @@ import { applyAdminSubscriptionChange } from '../subscriptions/subscriptions.rou
 import { setEstablishmentActive } from './super-admin.router.js';
 import { COUNTRY_UNLOCK_ACTION, readCountryLock } from '../shared/country-lock.js';
 import { REJECT_REASONS, loadPaymentReview } from '../../admin/payment-review.js';
+import { writeAdminAudit } from '../../admin/audit.js';
+import { TEST_MARKED_ACTION, TEST_UNMARKED_ACTION, readTestMark } from '../../admin/test-accounts.js';
 import {
   CLIENT_CATEGORIES,
   DEMO_TENANT_ID,
   PLATFORM_ID,
   loadClientSheet,
+  loadClientTestLookalikes,
   loadDashboard,
   loadPendingPayments,
   searchClients,
@@ -109,6 +112,7 @@ const searchSchema = z.object({
   status: z.enum(CLIENT_CATEGORIES).optional().or(z.literal('').transform(() => undefined)),
   country: z.enum(['SN', 'GN']).optional().or(z.literal('').transform(() => undefined)),
   plan: z.enum(['ESSENTIEL', 'PRO', 'ENTREPRISE']).optional().or(z.literal('').transform(() => undefined)),
+  tests: z.enum(['show', 'hide']).optional().or(z.literal('').transform(() => undefined)),
   page: z.coerce.number().int().min(1).max(10_000).optional(),
 });
 
@@ -120,12 +124,29 @@ pilotageRouter.get('/clients', adminGuard({ access: 'session', perm: 'clients:re
       status: typeof req.query.status === 'string' ? req.query.status : undefined,
       country: typeof req.query.country === 'string' ? req.query.country.toUpperCase() : undefined,
       plan: typeof req.query.plan === 'string' ? req.query.plan.toUpperCase() : undefined,
+      tests: typeof req.query.tests === 'string' ? req.query.tests.toLowerCase() : undefined,
       page: typeof req.query.page === 'string' ? req.query.page : undefined,
     });
     const client = await adminPool.connect();
     try {
-      const data = await searchClients(client, { q: p.q, status: p.status || null, country: p.country || null, plan: p.plan || null, page: p.page });
+      const data = await searchClients(client, { q: p.q, status: p.status || null, country: p.country || null, plan: p.plan || null, tests: p.tests || null, page: p.page });
       res.json({ success: true, data });
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Livraison 3 : PROPOSITION de comptes qui ressemblent à des tests (nom, adresse réservée). Rien n'est marqué :
+// l'administrateur marque chaque compte lui-même. Déclarée avant /clients/:companyId.
+pilotageRouter.get('/clients/test-lookalikes', adminGuard({ access: 'session', perm: 'clients:suspend' }), async (_req, res, next) => {
+  try {
+    await ensureDatabaseReady();
+    const client = await adminPool.connect();
+    try {
+      res.json({ success: true, data: await loadClientTestLookalikes(client) });
     } finally {
       client.release();
     }
@@ -395,6 +416,84 @@ pilotageRouter.post('/clients/:companyId/country-unlock', actionRule('client.cou
     next(err);
   }
 });
+
+// --------------------------------------------------------------------------- livraison 3 : marque « compte de test »
+/**
+ * Marquer ou retirer la marque « compte de test ». Confirmation demandée par l'écran ; pas de code (la marque
+ * ne touche ni l'abonnement ni le restaurant, seulement les chiffres de l'administration). La ligne du journal
+ * administrateur EST la marque : elle est écrite ici, dans la transaction, sous verrou (pas par le journal
+ * automatique, qui pourrait échouer sans bloquer la réponse). Rien n'est écrit dans le journal du restaurant :
+ * il ne voit aucune différence.
+ */
+pilotageRouter.post(
+  '/clients/:companyId/test-mark',
+  adminGuard({ access: 'session', perm: 'clients:suspend', targetType: 'company', targetParam: 'companyId' }),
+  async (req, res, next) => {
+    try {
+      await ensureDatabaseReady();
+      if (req.admin) req.admin.skipAutoJournal = true;
+      const companyId = uuid.parse(req.params.companyId);
+      const { marked } = z.object({ marked: z.boolean() }).strict().parse(req.body || {});
+      if (!isClientTarget(companyId)) {
+        sendError(res, 400, 'INVALID_TARGET', 'Ce compte n’est pas un client.');
+        return;
+      }
+      const client = await adminPool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`myrestogest:test-mark:${companyId}`]);
+        const cur = await client.query(`SELECT name FROM public.companies WHERE id = $1`, [companyId]);
+        if (cur.rows.length === 0) {
+          await client.query('ROLLBACK');
+          sendError(res, 404, 'CLIENT_NOT_FOUND', 'Client introuvable.');
+          return;
+        }
+        const before = await readTestMark(client, companyId);
+        if (before.marked === marked) {
+          await client.query('ROLLBACK');
+          sendError(
+            res,
+            409,
+            marked ? 'ALREADY_TEST_ACCOUNT' : 'NOT_A_TEST_ACCOUNT',
+            marked ? 'Ce compte est déjà marqué comme compte de test.' : 'Ce compte n’est pas marqué comme compte de test.'
+          );
+          return;
+        }
+        const ctx = req.admin!;
+        await writeAdminAudit(
+          {
+            adminUserId: ctx.session.admin.id,
+            sessionId: ctx.session.sessionId,
+            action: marked ? TEST_MARKED_ACTION : TEST_UNMARKED_ACTION,
+            targetType: 'company',
+            targetId: companyId,
+            companyId,
+            success: true,
+            stepUp: null,
+            details: {
+              route: `POST ${req.baseUrl}/clients/:companyId/test-mark`,
+              companyName: String(cur.rows[0].name || ''),
+              before: { testAccount: before.marked },
+              after: { testAccount: marked },
+            },
+            ip: ctx.origin.ip,
+            userAgentShort: ctx.origin.userAgentShort,
+          },
+          client
+        );
+        await client.query('COMMIT');
+        res.json({ success: true, data: { companyId, testAccount: marked } });
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw err;
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 // --------------------------------------------------------------------------- notes internes (vous seul)
 pilotageRouter.post(

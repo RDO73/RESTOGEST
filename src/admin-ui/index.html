@@ -111,6 +111,26 @@
       font-size: 13px; font-weight: 700; white-space: nowrap;
     }
     .pa-shell textarea, .pa-modal-card textarea { font: inherit; font-size: 15px; width: 100%; }
+    /* Lot 2 (suite), livraison 3 : compte marqué « test » par l'administrateur (badge gris) */
+    .pa-test-badge {
+      display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; white-space: nowrap;
+      background: rgba(148, 163, 184, 0.22); color: var(--text-muted); border: 1px solid rgba(148, 163, 184, 0.45);
+      font-size: 12px; font-weight: 700; letter-spacing: .02em; vertical-align: middle;
+    }
+    .pa-test-box { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .pa-test-box .btn { min-height: 44px; }
+    .pa-card-item.pa-lookalike { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .pa-lookalike .btn { min-height: 44px; }
+    /* Livraison 4 : joindre le propriétaire tout de suite (en haut de la fiche), 44 px au moins */
+    .pa-contact { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+    .pa-contact .btn { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; text-decoration: none; }
+    .pa-contact .btn[aria-disabled="true"] { opacity: .45; pointer-events: none; filter: grayscale(1); }
+    .pa-contact-note { grid-column: 1 / -1; font-size: 13px; color: var(--text-muted); }
+    .pa-btn-whatsapp { background: #16a34a; border-color: #16a34a; color: #fff; }
+    .pa-kv { display: grid; grid-template-columns: minmax(110px, 38%) 1fr; gap: 4px 10px; font-size: 14px; }
+    .pa-kv dt { color: var(--text-muted); }
+    .pa-kv dd { margin: 0; overflow-wrap: anywhere; }
+    .pa-days { display: inline-flex; padding: 2px 10px; border-radius: 999px; font-weight: 700; font-size: 13px; white-space: nowrap; }
     .pa-bottomnav { display: none; }
     .pa-main { display: flex; flex-direction: column; gap: 16px; }
     .pa-section-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
@@ -127,14 +147,15 @@
     .pa-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
     .pa-amount { font-family: ui-monospace, Consolas, monospace; font-weight: 700; font-size: 16px; white-space: nowrap; }
     .pa-meta { font-size: 13px; color: var(--text-muted); }
+    .pa-phone-inline { white-space: nowrap; }
     .pa-actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .pa-link { background: none; border: 0; padding: 0; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
     .pa-clickable { cursor: pointer; text-align: left; width: 100%; color: inherit; font: inherit; }
     .pa-clickable:hover { border-color: var(--primary); }
-    .pa-filters { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 8px; }
+    .pa-filters { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr 1fr; gap: 8px; }
     .pa-filters input, .pa-filters select { min-height: 44px; width: 100%; }
     .pa-pager { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; }
-    .pa-quota { display: grid; grid-template-columns: 110px 1fr auto; gap: 8px; align-items: center; font-size: 14px; padding: 3px 0; }
+    .pa-quota { display: grid; grid-template-columns: 120px 1fr auto; gap: 8px; align-items: center; font-size: 14px; padding: 3px 0; }
     .pa-bar { height: 8px; border-radius: 999px; background: rgba(148, 163, 184, 0.25); overflow: hidden; }
     .pa-bar > span { display: block; height: 100%; background: var(--primary); }
     .pa-bar.full > span { background: #f59e0b; }
