@@ -96,6 +96,9 @@ function methodLabel(m) {
   const v = String(m || '').toLowerCase();
   if (v.includes('wave')) return '🌊 Wave';
   if (v.includes('orange')) return '🟠 Orange Money';
+  if (v.includes('free')) return '📱 Free Money';
+  if (v.includes('mtn') || v.includes('momo')) return '📱 MTN MoMo';
+  if (v.includes('transfer') || v.includes('virement')) return '🏦 Virement';
   if (v.includes('card') || v.includes('carte') || v.includes('uba')) return '💳 Carte';
   if (v.includes('cash') || v.includes('espece')) return '💵 Espèces';
   return `💳 ${m || 'Autre'}`;
@@ -1007,6 +1010,40 @@ function quotaRow(label, q) {
   return `<div class="pa-quota"><span>${esc(label)}</span><span class="pa-bar ${q.used >= q.max ? 'full' : ''}"><span style="width:${pct}%"></span></span><strong>${q.used} / ${q.max}</strong></div>`;
 }
 
+/**
+ * Livraison 4 : jours restants avec la même couleur d'alerte qu'ailleurs : orange (comme « Essai gratuit » et
+ * « Paiement en vérification ») quand la fin arrive dans 7 jours ou moins (seuil des « Essais qui expirent »),
+ * rouge quand l'échéance est passée.
+ */
+function daysLeftPill(sub) {
+  if (!sub.endsAt) return '<span class="pa-meta">inconnue</span>';
+  const n = Number(sub.daysLeft) || 0;
+  const cls = n <= 0 ? 'status-closed' : n <= 7 ? 'status-pending' : 'status-open';
+  const text = n <= 0 ? 'échue' : n === 1 ? '1 jour' : `${n} jours`;
+  return `<span class="status-pill ${cls}" data-pa-days-left="${n}">${esc(text)}</span>`;
+}
+
+/** Livraison 4 : boutons WhatsApp et Appeler en haut de la fiche (grisés sans numéro utilisable). */
+function contactBlock(d) {
+  const c = d.owner.contact || { status: 'missing' };
+  if (c.status === 'ok') {
+    return `<div class="pa-contact" data-pa-contact="ok">
+        <a class="btn pa-btn-whatsapp" href="${esc(c.whatsappUrl)}" target="_blank" rel="noopener noreferrer" data-pa-whatsapp>
+          <span aria-hidden="true">💬</span> WhatsApp</a>
+        <a class="btn btn-outline" href="${esc(c.telUrl)}" data-pa-call><span aria-hidden="true">📞</span> Appeler</a>
+        <div class="pa-contact-note"><strong class="mono" data-pa-phone>${esc(c.phone)}</strong> · message prêt, modifiable avant l’envoi : « ${esc(c.message)} »</div>
+      </div>`;
+  }
+  const note = c.status === 'invalid'
+    ? `Numéro à vérifier : <span class="mono">${esc(c.raw || '')}</span> ne correspond pas à un numéro ${esc(d.establishment.countryCode === 'GN' ? 'guinéen (+224)' : 'sénégalais (+221)')}.`
+    : 'Numéro non renseigné';
+  return `<div class="pa-contact" data-pa-contact="${esc(c.status)}">
+      <button type="button" class="btn pa-btn-whatsapp" disabled aria-disabled="true" title="${esc(c.status === 'invalid' ? 'Numéro à vérifier' : 'Numéro non renseigné')}" data-pa-whatsapp><span aria-hidden="true">💬</span> WhatsApp</button>
+      <button type="button" class="btn btn-outline" disabled aria-disabled="true" title="${esc(c.status === 'invalid' ? 'Numéro à vérifier' : 'Numéro non renseigné')}" data-pa-call><span aria-hidden="true">📞</span> Appeler</button>
+      <div class="pa-contact-note" data-pa-no-phone>${note}</div>
+    </div>`;
+}
+
 function renderSheet(root, d) {
   const e = d.establishment;
   const sub = d.subscription;
@@ -1014,11 +1051,9 @@ function renderSheet(root, d) {
   const isSecondary = Boolean(e.parentCompanyId);
   const canExtendTrial = sub.rawStatus === 'trial' || sub.category === 'expired';
   const canOffer = sub.category === 'active';
+  const isTrial = sub.rawStatus === 'trial';
   const tm = d.testMark || { marked: false };
-  // « (J-21) » ne se coupe jamais au trait d'union
-  const endLabel = sub.endsAt
-    ? `échéance ${esc(fmtDay(sub.endsAt))} <span style="white-space:nowrap;">${sub.daysLeft > 0 ? `(J-${sub.daysLeft})` : '(échue)'}</span>`
-    : 'échéance inconnue';
+  const contact = d.owner.contact || {};
 
   root.innerHTML = `
     <section class="card">
@@ -1027,26 +1062,48 @@ function renderSheet(root, d) {
         <h2 style="margin:0;font-size:20px;overflow-wrap:anywhere;">${esc(e.name)}${testBadge(tm.marked)}</h2>
         ${categoryPill(sub.category)}
       </div>
-      <div class="pa-meta" style="margin-top:4px;">${flag(e.countryCode)} ${countryName(e.countryCode)} · ${esc(e.businessType || 'restaurant')} · ${esc(currencyLabel(e.currency))} · inscrit le ${esc(fmtDay(e.createdAt))}</div>
-      <div style="margin-top:6px;font-weight:600;">${sub.rawStatus === 'trial' ? 'Essai' : 'Formule'} ${esc(planLabel(sub.planCode))} ${esc(periodLabel(sub.billingPeriod))} · ${endLabel}</div>
+      <div class="pa-meta" style="margin-top:4px;">${flag(e.countryCode)} ${countryName(e.countryCode)} · ${esc(d.owner.name || 'propriétaire inconnu')}</div>
+      ${contactBlock(d)}
       ${isSecondary ? `<div class="pa-notice" style="margin-top:10px;">Site rattaché à un autre établissement : l’abonnement se gère sur l’<button type="button" class="pa-link" data-pa-open-client="${esc(e.parentCompanyId)}">établissement principal</button>.</div>` : ''}
     </section>
 
     <div class="pa-two">
       <div class="pa-main">
-        <section class="card">
+        <section class="card" data-pa-sheet="owner">
           <div class="pa-section-title"><h3>Propriétaire</h3></div>
-          <div style="overflow-wrap:anywhere;"><strong>${esc(d.owner.name || '—')}</strong></div>
-          <div class="pa-meta">${esc([d.owner.email, e.phone].filter(Boolean).join(' · ') || '—')}</div>
-          <div class="pa-meta">Dernière connexion : ${esc(d.owner.lastLoginAt ? fmtDate(d.owner.lastLoginAt) : 'jamais')}</div>
+          <dl class="pa-kv">
+            <dt>Nom</dt><dd><strong>${esc(d.owner.name || '—')}</strong></dd>
+            <dt>E-mail</dt><dd>${esc(d.owner.email || '—')}</dd>
+            <dt>Téléphone</dt><dd${contact.status === 'missing' ? '' : ' class="mono"'}>${esc(contact.status === 'ok' ? contact.phone : contact.status === 'invalid' ? `${contact.raw} (à vérifier)` : 'Numéro non renseigné')}</dd>
+            <dt>Dernière connexion</dt><dd>${esc(d.owner.lastLoginAt ? fmtDate(d.owner.lastLoginAt) : 'jamais')}</dd>
+          </dl>
         </section>
 
-        <section class="card">
-          <div class="pa-section-title"><h3>Quotas utilisés</h3></div>
-          ${quotaRow('Utilisateurs', d.usage.users)}
+        <section class="card" data-pa-sheet="restaurant">
+          <div class="pa-section-title"><h3>Restaurant</h3></div>
+          <dl class="pa-kv">
+            <dt>Pays</dt><dd>${flag(e.countryCode)} ${esc(countryName(e.countryCode))}</dd>
+            <dt>Monnaie</dt><dd>${esc(currencyLabel(e.currency))}</dd>
+            <dt>Inscription</dt><dd>${esc(fmtDay(e.createdAt))}</dd>
+            <dt>Activité</dt><dd>${esc(e.businessType || 'restaurant')}</dd>
+          </dl>
+        </section>
+
+        <section class="card" data-pa-sheet="subscription">
+          <div class="pa-section-title"><h3>Abonnement</h3>${categoryPill(sub.category)}</div>
+          <dl class="pa-kv">
+            <dt>Formule</dt><dd><strong>${isTrial ? 'Essai' : 'Formule'} ${esc(planLabel(sub.planCode))}</strong> ${esc(periodLabel(sub.billingPeriod))}</dd>
+            <dt>Date de fin</dt><dd>${esc(sub.endsAt ? fmtDay(sub.endsAt) : 'inconnue')}</dd>
+            <dt>Jours restants</dt><dd>${daysLeftPill(sub)} <span class="pa-meta">(${isTrial ? 'essai' : 'payé'})</span></dd>
+          </dl>
+        </section>
+
+        <section class="card" data-pa-sheet="quotas">
+          <div class="pa-section-title"><h3>Quotas utilisés</h3><span class="pa-meta">par rapport à la formule</span></div>
+          ${quotaRow('Comptes', d.usage.users)}
           ${quotaRow('Tables', d.usage.tables)}
           ${quotaRow('Produits', d.usage.products)}
-          ${quotaRow('Sites', d.usage.sites)}
+          ${quotaRow('Établissements', d.usage.sites)}
           <div class="pa-meta" style="margin-top:6px;">Équipe : ${d.team.activeAccounts} compte${d.team.activeAccounts > 1 ? 's' : ''} actif${d.team.activeAccounts > 1 ? 's' : ''}${d.team.inactiveAccounts ? ` (${d.team.inactiveAccounts} inactif${d.team.inactiveAccounts > 1 ? 's' : ''})` : ''}</div>
           ${d.secondarySites.length ? `<div class="pa-meta" style="margin-top:6px;">Sites rattachés : ${d.secondarySites.map((s) => `<button type="button" class="pa-link" data-pa-open-client="${esc(s.companyId)}">${esc(s.name)}</button>${s.isActive ? '' : ' (désactivé)'}`).join(', ')}</div>` : ''}
         </section>
@@ -1084,16 +1141,16 @@ function renderSheet(root, d) {
       </div>
 
       <div class="pa-main">
-        <section class="card">
+        <section class="card" data-pa-sheet="payments">
           <div class="pa-section-title"><h3>Paiements</h3></div>
           <div class="pa-list">
             ${d.payments.length
               ? d.payments
                 .map(
-                  (p) => `<div class="pa-card-item">
+                  (p) => `<div class="pa-card-item" data-pa-payment-status="${esc(p.status)}">
                     <div class="pa-row"><span>${esc(fmtDay(p.createdAt))} · ${esc(methodLabel(p.paymentMethod))}</span>${txPill(p.status)}</div>
-                    <div class="pa-row"><span class="pa-meta">${esc(planLabel(p.planCode))} ${esc(periodLabel(p.billingPeriod))} · ${esc(p.clientReference || p.transactionRef)}</span><span class="pa-amount">${p.amount === null ? '' : esc(fmtMoney(p.amount, p.currency))}</span></div>
-                    ${p.failureReason ? `<div class="pa-meta">Motif : ${esc(p.failureReason)}</div>` : ''}
+                    <div class="pa-row"><span class="pa-meta">${esc(planLabel(p.planCode))} ${esc(periodLabel(p.billingPeriod))} · Réf. <span class="mono">${esc(p.clientReference || p.transactionRef)}</span></span><span class="pa-amount">${p.amount === null ? '' : esc(fmtMoney(p.amount, p.currency))}</span></div>
+                    ${p.failureReason ? `<div class="pa-meta">Motif du refus : ${esc(p.failureReason)}</div>` : ''}
                   </div>`
                 )
                 .join('')

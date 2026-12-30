@@ -14,6 +14,7 @@ import { AdminTestSession, adminTestSession, freshCode } from './helpers/admin-s
  * - CT-PAIEMENT : un paiement d'un compte marqué reste « À valider » (badge) sans retard, sans e-mail de 8 h,
  *   sans e-mail de refus.
  * - CT-RESTAURANT : le restaurant marqué ne voit aucune différence.
+ * - FC-CONTACT / FC-FICHE : fiche client sur une page, liens WhatsApp et appel au format international du pays.
  * Aucun e-mail réel : NODE_ENV=test, boîtes d'envoi en mémoire.
  */
 
@@ -335,5 +336,59 @@ describe('CT-RESTAURANT — le restaurant marqué ne voit aucune différence', (
       'modules/admin/pilotage.router.ts',
       'modules/admin/pilotage.service.ts',
     ]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+describe('FC-CONTACT — WhatsApp et appel au format international du pays du restaurant', () => {
+  it('règle : +221 au Sénégal, +224 en Guinée, message déjà écrit avec le prénom ; sans numéro ou numéro d’un autre pays : aucun lien', async () => {
+    const { ownerContact } = await import('../src/modules/admin/pilotage.service.js');
+    const sn = ownerContact('+221 77 123 45 67', 'SN', 'Awa Ndiaye');
+    expect(sn).toMatchObject({ status: 'ok', phone: '+221 77 123 45 67', telUrl: 'tel:+221771234567', message: "Bonjour Awa, c'est l'équipe MyRestoGest." });
+    expect(sn.whatsappUrl).toBe(`https://wa.me/221771234567?text=${encodeURIComponent("Bonjour Awa, c'est l'équipe MyRestoGest.")}`);
+    const gn = ownerContact('622123456', 'GN', 'Mariama Camara');
+    expect(gn).toMatchObject({ status: 'ok', phone: '+224 622 12 34 56', telUrl: 'tel:+224622123456' });
+    expect(gn.whatsappUrl).toMatch(/^https:\/\/wa\.me\/224622123456\?text=Bonjour%20Mariama%2C%20/);
+    expect(ownerContact('00221771234567', 'SN', 'Awa').telUrl).toBe('tel:+221771234567');
+    expect(ownerContact('', 'SN', 'Awa')).toMatchObject({ status: 'missing', whatsappUrl: null, telUrl: null });
+    expect(ownerContact(null, 'GN', null)).toMatchObject({ status: 'missing', message: "Bonjour, c'est l'équipe MyRestoGest." });
+    expect(ownerContact('+224 622 12 34 56', 'SN', 'Fatou')).toMatchObject({ status: 'invalid', whatsappUrl: null, telUrl: null });
+  });
+
+  it('fiches : Chez Awa (+221), Le Baobab de Kaloum (+224), sans numéro, numéro d’un autre pays', async () => {
+    const sheet = async (r: Resto) => (await owner.api(`/api/admin/clients/${r.companyId}`)).body.data;
+    const awa = await sheet(R.awa);
+    expect(awa.owner.contact).toMatchObject({ status: 'ok', phone: '+221 77 123 45 67', telUrl: 'tel:+221771234567' });
+    expect(awa.owner.contact.whatsappUrl).toContain('https://wa.me/221771234567?text=Bonjour%20Awa');
+    const baobab = await sheet(R.baobab);
+    expect(baobab.owner.contact).toMatchObject({ status: 'ok', phone: '+224 622 12 34 56', telUrl: 'tel:+224622123456' });
+    expect(baobab.owner.contact.whatsappUrl).toContain('https://wa.me/224622123456?text=Bonjour%20Mariama');
+    expect((await sheet(R.audit)).owner.contact).toMatchObject({ status: 'missing', phone: null, whatsappUrl: null, telUrl: null });
+    expect((await sheet(R.wrongPhone)).owner.contact).toMatchObject({ status: 'invalid', whatsappUrl: null, telUrl: null });
+  });
+});
+
+describe('FC-FICHE — tout sur une page', () => {
+  it('propriétaire, restaurant, abonnement, paiements (date, montant, moyen, référence, statut, motif), quotas, notes, marque', async () => {
+    const d = (await owner.api(`/api/admin/clients/${R.leTest.companyId}`)).body.data;
+    expect(d.owner).toMatchObject({ name: 'Ibrahima Fall', email: R.leTest.email });
+    expect(d.establishment).toMatchObject({ name: 'Le Test', countryCode: 'SN', currency: 'XOF' });
+    expect(d.establishment.createdAt).toBeTruthy();
+    expect(d.subscription).toHaveProperty('planCode');
+    expect(d.subscription).toHaveProperty('endsAt');
+    expect(typeof d.subscription.daysLeft).toBe('number');
+    const refused = d.payments.find((p: any) => p.status === 'failed');
+    expect(refused).toMatchObject({ paymentMethod: 'wave', clientReference: 'WAVE-LETEST-1', failureReason: 'Paiement non reçu', currency: 'XOF' });
+    expect(refused.amount).toBeGreaterThan(0);
+    expect(refused.createdAt).toBeTruthy();
+    for (const k of ['users', 'tables', 'products', 'sites']) {
+      expect(d.usage[k], k).toHaveProperty('used');
+      expect(d.usage[k], k).toHaveProperty('max');
+    }
+    expect(d.notes).toMatchObject({ items: [], hiddenCount: 0 });
+    expect(d.testMark).toMatchObject({ marked: false });
+    const gn = (await owner.api(`/api/admin/clients/${R.demoGrill.companyId}`)).body.data;
+    expect(gn.establishment).toMatchObject({ countryCode: 'GN', currency: 'GNF' });
+    expect(gn.payments.every((p: any) => p.currency === 'GNF')).toBe(true);
   });
 });

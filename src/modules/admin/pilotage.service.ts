@@ -2,6 +2,7 @@ import type { IDbClient } from '../../db/pool.js';
 import { DEMO_TENANT_ID } from '../../db/demo-seed.js';
 import { PLAN_QUOTA_DEFAULTS } from '../subscriptions/subscription-guard.service.js';
 import { readCountryLock } from '../shared/country-lock.js';
+import { PHONE_RULES, formatPhone, nationalDigits } from '../shared/country-phone.js';
 import { MARKED_TEST_IDS_SQL, loadTestLookalikes, readTestMark } from '../../admin/test-accounts.js';
 
 /**
@@ -359,6 +360,36 @@ export async function loadClientTestLookalikes(db: IDbClient) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Livraison 4 : joindre le propriétaire (WhatsApp, appel)
+// ---------------------------------------------------------------------------------------------
+export type OwnerContactStatus = 'ok' | 'missing' | 'invalid';
+
+/**
+ * Numéro du restaurant au format international du PAYS DU RESTAURANT (+221 Sénégal, +224 Guinée), lien
+ * WhatsApp avec un message déjà écrit (modifiable avant l'envoi) et lien d'appel. Sans numéro, ou avec un
+ * numéro qui ne correspond pas au pays : aucun lien (boutons grisés).
+ */
+export function ownerContact(rawPhone: unknown, countryCode: unknown, ownerName: unknown) {
+  const raw = String(rawPhone || '').trim();
+  const firstName = String(ownerName || '').trim().split(/\s+/)[0] || '';
+  const message = `Bonjour${firstName ? ` ${firstName}` : ''}, c'est l'équipe MyRestoGest.`;
+  const none = { phone: null as string | null, whatsappUrl: null as string | null, telUrl: null as string | null };
+  if (!raw) return { status: 'missing' as OwnerContactStatus, raw: null as string | null, message, ...none };
+  const rule = PHONE_RULES[String(countryCode || 'SN').toUpperCase()];
+  const national = rule ? nationalDigits(raw, rule) : null;
+  if (!rule || !national) return { status: 'invalid' as OwnerContactStatus, raw, message, ...none };
+  const digits = `${rule.dial}${national}`;
+  return {
+    status: 'ok' as OwnerContactStatus,
+    raw,
+    message,
+    phone: formatPhone(national, rule),
+    whatsappUrl: `https://wa.me/${digits}?text=${encodeURIComponent(message)}`,
+    telUrl: `tel:+${digits}`,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Fiche client
 // ---------------------------------------------------------------------------------------------
 export async function loadClientSheet(db: IDbClient, companyId: string, opts: { withNotes: boolean; withAmounts: boolean }) {
@@ -412,7 +443,7 @@ export async function loadClientSheet(db: IDbClient, companyId: string, opts: { 
       )
       : { rows: [] as any[] },
     await db.query(
-      `SELECT id, transaction_ref, manual_reference, payment_method, plan_code, billing_period, gross_amount, currency,
+      `SELECT id, transaction_ref, manual_reference, provider_transaction_id, payment_method, plan_code, billing_period, gross_amount, currency,
               status, failure_reason, created_at, confirmed_at, refunded_at
        FROM public.saas_subscription_transactions
        WHERE company_id = $1
@@ -472,6 +503,7 @@ export async function loadClientSheet(db: IDbClient, companyId: string, opts: { 
       name: b.owner_name || null,
       email: b.owner_email || null,
       lastLoginAt: lastLoginRes.rows[0]?.last_login || null,
+      contact: ownerContact(b.phone, b.country_code, b.owner_name),
     },
     testMark,
     subscription: {
@@ -500,7 +532,7 @@ export async function loadClientSheet(db: IDbClient, companyId: string, opts: { 
     payments: txRes.rows.map((r: any) => ({
       id: r.id,
       transactionRef: r.transaction_ref,
-      clientReference: r.manual_reference || null,
+      clientReference: r.manual_reference || r.provider_transaction_id || null,
       paymentMethod: r.payment_method,
       planCode: r.plan_code,
       billingPeriod: r.billing_period,
