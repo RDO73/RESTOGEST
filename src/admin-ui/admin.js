@@ -758,7 +758,7 @@ async function runSearch() {
           .map(
             (c) => `<button type="button" class="pa-card-item pa-clickable" data-pa-open-client="${esc(c.companyId)}">
               <div class="pa-row"><strong>${esc(c.name)} ${flag(c.countryCode)}${testBadge(c.isTest)}</strong>${categoryPill(c.category)}</div>
-              <div class="pa-meta">${esc([c.ownerName, c.ownerEmail, c.phone].filter(Boolean).join(' · ') || '—')}</div>
+              <div class="pa-meta">${esc([c.ownerName, c.ownerEmail].filter(Boolean).join(' · ') || (c.phone ? '' : '—'))}${c.phone ? `${c.ownerName || c.ownerEmail ? ' · ' : ''}<span class="pa-phone-inline">${esc(c.phone)}</span>` : ''}</div>
               <div class="pa-meta">${esc(planLabel(c.planCode))} · échéance ${esc(fmtDay(c.endsAt))} · inscrit le ${esc(fmtDay(c.createdAt))}${c.pendingPayments ? ` · <strong>⏳ ${c.pendingPayments} paiement${c.pendingPayments > 1 ? 's' : ''} à valider</strong>` : ''}</div>
             </button>`
           )
