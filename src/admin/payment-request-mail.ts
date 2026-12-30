@@ -2,6 +2,7 @@ import { adminPool } from '../db/pool.js';
 import { formatMoneyText } from '../modules/shared/money.js';
 import { adminBaseUrl } from './config.js';
 import { writeAdminAuditSafe } from './audit.js';
+import { isMarkedTestAccount } from './test-accounts.js';
 
 /**
  * Lot C : e-mail aux administrateurs qui valident les paiements (rôles owner et accounting) à chaque
@@ -10,6 +11,8 @@ import { writeAdminAuditSafe } from './audit.js';
  * payeur : établissement, pays, formule, montant, moyen de paiement, référence et lien vers « À valider ».
  * - En test (NODE_ENV=test) : aucun envoi réel, les e-mails vont dans paymentRequestOutbox.
  * - Adresses réservées (.invalid, .example, .test) : jamais envoyées.
+ * - Compte marqué « test » par l'administrateur : aucun e-mail (le paiement reste dans « À valider »,
+ *   avec le badge « Test »). Seule la marque compte, jamais le nom : « Le Test » reçoit son e-mail.
  * Un échec d'envoi ne bloque jamais la demande du client ; il est journalisé.
  */
 export interface PaymentRequestMail {
@@ -125,6 +128,7 @@ export async function deliverAdminMail(mail: PaymentRequestMail, kind: string): 
 export async function notifyPaymentRequest(companyId: string, tx: Record<string, any> | null | undefined): Promise<void> {
   if (!tx) return;
   try {
+    if (await isMarkedTestAccount(adminPool, companyId)) return;
     const company = await adminPool.query(`SELECT name FROM public.companies WHERE id = $1`, [companyId]);
     const companyName = String(company.rows[0]?.name || 'Établissement');
     const admins = await adminPool.query(

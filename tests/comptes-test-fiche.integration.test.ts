@@ -25,6 +25,7 @@ let pool: IDbPool;
 let owner: AdminTestSession;
 let rejectionOutbox: Array<{ to: string; subject: string; text: string; html: string }>;
 let reminderOutbox: Array<{ to: string; subject: string; text: string; html: string }>;
+let requestOutbox: Array<{ to: string; subject: string; text: string; html: string }>;
 let runReminder: () => Promise<any>;
 const PASSWORD = 'MotDePasse!2026';
 
@@ -97,16 +98,18 @@ beforeAll(async () => {
   process.env.DATABASE_TYPE = 'embedded';
   tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'restogest-livraisons34-'));
   process.env.PGLITE_DATA_DIR = tempDataDir;
-  const [{ app }, { adminPool }, { applyMigrations }, review, reminder] = await Promise.all([
+  const [{ app }, { adminPool }, { applyMigrations }, review, reminder, requestMail] = await Promise.all([
     import('../src/app.js'),
     import('../src/db/pool.js'),
     import('../src/db/migrate.js'),
     import('../src/admin/payment-review.js'),
     import('../src/admin/pending-payments-reminder.js'),
+    import('../src/admin/payment-request-mail.js'),
   ]);
   pool = adminPool;
   rejectionOutbox = review.rejectionOutbox;
   reminderOutbox = reminder.pendingReminderOutbox;
+  requestOutbox = requestMail.paymentRequestOutbox;
   runReminder = reminder.runPendingPaymentsReminder;
   await applyMigrations(adminPool);
   await new Promise<void>((resolve) => {
@@ -330,6 +333,7 @@ describe('CT-RESTAURANT — le restaurant marqué ne voit aucune différence', (
     // Seulement l'administration (serveur et écran d'administration) : rien côté restaurant
     expect(offenders.sort()).toEqual([
       'admin-ui/admin.js',
+      'admin/payment-request-mail.ts',
       'admin/payment-review.ts',
       'admin/pending-payments-reminder.ts',
       'admin/test-accounts.ts',
@@ -390,5 +394,28 @@ describe('FC-FICHE — tout sur une page', () => {
     const gn = (await owner.api(`/api/admin/clients/${R.demoGrill.companyId}`)).body.data;
     expect(gn.establishment).toMatchObject({ countryCode: 'GN', currency: 'GNF' });
     expect(gn.payments.every((p: any) => p.currency === 'GNF')).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Placé à la fin : « TEST AUDIT » est toujours marqué ; « Démo Grill » a retrouvé son état non marqué.
+describe('CT-DEMANDE — e-mail « paiement à valider » : coupé pour le compte marqué, gardé pour les autres', () => {
+  it('« TEST AUDIT » marqué : aucun e-mail, paiement visible dans « À valider » avec le badge ; « Le Test » et « Démo Grill » non marqués : e-mail envoyé', async () => {
+    requestOutbox.length = 0;
+    const tAudit = await requestPayment(R.audit, 'SN', 'WAVE-AUDIT-DEM-1');
+    expect(requestOutbox).toHaveLength(0);
+    const list = (await owner.api('/api/admin/payments/pending')).body.data;
+    expect(list.find((p: any) => p.id === tAudit)).toMatchObject({ isTest: true, companyName: 'TEST AUDIT Dakar' });
+
+    const tLeTest = await requestPayment(R.leTest, 'SN', 'WAVE-LETEST-DEM-2');
+    const tDemoGrill = await requestPayment(R.demoGrill, 'GN', 'OM-DEMOGRILL-DEM-3');
+    // Un e-mail par administrateur qui valide les paiements (propriétaire et comptabilité)
+    expect([...new Set(requestOutbox.map((m) => m.subject))]).toEqual(['Paiement à valider : Le Test', 'Paiement à valider : Démo Grill']);
+    expect(requestOutbox.some((m) => m.to === owner.admin.email)).toBe(true);
+    expect(requestOutbox.some((m) => /TEST AUDIT/.test(m.subject + m.text))).toBe(false);
+
+    const pending = (await owner.api('/api/admin/payments/pending')).body.data;
+    expect(pending.find((p: any) => p.id === tLeTest)?.isTest).toBe(false);
+    expect(pending.find((p: any) => p.id === tDemoGrill)?.isTest).toBe(false);
   });
 });
