@@ -419,3 +419,30 @@ describe('CT-DEMANDE — e-mail « paiement à valider » : coupé pour le compt
     expect(pending.find((p: any) => p.id === tDemoGrill)?.isTest).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+describe('FC-LISTE — liste Clients : numéro au même format international que la fiche', () => {
+  it('« Le Baobab de Kaloum » : « +224 622 12 34 56 » dans la liste ; Chez Awa en +221 ; le numéro enregistré ne change pas', async () => {
+    const stored = async (id: string) =>
+      (await pool.query(`SELECT whatsapp_phone FROM public.companies WHERE id = $1`, [id])).rows[0].whatsapp_phone;
+    const beforeBaobab = await stored(R.baobab.companyId);
+    const beforeAwa = await stored(R.awa.companyId);
+    const items = (await owner.api('/api/admin/clients?tests=show')).body.data.items;
+    const baobab = items.find((c: any) => c.companyId === R.baobab.companyId);
+    const awa = items.find((c: any) => c.companyId === R.awa.companyId);
+    const sheet = (await owner.api(`/api/admin/clients/${R.baobab.companyId}`)).body.data;
+    expect(baobab.phone).toBe('+224 622 12 34 56');
+    expect(baobab.phone).toBe(sheet.owner.contact.phone);
+    expect(awa.phone).toBe('+221 77 123 45 67');
+    // Un numéro qui ne suit pas la règle du pays reste affiché tel qu'il est enregistré
+    const wrong = items.find((c: any) => c.companyId === R.wrongPhone.companyId);
+    expect(wrong.phone).toBe('+224 622 12 34 56');
+    // Affichage seulement : la base garde le numéro tel qu'il a été saisi
+    expect(await stored(R.baobab.companyId)).toBe(beforeBaobab);
+    expect(await stored(R.awa.companyId)).toBe(beforeAwa);
+    const { displayPhone } = await import('../src/modules/admin/pilotage.service.js');
+    expect(displayPhone('622123456', 'GN')).toBe('+224 622 12 34 56');
+    expect(displayPhone('771234567', 'SN')).toBe('+221 77 123 45 67');
+    expect(displayPhone(null, 'GN')).toBeNull();
+  });
+});

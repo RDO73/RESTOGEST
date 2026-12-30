@@ -342,7 +342,7 @@ export async function searchClients(db: IDbClient, search: ClientSearch) {
       name: r.name,
       countryCode: r.country_code,
       createdAt: r.created_at,
-      phone: r.phone || null,
+      phone: displayPhone(r.phone, r.country_code),
       ownerName: r.owner_name || null,
       ownerEmail: r.owner_email || null,
       planCode: r.plan_code,
@@ -357,6 +357,18 @@ export async function searchClients(db: IDbClient, search: ClientSearch) {
 /** Livraison 3 : proposition de comptes qui ressemblent à des tests (non marqués). Rien n'est marqué ici. */
 export async function loadClientTestLookalikes(db: IDbClient) {
   return loadTestLookalikes(db, PRINCIPAL_WHERE, OWNER_LATERAL);
+}
+
+/**
+ * Affichage seulement : numéro au format international du pays du restaurant (+221 / +224), comme sur la
+ * fiche. Le numéro enregistré n'est jamais modifié ; un numéro qui ne suit pas la règle du pays reste tel quel.
+ */
+export function displayPhone(rawPhone: unknown, countryCode: unknown): string | null {
+  const raw = String(rawPhone || '').trim();
+  if (!raw) return null;
+  const rule = PHONE_RULES[String(countryCode || 'SN').toUpperCase()];
+  const national = rule ? nationalDigits(raw, rule) : null;
+  return rule && national ? formatPhone(national, rule) : raw;
 }
 
 // ---------------------------------------------------------------------------------------------
