@@ -38,7 +38,7 @@ const state = {
   page: 'home',
   dashboard: null,
   pending: [],
-  search: { q: '', status: '', country: '', plan: '', page: 1 },
+  search: { q: '', status: '', country: '', plan: '', tests: 'show', page: 1 },
   results: null,
   sheet: null,
   sheetId: null,
@@ -76,6 +76,8 @@ const ACTION_LABELS = {
   'client.country_unlocked': 'Changement de pays autorisé',
   'client.note_added': 'Note ajoutée',
   'client.note_hidden': 'Note masquée',
+  'client.test_marked': 'Marqué comme compte de test',
+  'client.test_unmarked': 'Marque de test retirée',
   'finance.transaction.confirmed': 'Paiement validé',
   'finance.transaction.rejected': 'Paiement refusé',
   'finance.transaction.refunded': 'Paiement remboursé',
@@ -113,6 +115,9 @@ function categoryPill(cat) {
   const cls = cat === 'active' ? 'status-open' : cat === 'trial' || cat === 'pending_payment' ? 'status-pending' : 'status-closed';
   return `<span class="status-pill ${cls}">${esc(CATEGORY_LABELS[cat] || cat || '—')}</span>`;
 }
+/** Livraison 3 : badge gris des comptes marqués « test » par l'administrateur. */
+const testBadge = (isTest) => (isTest ? ' <span class="pa-test-badge" data-pa-test-badge title="Compte marqué comme compte de test : il n’est pas compté dans l’Accueil">Test</span>' : '');
+
 function txPill(status) {
   const cls = status === 'confirmed' ? 'status-open' : status === 'pending' ? 'status-pending' : 'status-closed';
   return `<span class="status-pill ${cls}">${esc(TX_LABELS[status] || status)}</span>`;
@@ -308,7 +313,7 @@ function paymentCard(p) {
         <span class="pa-amount">${p.amount === null ? '—' : esc(fmtMoney(p.amount, p.currency))}</span>
       </div>
       <div class="pa-row">
-        <button type="button" class="pa-link" data-pa-open-client="${esc(p.companyId)}">${esc(p.companyName)} ${flag(p.countryCode)}</button>
+        <span><button type="button" class="pa-link" data-pa-open-client="${esc(p.companyId)}">${esc(p.companyName)} ${flag(p.countryCode)}</button>${testBadge(p.isTest)}</span>
         <span class="pa-meta">${esc(planLabel(p.planCode))} ${esc(periodLabel(p.billingPeriod))}</span>
       </div>
       <div class="pa-meta">
@@ -641,13 +646,13 @@ async function loadDashboard() {
   wireClientLinks(root);
   root.querySelectorAll('[data-pa-filter]').forEach((b) =>
     b.addEventListener('click', () => {
-      state.search = { q: '', status: b.dataset.paFilter, country: '', plan: '', page: 1 };
+      state.search = { q: '', status: b.dataset.paFilter, country: '', plan: '', tests: 'hide', page: 1 };
       go('clients');
     })
   );
   root.querySelectorAll('[data-pa-country]').forEach((b) =>
     b.addEventListener('click', () => {
-      state.search = { q: '', status: '', country: b.dataset.paCountry, plan: '', page: 1 };
+      state.search = { q: '', status: '', country: b.dataset.paCountry, plan: '', tests: 'hide', page: 1 };
       go('clients');
     })
   );
@@ -681,14 +686,20 @@ async function loadClients() {
             <option value="">Toutes les formules</option>
             ${Object.entries(PLAN_LABELS).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}
           </select>
+          <select id="pa-tests" aria-label="Comptes de test">
+            <option value="show">Afficher les comptes de test</option>
+            <option value="hide">Masquer les comptes de test</option>
+          </select>
         </form>
       </section>
       <section class="card" id="pa-results"><p class="muted-text">Recherche…</p></section>
+      ${can('clients:suspend') ? lookalikeSection() : ''}
       ${can('demo:create') ? demoSection() : ''}`;
     root.querySelector('#pa-q').value = s.q;
     root.querySelector('#pa-status').value = s.status;
     root.querySelector('#pa-country').value = s.country;
     root.querySelector('#pa-plan').value = s.plan;
+    root.querySelector('#pa-tests').value = s.tests === 'hide' ? 'hide' : 'show';
     root.querySelector('#pa-search-form').addEventListener('submit', (e) => {
       e.preventDefault();
       state.search.q = root.querySelector('#pa-q').value.trim();
@@ -703,7 +714,7 @@ async function loadClients() {
         runSearch();
       }, 300);
     });
-    for (const key of ['status', 'country', 'plan']) {
+    for (const key of ['status', 'country', 'plan', 'tests']) {
       root.querySelector(`#pa-${key}`).addEventListener('change', (e) => {
         state.search[key] = e.target.value;
         state.search.page = 1;
@@ -711,6 +722,7 @@ async function loadClients() {
       });
     }
     wireDemo(root);
+    wireLookalikes(root);
   }
   await runSearch();
 }
@@ -724,6 +736,7 @@ async function runSearch() {
   if (s.status) qs.set('status', s.status);
   if (s.country) qs.set('country', s.country);
   if (s.plan) qs.set('plan', s.plan);
+  if (s.tests === 'hide') qs.set('tests', 'hide');
   qs.set('page', String(s.page));
   let r;
   try {
@@ -735,13 +748,13 @@ async function runSearch() {
   state.results = r;
   const pages = Math.max(1, Math.ceil(r.total / r.pageSize));
   box.innerHTML = `
-    <div class="pa-section-title"><h3>${r.total} client${r.total > 1 ? 's' : ''}</h3><span class="pa-meta">page ${r.page} / ${pages}</span></div>
+    <div class="pa-section-title"><h3>${r.total} client${r.total > 1 ? 's' : ''}</h3><span class="pa-meta">${s.tests === 'hide' ? 'comptes de test masqués · ' : ''}page ${r.page} / ${pages}</span></div>
     <div class="pa-list">
       ${r.items.length
         ? r.items
           .map(
             (c) => `<button type="button" class="pa-card-item pa-clickable" data-pa-open-client="${esc(c.companyId)}">
-              <div class="pa-row"><strong>${esc(c.name)} ${flag(c.countryCode)}</strong>${categoryPill(c.category)}</div>
+              <div class="pa-row"><strong>${esc(c.name)} ${flag(c.countryCode)}${testBadge(c.isTest)}</strong>${categoryPill(c.category)}</div>
               <div class="pa-meta">${esc([c.ownerName, c.ownerEmail, c.phone].filter(Boolean).join(' · ') || '—')}</div>
               <div class="pa-meta">${esc(planLabel(c.planCode))} · échéance ${esc(fmtDay(c.endsAt))} · inscrit le ${esc(fmtDay(c.createdAt))}${c.pendingPayments ? ` · <strong>⏳ ${c.pendingPayments} paiement${c.pendingPayments > 1 ? 's' : ''} à valider</strong>` : ''}</div>
             </button>`
@@ -763,6 +776,115 @@ async function runSearch() {
       box.scrollIntoView({ block: 'start' });
     })
   );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Livraison 3 : marque « compte de test » (posée par l'administrateur, jamais par le logiciel)
+// ---------------------------------------------------------------------------------------------
+/** Fenêtre de confirmation avant de poser ou de retirer la marque. Résout true si la marque a changé. */
+function confirmTestMark(company, marked) {
+  return new Promise((resolve) => {
+    const title = marked ? 'Marquer comme compte de test ?' : 'Retirer la marque de test ?';
+    const text = marked
+      ? 'Ce compte ne sera plus compté dans l’Accueil, les revenus et le nombre de clients. Ses paiements resteront dans «\u00a0À valider\u00a0» avec le badge «\u00a0Test\u00a0», sans bandeau rouge ni e-mail de 8\u00a0h, et il ne recevra pas l’e-mail de refus.'
+      : 'Ce compte sera de nouveau compté dans l’Accueil, les revenus et le nombre de clients, et recevra l’e-mail de refus comme les autres.';
+    const body = openSaModal(title, `
+      <div class="form-stack" data-pa-test-confirm="${marked ? 'mark' : 'unmark'}">
+        <div class="pa-confirm-summary"><strong>${esc(company.name)} ${flag(company.countryCode)}</strong>${esc(countryName(company.countryCode))}</div>
+        <p style="margin:0;font-size:14px;">${esc(text)}</p>
+        <p class="muted-text" style="margin:0;font-size:13px;">Le restaurant ne voit aucune différence. Le changement est noté au journal administrateur (qui, quand, quel restaurant).</p>
+        <div class="pa-confirm-actions">
+          <button type="button" class="btn btn-outline" data-pa-test-cancel>Annuler</button>
+          <button type="button" class="btn ${marked ? 'btn-primary' : 'btn-outline'}" id="pa-test-go">${marked ? 'Marquer comme compte de test' : 'Retirer la marque de test'}</button>
+        </div>
+      </div>`);
+    let done = false;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      resolve(v);
+    };
+    body.querySelector('[data-pa-test-cancel]')?.addEventListener('click', () => {
+      closeSaModal();
+      finish(false);
+    });
+    body.querySelector('#pa-test-go')?.addEventListener('click', async (ev) => {
+      ev.currentTarget.disabled = true;
+      try {
+        await saFetch(`/api/admin/clients/${encodeURIComponent(company.companyId)}/test-mark`, { method: 'POST', body: { marked } });
+        closeSaModal();
+        showToast(marked ? `« ${company.name} » est marqué comme compte de test.` : `La marque de test de « ${company.name} » est retirée.`, 'success');
+        // Le compteur « À valider » (rouge ou non) dépend de la marque : il est remis à jour tout de suite
+        refreshPendingCount();
+        finish(true);
+      } catch (err) {
+        ev.currentTarget.disabled = false;
+        reportError(err);
+      }
+    });
+    // Fermeture par la croix ou le fond : rien ne change
+    const obs = new MutationObserver(() => {
+      if (document.getElementById('sa-modal-backdrop')?.classList.contains('hidden')) {
+        obs.disconnect();
+        finish(false);
+      }
+    });
+    const bd = document.getElementById('sa-modal-backdrop');
+    if (bd) obs.observe(bd, { attributes: true, attributeFilter: ['class'] });
+  });
+}
+
+function lookalikeSection() {
+  return `
+    <details class="card" id="pa-lookalikes">
+      <summary style="cursor:pointer;font-weight:600;min-height:32px;">🧪 Comptes qui ressemblent à des tests (proposition)</summary>
+      <p class="muted-text" style="margin:10px 0;font-size:13px;">Le logiciel ne marque jamais un compte tout seul : un vrai restaurant peut s’appeler « Le Test » ou « Démo Grill ». Vérifiez chaque compte, puis marquez-le vous-même.</p>
+      <div class="pa-list" id="pa-lookalike-list"><p class="muted-text">Ouvrez pour charger la liste.</p></div>
+    </details>`;
+}
+
+async function renderLookalikes(root) {
+  const box = root.querySelector('#pa-lookalike-list');
+  if (!box) return;
+  box.innerHTML = '<p class="muted-text" role="status">Chargement…</p>';
+  let list;
+  try {
+    list = (await saFetch('/api/admin/clients/test-lookalikes')).data || [];
+  } catch (err) {
+    box.innerHTML = `<p>${esc(err.message)}</p>`;
+    return;
+  }
+  box.innerHTML = list.length
+    ? list
+      .map(
+        (c) => `<div class="pa-card-item pa-lookalike" data-pa-lookalike="${esc(c.companyId)}">
+          <div style="min-width:0;flex:1 1 200px;">
+            <button type="button" class="pa-link" data-pa-open-client="${esc(c.companyId)}">${esc(c.name)} ${flag(c.countryCode)}</button>
+            <div class="pa-meta">${esc(c.why)} · inscrit le ${esc(fmtDay(c.createdAt))}</div>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" data-pa-mark-lookalike="${esc(c.companyId)}">Marquer comme compte de test</button>
+        </div>`
+      )
+      .join('')
+    : '<div class="pa-empty">Aucun compte non marqué ne ressemble à un test.</div>';
+  wireClientLinks(box);
+  const byId = new Map(list.map((c) => [c.companyId, c]));
+  box.querySelectorAll('[data-pa-mark-lookalike]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      const c = byId.get(b.dataset.paMarkLookalike);
+      if (c && (await confirmTestMark(c, true))) {
+        await renderLookalikes(root);
+        await runSearch();
+      }
+    })
+  );
+}
+
+function wireLookalikes(root) {
+  const det = root.querySelector('#pa-lookalikes');
+  det?.addEventListener('toggle', () => {
+    if (det.open) renderLookalikes(root);
+  });
 }
 
 function demoSection() {
@@ -892,6 +1014,7 @@ function renderSheet(root, d) {
   const isSecondary = Boolean(e.parentCompanyId);
   const canExtendTrial = sub.rawStatus === 'trial' || sub.category === 'expired';
   const canOffer = sub.category === 'active';
+  const tm = d.testMark || { marked: false };
   // « (J-21) » ne se coupe jamais au trait d'union
   const endLabel = sub.endsAt
     ? `échéance ${esc(fmtDay(sub.endsAt))} <span style="white-space:nowrap;">${sub.daysLeft > 0 ? `(J-${sub.daysLeft})` : '(échue)'}</span>`
@@ -901,7 +1024,7 @@ function renderSheet(root, d) {
     <section class="card">
       <button type="button" class="pa-link" data-pa-back>‹ Clients</button>
       <div class="pa-row" style="margin-top:8px;">
-        <h2 style="margin:0;font-size:20px;overflow-wrap:anywhere;">${esc(e.name)}</h2>
+        <h2 style="margin:0;font-size:20px;overflow-wrap:anywhere;">${esc(e.name)}${testBadge(tm.marked)}</h2>
         ${categoryPill(sub.category)}
       </div>
       <div class="pa-meta" style="margin-top:4px;">${flag(e.countryCode)} ${countryName(e.countryCode)} · ${esc(e.businessType || 'restaurant')} · ${esc(currencyLabel(e.currency))} · inscrit le ${esc(fmtDay(e.createdAt))}</div>
@@ -926,6 +1049,21 @@ function renderSheet(root, d) {
           ${quotaRow('Sites', d.usage.sites)}
           <div class="pa-meta" style="margin-top:6px;">Équipe : ${d.team.activeAccounts} compte${d.team.activeAccounts > 1 ? 's' : ''} actif${d.team.activeAccounts > 1 ? 's' : ''}${d.team.inactiveAccounts ? ` (${d.team.inactiveAccounts} inactif${d.team.inactiveAccounts > 1 ? 's' : ''})` : ''}</div>
           ${d.secondarySites.length ? `<div class="pa-meta" style="margin-top:6px;">Sites rattachés : ${d.secondarySites.map((s) => `<button type="button" class="pa-link" data-pa-open-client="${esc(s.companyId)}">${esc(s.name)}</button>${s.isActive ? '' : ' (désactivé)'}`).join(', ')}</div>` : ''}
+        </section>
+
+        <section class="card" data-pa-sheet="test-mark">
+          <div class="pa-section-title"><h3>Compte de test</h3></div>
+          <div class="pa-test-box">
+            <div style="min-width:0;flex:1 1 220px;font-size:14px;" data-pa-test-state="${tm.marked ? 'marked' : 'unmarked'}">
+              ${tm.marked
+                ? `<strong>Marqué comme compte de test.</strong> Il n’est pas compté dans l’Accueil, les revenus et le nombre de clients.`
+                : 'Compte compté normalement dans l’Accueil, les revenus et le nombre de clients.'}
+              ${tm.changedAt ? `<div class="pa-meta">Dernier changement : ${esc(fmtDate(tm.changedAt))}${tm.changedBy ? ` · ${esc(tm.changedBy)}` : ''}</div>` : ''}
+            </div>
+            ${actionsAllowed
+              ? `<button type="button" class="btn ${tm.marked ? 'btn-outline' : 'btn-primary'} btn-sm" data-pa-test-toggle="${tm.marked ? 'unmark' : 'mark'}">${tm.marked ? 'Retirer la marque de test' : 'Marquer comme compte de test'}</button>`
+              : ''}
+          </div>
         </section>
 
         ${actionsAllowed
@@ -1004,6 +1142,10 @@ function renderSheet(root, d) {
       </div>
     </div>`;
 
+  root.querySelector('[data-pa-test-toggle]')?.addEventListener('click', async (ev) => {
+    const marked = ev.currentTarget.dataset.paTestToggle === 'mark';
+    if (await confirmTestMark({ companyId: e.companyId, name: e.name, countryCode: e.countryCode }, marked)) await loadSheet(e.companyId);
+  });
   root.querySelector('[data-pa-back]')?.addEventListener('click', () => go('clients'));
   wireClientLinks(root);
   root.querySelectorAll('[data-pa-act]').forEach((b) => b.addEventListener('click', () => openAction(b.dataset.paAct, d)));

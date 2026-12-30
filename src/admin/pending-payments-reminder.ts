@@ -5,6 +5,7 @@ import { formatMoneyText } from '../modules/shared/money.js';
 import { PAYMENT_OVERDUE_HOURS, waitingInfo } from '../modules/admin/pilotage.service.js';
 import { adminBaseUrl } from './config.js';
 import { writeAdminAudit } from './audit.js';
+import { MARKED_TEST_IDS_SQL } from './test-accounts.js';
 import {
   COUNTRY_NAMES,
   METHOD_NAMES,
@@ -133,7 +134,7 @@ export type ReminderResult =
   | { status: 'no_recipient'; day: string; payments: number; recipients: 0 }
   | { status: 'sent'; day: string; payments: number; recipients: number };
 
-/** Paiements en attente depuis strictement plus de 24 heures, les plus anciens d'abord. */
+/** Paiements en attente depuis strictement plus de 24 heures, les plus anciens d'abord (comptes marqués « test » exclus, livraison 3). */
 async function loadOverduePayments(): Promise<OverduePayment[]> {
   const res = await adminPool.query(
     `SELECT tx.gross_amount, tx.currency, tx.payment_method, tx.manual_reference, tx.provider_transaction_id, tx.created_at,
@@ -143,6 +144,7 @@ async function loadOverduePayments(): Promise<OverduePayment[]> {
      JOIN public.companies c ON c.id = tx.company_id
      WHERE tx.status = 'pending'
        AND tx.created_at < NOW() - make_interval(hours => $1)
+       AND tx.company_id NOT IN ${MARKED_TEST_IDS_SQL}
      ORDER BY tx.created_at ASC
      LIMIT 100`,
     [PAYMENT_OVERDUE_HOURS]

@@ -89,7 +89,8 @@ beforeAll(async () => {
   // Établissements « réels » (adresse non réservée : l'e-mail est préparé ; NODE_ENV=test : rien ne part)
   R.sn = await register('Chez Awa', 'SN', 'teranga.sn');
   R.gn = await register('Le Baobab de Kaloum', 'GN', 'kaloum.gn');
-  // Comptes de test : par le nom, et par une adresse réservée
+  // Livraison 3 : « QA Conakry » n'est un compte de test que MARQUÉ par l'administrateur (plus d'après le nom) ;
+  // l'adresse réservée (.invalid) ne peut rien recevoir.
   R.qa = await register('QA Conakry (ne pas facturer)', 'GN', 'teranga.sn');
   R.reserved = await register('Resto Plaine', 'SN', 'exemple.invalid');
   // Un employé de Chez Awa (ni propriétaire, ni droit sur l'abonnement)
@@ -222,7 +223,9 @@ describe('REV-PROPRIETAIRE — e-mail au bon propriétaire', () => {
 
 // ---------------------------------------------------------------------------------------------
 describe('REV-TEST — les comptes de test ne reçoivent jamais d’e-mail', () => {
-  it('compte nommé « ne pas facturer » et compte à adresse réservée : refus enregistré, aucun e-mail', async () => {
+  it('compte MARQUÉ « test » par l’administrateur et compte à adresse réservée : refus enregistré, aucun e-mail', async () => {
+    const mark = await owner.api(`/api/admin/clients/${R.qa.companyId}/test-mark`, { method: 'POST', body: { marked: true } });
+    expect(mark.status, JSON.stringify(mark.body)).toBe(200);
     outbox.length = 0;
     for (const id of [T.qa, T.reserved]) {
       const res = await withCode(rejectUrl(id), { reasonCode: 'reference_not_found' });
@@ -233,16 +236,15 @@ describe('REV-TEST — les comptes de test ne reçoivent jamais d’e-mail', () 
     expect(outbox).toHaveLength(0);
   });
 
-  it('règle des comptes de test : démonstration, nom, adresse réservée ; un vrai restaurant n’en est pas un', async () => {
+  it('règle (livraison 3) : démonstration, marque de l’administrateur, adresse réservée ; JAMAIS le nom', async () => {
     const { isTestAccount } = await import('../src/admin/payment-review.js');
     const { DEMO_TENANT_ID } = await import('../src/db/demo-seed.js');
-    expect(isTestAccount({ id: DEMO_TENANT_ID, name: 'Démo' }, 'demo@myrestogest.com')).toBe(true);
-    expect(isTestAccount({ id: 'x', name: 'TEST AUDIT' }, 'a@b.sn')).toBe(true);
-    expect(isTestAccount({ id: 'x', name: 'QA Conakry (ne pas facturer)' }, 'a@b.sn')).toBe(true);
-    expect(isTestAccount({ id: 'x', name: 'Chez Awa' }, 'awa@exemple.invalid')).toBe(true);
-    expect(isTestAccount({ id: 'x', name: 'Chez Awa' }, 'awa@teranga.sn')).toBe(false);
-    expect(isTestAccount({ id: 'x', name: 'Le Baobab de Kaloum' }, 'baobab@kaloum.gn')).toBe(false);
-    expect(isTestAccount({ id: 'x', name: 'Pâtisserie Testa' }, 'p@teranga.sn')).toBe(false);
+    expect(isTestAccount({ id: DEMO_TENANT_ID }, 'demo@myrestogest.com')).toBe(true);
+    expect(isTestAccount({ id: 'x', marked: true }, 'a@b.sn')).toBe(true);
+    expect(isTestAccount({ id: 'x', marked: false }, 'awa@exemple.invalid')).toBe(true);
+    // Le nom n'entre plus en compte : « TEST AUDIT », « QA… », « Le Test », « Démo Grill » non marqués reçoivent l'e-mail
+    expect(isTestAccount({ id: 'x', marked: false }, 'a@b.sn')).toBe(false);
+    expect(isTestAccount({ id: 'x' }, 'awa@teranga.sn')).toBe(false);
   });
 });
 

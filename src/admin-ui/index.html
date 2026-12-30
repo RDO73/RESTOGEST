@@ -111,6 +111,16 @@
       font-size: 13px; font-weight: 700; white-space: nowrap;
     }
     .pa-shell textarea, .pa-modal-card textarea { font: inherit; font-size: 15px; width: 100%; }
+    /* Lot 2 (suite), livraison 3 : compte marqué « test » par l'administrateur (badge gris) */
+    .pa-test-badge {
+      display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; white-space: nowrap;
+      background: rgba(148, 163, 184, 0.22); color: var(--text-muted); border: 1px solid rgba(148, 163, 184, 0.45);
+      font-size: 12px; font-weight: 700; letter-spacing: .02em; vertical-align: middle;
+    }
+    .pa-test-box { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .pa-test-box .btn { min-height: 44px; }
+    .pa-card-item.pa-lookalike { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .pa-lookalike .btn { min-height: 44px; }
     .pa-bottomnav { display: none; }
     .pa-main { display: flex; flex-direction: column; gap: 16px; }
     .pa-section-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
@@ -131,7 +141,7 @@
     .pa-link { background: none; border: 0; padding: 0; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
     .pa-clickable { cursor: pointer; text-align: left; width: 100%; color: inherit; font: inherit; }
     .pa-clickable:hover { border-color: var(--primary); }
-    .pa-filters { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 8px; }
+    .pa-filters { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr 1fr; gap: 8px; }
     .pa-filters input, .pa-filters select { min-height: 44px; width: 100%; }
     .pa-pager { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; }
     .pa-quota { display: grid; grid-template-columns: 110px 1fr auto; gap: 8px; align-items: center; font-size: 14px; padding: 3px 0; }

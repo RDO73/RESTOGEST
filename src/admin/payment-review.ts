@@ -3,7 +3,6 @@ import type { IDbClient } from '../db/pool.js';
 /** Client ou pool : seules les requêtes servent ici. */
 type Db = Pick<IDbClient, 'query'>;
 import { adminPool } from '../db/pool.js';
-import { DEMO_TENANT_ID } from '../db/demo-seed.js';
 import { formatMoneyText } from '../modules/shared/money.js';
 import { resolveCountryPricingMatrix, getCountryPaymentContext } from '../modules/subscriptions/african-market.service.js';
 import {
@@ -13,9 +12,9 @@ import {
   PERIOD_NAMES,
   deliverAdminMail,
   escapeHtml,
-  isReservedAddress,
   type PaymentRequestMail,
 } from './payment-request-mail.js';
+import { isMarkedTestAccount, skipsRejectionMail } from './test-accounts.js';
 
 /**
  * Super-Admin lot 2, livraison 2 : valider ou refuser un paiement sans erreur.
@@ -26,7 +25,6 @@ import {
  * Aucune migration : le motif reste dans failure_reason, son code dans le journal (audit_logs).
  */
 
-const PLATFORM_ID = '00000000-0000-0000-0000-000000000000';
 export const SAAS_REJECTED_ACTION = 'SAAS_TRANSACTION_REJECTED';
 
 export const REJECT_REASONS = [
@@ -76,19 +74,16 @@ export function rejectReasonText(code: RejectReasonCode, details?: string | null
 }
 
 // ---------------------------------------------------------------------------------------------
-// Comptes de test (en attendant la marque de la livraison 3) : jamais d'e-mail.
+// Comptes de test (livraison 3) : la marque posée par l'administrateur, jamais le nom.
 // ---------------------------------------------------------------------------------------------
-const TEST_NAME_RE = /ne pas facturer|\bQA\b|\btest\b|\bd[ée]mo\b/i;
-
 /**
- * Compte de test : établissement de démonstration ou de la plateforme, propriétaire avec une adresse réservée
- * (.invalid, .example, .test, .localhost), ou nom qui le dit (« ne pas facturer », « QA », « test », « démo »).
- * La livraison 3 ajoutera la marque posée depuis l'administration : c'est cette fonction qu'elle complétera.
+ * Compte sans e-mail de refus : établissement de démonstration ou de la plateforme, compte MARQUÉ « test »
+ * depuis l'administration (journal administrateur), ou adresse réservée qui ne peut rien recevoir.
+ * Livraison 3 : la règle sur le nom (« test », « démo », « QA »…) est retirée : « Le Test » ou « Démo Grill »
+ * reçoivent leur e-mail tant qu'ils ne sont pas marqués.
  */
-export function isTestAccount(company: { id: string; name?: string | null }, ownerEmail?: string | null): boolean {
-  if (company.id === DEMO_TENANT_ID || company.id === PLATFORM_ID) return true;
-  if (ownerEmail && isReservedAddress(ownerEmail)) return true;
-  return TEST_NAME_RE.test(String(company.name || ''));
+export function isTestAccount(company: { id: string; marked?: boolean }, ownerEmail?: string | null): boolean {
+  return skipsRejectionMail({ id: company.id, marked: company.marked === true }, ownerEmail);
 }
 
 /** Propriétaire : premier compte à tous les droits (même règle que l'administration). */
@@ -312,7 +307,8 @@ export async function notifyPaymentRejected(tx: Record<string, any>, reasonCode:
   try {
     const owner = await loadCompanyOwner(adminPool, tx.company_id);
     if (!owner?.owner_email) return 'no_owner';
-    if (isTestAccount({ id: owner.id, name: owner.name }, owner.owner_email)) return 'test_account';
+    const marked = await isMarkedTestAccount(adminPool, owner.id);
+    if (isTestAccount({ id: owner.id, marked }, owner.owner_email)) return 'test_account';
     const support = await loadSupportContact(adminPool);
     const mail = renderRejectionMail({
       to: owner.owner_email,

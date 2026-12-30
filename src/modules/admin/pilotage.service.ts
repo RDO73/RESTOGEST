@@ -2,6 +2,7 @@ import type { IDbClient } from '../../db/pool.js';
 import { DEMO_TENANT_ID } from '../../db/demo-seed.js';
 import { PLAN_QUOTA_DEFAULTS } from '../subscriptions/subscription-guard.service.js';
 import { readCountryLock } from '../shared/country-lock.js';
+import { MARKED_TEST_IDS_SQL, loadTestLookalikes, readTestMark } from '../../admin/test-accounts.js';
 
 /**
  * Super-Admin lot 2 — poste de pilotage (docs/chantier-espaces/SUPER-ADMIN-LOT2-PLAN.md § 2).
@@ -43,6 +44,13 @@ const PRINCIPAL_WHERE = `c.id <> '${PLATFORM_ID}'::UUID
     AND c.id <> '${DEMO_TENANT_ID}'::UUID
     AND COALESCE(cs.last_payment_ref, '') NOT LIKE 'MULTI-SITE:%'`;
 
+/**
+ * Livraison 3 : clients COMPTÉS dans l'Accueil (nombre de clients, inscriptions, essais qui expirent, revenus) :
+ * les clients principaux sans les comptes marqués « test » par l'administrateur.
+ */
+const COUNTED_WHERE = `${PRINCIPAL_WHERE}
+    AND c.id NOT IN ${MARKED_TEST_IDS_SQL}`;
+
 /** Propriétaire : premier compte à tous les droits (même règle que la liste des établissements). */
 const OWNER_LATERAL = `LEFT JOIN LATERAL (
     SELECT u.id AS owner_id, u.full_name AS owner_name, u.email AS owner_email
@@ -75,7 +83,7 @@ export async function loadDashboard(db: IDbClient, opts: DashboardOptions) {
     `SELECT COALESCE(c.country_code, 'SN') AS country_code, (${CATEGORY_SQL}) AS category, COUNT(*)::INT AS n
      FROM public.companies c
      LEFT JOIN public.company_subscriptions cs ON cs.company_id = c.id
-     WHERE ${PRINCIPAL_WHERE}
+     WHERE ${COUNTED_WHERE}
      GROUP BY 1, 2`
   );
   const totals: Record<string, number> = { active: 0, trial: 0, expired: 0, suspended: 0, pending_payment: 0 };
@@ -94,7 +102,7 @@ export async function loadDashboard(db: IDbClient, opts: DashboardOptions) {
        COUNT(*) FILTER (WHERE c.created_at >= NOW() - INTERVAL '30 days')::INT AS d30
      FROM public.companies c
      LEFT JOIN public.company_subscriptions cs ON cs.company_id = c.id
-     WHERE ${PRINCIPAL_WHERE}`
+     WHERE ${COUNTED_WHERE}`
   );
 
   const expiringRes = await db.query(
@@ -103,7 +111,7 @@ export async function loadDashboard(db: IDbClient, opts: DashboardOptions) {
      FROM public.companies c
      JOIN public.company_subscriptions cs ON cs.company_id = c.id
      ${OWNER_LATERAL}
-     WHERE ${PRINCIPAL_WHERE}
+     WHERE ${COUNTED_WHERE}
        AND c.is_active = TRUE
        AND cs.status = 'trial'
        AND (${END_SQL}) >= NOW()
@@ -139,6 +147,7 @@ export async function loadDashboard(db: IDbClient, opts: DashboardOptions) {
                   AND tx.confirmed_at < DATE_TRUNC('month', NOW())), 0) AS previous_month
        FROM public.saas_subscription_transactions tx
        WHERE tx.company_id NOT IN ('${PLATFORM_ID}'::UUID, '${DEMO_TENANT_ID}'::UUID)
+         AND tx.company_id NOT IN ${MARKED_TEST_IDS_SQL}
        GROUP BY tx.currency`
     );
     const monthRes = await db.query(`SELECT DATE_TRUNC('month', NOW()) AS month_start`);
@@ -186,21 +195,29 @@ export function waitingInfo(seconds: unknown) {
   return { waitingHours: Math.floor(s / 3600), waitingDays: Math.floor(s / 86_400), overdue: s > OVERDUE_SECONDS };
 }
 
-/** File « Paiements à valider » : les plus anciens d'abord, avec la durée d'attente. */
+/**
+ * File « Paiements à valider » : les plus anciens d'abord, avec la durée d'attente. Livraison 3 : le paiement
+ * d'un compte marqué « test » reste dans la file (badge « Test ») mais n'est jamais « en retard » : il ne
+ * déclenche ni le bandeau rouge, ni le compteur rouge, ni l'e-mail de 8 h.
+ */
 export async function loadPendingPayments(db: IDbClient, withAmounts: boolean) {
   const res = await db.query(
     `SELECT tx.id, tx.transaction_ref, tx.manual_reference, tx.provider_transaction_id, tx.payment_method,
             tx.payment_provider, tx.gross_amount, tx.currency, tx.plan_code, tx.billing_period,
             tx.payer_name, tx.payer_phone, tx.manual_proof_note, tx.created_at,
             GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - tx.created_at))))::BIGINT AS waiting_seconds,
-            c.id AS company_id, c.name AS company_name, COALESCE(c.country_code, 'SN') AS country_code
+            c.id AS company_id, c.name AS company_name, COALESCE(c.country_code, 'SN') AS country_code,
+            (c.id IN ${MARKED_TEST_IDS_SQL}) AS is_test
      FROM public.saas_subscription_transactions tx
      JOIN public.companies c ON c.id = tx.company_id
      WHERE tx.status = 'pending'
      ORDER BY tx.created_at ASC
      LIMIT 100`
   );
-  return res.rows.map((r: any) => ({
+  return res.rows.map((r: any) => {
+    const isTest = r.is_test === true;
+    const waiting = waitingInfo(r.waiting_seconds);
+    return {
     id: r.id,
     transactionRef: r.transaction_ref,
     clientReference: r.manual_reference || r.provider_transaction_id || null,
@@ -214,11 +231,14 @@ export async function loadPendingPayments(db: IDbClient, withAmounts: boolean) {
     payerPhone: r.payer_phone || null,
     proofNote: r.manual_proof_note || null,
     createdAt: r.created_at,
-    ...waitingInfo(r.waiting_seconds),
+    ...waiting,
+    overdue: waiting.overdue && !isTest,
     companyId: r.company_id,
     companyName: r.company_name,
     countryCode: r.country_code,
-  }));
+    isTest,
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -248,6 +268,8 @@ export interface ClientSearch {
   status?: ClientCategory | null;
   country?: 'SN' | 'GN' | null;
   plan?: string | null;
+  /** Livraison 3 : « hide » masque les comptes marqués « test » (affichés par défaut, avec un badge). */
+  tests?: 'show' | 'hide' | null;
   page?: number;
 }
 
@@ -291,6 +313,7 @@ export async function searchClients(db: IDbClient, search: ClientSearch) {
     params.push(search.plan.toUpperCase());
     where.push(`COALESCE(cs.plan_code, 'PRO') = $${params.length}`);
   }
+  if (search.tests === 'hide') where.push(`c.id NOT IN ${MARKED_TEST_IDS_SQL}`);
   const page = Math.max(1, Math.floor(search.page || 1));
   const base = `FROM public.companies c
      LEFT JOIN public.company_subscriptions cs ON cs.company_id = c.id
@@ -301,7 +324,7 @@ export async function searchClients(db: IDbClient, search: ClientSearch) {
     `SELECT c.id, c.name, COALESCE(c.country_code, 'SN') AS country_code, c.created_at, c.is_active,
             c.whatsapp_phone AS phone, o.owner_name, o.owner_email,
             COALESCE(cs.plan_code, 'PRO') AS plan_code, cs.status AS raw_status, (${END_SQL}) AS ends_at,
-            (${CATEGORY_SQL}) AS category,
+            (${CATEGORY_SQL}) AS category, (c.id IN ${MARKED_TEST_IDS_SQL}) AS is_test,
             (SELECT COUNT(*)::INT FROM public.saas_subscription_transactions tx
               WHERE tx.company_id = c.id AND tx.status = 'pending') AS pending_payments
      ${base}
@@ -325,8 +348,14 @@ export async function searchClients(db: IDbClient, search: ClientSearch) {
       category: r.category,
       endsAt: r.ends_at,
       pendingPayments: num(r.pending_payments),
+      isTest: r.is_test === true,
     })),
   };
+}
+
+/** Livraison 3 : proposition de comptes qui ressemblent à des tests (non marqués). Rien n'est marqué ici. */
+export async function loadClientTestLookalikes(db: IDbClient) {
+  return loadTestLookalikes(db, PRINCIPAL_WHERE, OWNER_LATERAL);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -426,6 +455,7 @@ export async function loadClientSheet(db: IDbClient, companyId: string, opts: { 
   }
 
   const endsAt = b.ends_at ? new Date(b.ends_at) : null;
+  const testMark = await readTestMark(db, companyId);
   return {
     establishment: {
       companyId: b.id,
@@ -443,6 +473,7 @@ export async function loadClientSheet(db: IDbClient, companyId: string, opts: { 
       email: b.owner_email || null,
       lastLoginAt: lastLoginRes.rows[0]?.last_login || null,
     },
+    testMark,
     subscription: {
       subscriptionId: b.subscription_id || null,
       planCode: b.plan_code,
